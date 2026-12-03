@@ -18,8 +18,9 @@ pub struct Accounts {
     /// Every API key arko takes, in its keys menu's order: Anthropic,
     /// OpenAI, Gemini, OpenRouter, Voyage.
     pub keys: Vec<KeyState>,
-    /// Why keys aren't saved in the keyring, when they aren't (none is
-    /// reachable, so they go in Arko's `.env`, or it couldn't be read).
+    /// Why keys can't be saved in the keyring or read from it, when they
+    /// can't (none is reachable, so keys go in the environment, or it
+    /// couldn't be read).
     pub keyring: Option<KeyringNote>,
     /// The ChatGPT logins in the order Arko uses them, which is one, Codex's
     /// own, while none is set.
@@ -31,10 +32,10 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    /// As arko finds them now: the keys in the app's environment, the
-    /// `.env` files it reads (Arko's folder `root`'s last) and the keyring,
-    /// the ChatGPT login, Claude Code. It runs `claude` and may wait for the
-    /// keyring: call it off the UI thread.
+    /// As arko finds them now: the keys in the keyring for Arko's folder
+    /// `root` and in the app's environment, the ChatGPT login, Claude Code.
+    /// It runs `claude` and may wait for the keyring: call it off the UI
+    /// thread.
     pub fn read(root: &Path) -> Self {
         let keys = key_states_in(root);
         Self {
