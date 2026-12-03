@@ -2332,11 +2332,10 @@ fn the_panel_and_the_tray_give_way_in_a_short_window() {
 }
 
 /// A view that got shorter than the end moved below it gives the lines
-/// back as it gets taller again. GPUI's list gives nothing back where the
-/// end went more than the new view's height below its bottom edge, so a
-/// tall approval tray that closes leaves blank under a follower's end.
+/// back as it gets taller again, also where the end went more than the new
+/// view's height below its bottom edge, so a tall approval tray that closes
+/// leaves no blank under a follower's end.
 #[test]
-#[ignore = "GPUI's list gives back nothing past one view's height (list_moves.rs, Follow::Yes)"]
 fn a_tall_tray_that_closes_gives_the_lines_back() {
     let (mut cx, window, workspace, session, feed) = with_turns((900., 700.));
     let (before, end) = transcript_end(&mut cx, window, &workspace);
