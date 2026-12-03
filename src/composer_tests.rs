@@ -589,6 +589,39 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
     });
 }
 
+/// With no keyring reachable, the dialog for a key offers no save, which
+/// could only fail. It says to set the key in the environment, and checks
+/// again.
+#[gpui_kit::test]
+fn without_a_keyring_the_key_dialog_points_to_the_environment(cx: &mut TestAppContext) {
+    let (backend, window, workspace) = start(cx);
+    backend.set_keyring(Some(arko::accounts::KeyringNote {
+        text: "No keyring is reachable here, so Arko can't save keys. Set them in the environment instead.".into(),
+        unreachable: true,
+    }));
+    open_row(window, &workspace, "Split the engine out of main.rs", cx);
+    let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
+    let mut answer = cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.ask(
+                PromptKind::Credentials(arko::Need::AnthropicKey {
+                    model: "claude-opus-5-5".into(),
+                }),
+                cx,
+            )
+        })
+    });
+    // (The keyring is read off the UI thread.)
+    cx.run_until_parked();
+    act(cx, window, |window, cx| {
+        assert!(window.try_find("credentials-form").is_some());
+        assert!(window.try_find("credentials-save").is_none(), "no save");
+        window.click("credentials-again", cx);
+    });
+    assert_eq!(answer.try_recv(), Ok(PromptAnswer::Again));
+    assert!(backend.added_keys().is_empty());
+}
+
 /// Enter pressed twice before the key is saved saves it once, answers the
 /// session once and closes the one dialog.
 #[gpui_kit::test]

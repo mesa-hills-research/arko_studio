@@ -97,6 +97,9 @@ pub struct CredentialsForm {
     error: Option<SharedString>,
     /// A key is being saved, or a login file chosen.
     busy: bool,
+    /// Why keys can't be saved in the keyring, when they can't, as read off
+    /// the UI thread once the form opens.
+    keyring: Option<crate::backend::account_words::KeyringNote>,
 }
 
 impl CredentialsForm {
@@ -113,6 +116,17 @@ impl CredentialsForm {
                 .placeholder("Paste the key")
         });
         key.update(cx, |key, cx| key.focus(window, cx));
+        let backend = cx.global::<SharedBackend>().clone();
+        let reading = cx.background_spawn(async move { backend.keyring() });
+        cx.spawn(async move |this, cx| {
+            let keyring = reading.await;
+            this.update(cx, |this, cx| {
+                this.keyring = keyring;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         Self {
             provider: key_provider(&need).unwrap_or("anthropic"),
             session,
@@ -121,7 +135,14 @@ impl CredentialsForm {
             key,
             error: None,
             busy: false,
+            keyring: None,
         }
+    }
+
+    /// No keyring is reachable, so a key can't be saved here, and the form
+    /// says to set it in the environment.
+    fn no_keyring(&self) -> bool {
+        self.keyring.as_ref().is_some_and(|note| note.unreachable)
     }
 
     /// A button of the dialog answers its prompt, which does nothing once
@@ -146,8 +167,8 @@ impl CredentialsForm {
         }
     }
 
-    /// Saves the key in Arko's folder, then lets the session check again.
-    /// It saves once while a save runs (Enter pressed twice).
+    /// Saves the key in the keyring, then lets the session check again. It
+    /// saves once while a save runs (Enter pressed twice).
     fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -225,6 +246,17 @@ impl CredentialsForm {
     }
 
     fn description(&self) -> String {
+        if self.no_keyring() {
+            return match key_provider(&self.need)
+                .and_then(|id| arko::accounts::KEYS.iter().find(|key| key.id == id))
+            {
+                Some(key) => format!(
+                    "No keyring is reachable here, so Arko can’t save the key. Set {} in the environment Arko Studio starts in, then check again.",
+                    key.name
+                ),
+                None => "Set an API key in the environment Arko Studio starts in, or sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save one.".to_string(),
+            };
+        }
         match &self.need {
             arko::Need::Any => "Add an API key, or sign in to ChatGPT (`codex login`) or Claude Code, then check again.".to_string(),
             arko::Need::ChatGptLogin { problem, .. } => format!(
@@ -259,7 +291,9 @@ impl CredentialsForm {
 impl Render for CredentialsForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let takes_key = self.takes_key();
+        // (Without a keyring, the environment is the way, and the form checks
+        // again rather than saves.)
+        let takes_key = self.takes_key() && !self.no_keyring();
         let chatgpt = matches!(self.need, arko::Need::ChatGptLogin { .. });
         v_flex()
             .id("credentials-form")
@@ -280,7 +314,7 @@ impl Render for CredentialsForm {
                     .text_color(theme.muted_foreground)
                     .child(self.description()),
             )
-            .when(matches!(self.need, arko::Need::Any), |this| {
+            .when(takes_key && matches!(self.need, arko::Need::Any), |this| {
                 this.child(
                     h_flex()
                         .gap_1()

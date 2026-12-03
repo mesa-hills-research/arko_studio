@@ -38,7 +38,8 @@ pub use writes::{Read, SaveState, begin_read, observe_saves, save_state, write_l
 pub mod account_words {
     pub use super::accounts::{
         CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState,
-        LoginSource, LoginState, Problem, Ready, outdated_text, source_words, switch_value, tilde,
+        KeyringNote, LoginSource, LoginState, Problem, Ready, outdated_text, source_words,
+        switch_value, tilde,
     };
 }
 
@@ -508,9 +509,14 @@ pub trait Backend: Send + Sync + 'static {
     fn closed(&self, _id: &SessionId) {}
 
     /// Saves an API key (`provider` as `/keys add` names it: `anthropic`)
-    /// in Arko's folder, where every open session finds it. `Ok` says what
+    /// in the keyring, where every open session finds it. `Ok` says what
     /// was done, `Err` why not.
     fn add_key(&self, provider: &str, value: &str) -> Result<String, String>;
+
+    /// Why keys can't be saved in the keyring, when they can't, as it was
+    /// last read (as the session started). It may wait for the keyring the
+    /// first time: call it off the UI thread.
+    fn keyring(&self) -> Option<account_words::KeyringNote>;
 
     /// Uses the Codex auth file at `path` as the only ChatGPT login. `Ok`
     /// says for how long, `Err` why not.
@@ -550,7 +556,7 @@ pub trait Backend: Send + Sync + 'static {
     fn set_session_names(&self, ways: &[Way]) -> Result<(), String>;
 
     /// Removes the key of `provider` (as `/keys remove` names it) that
-    /// Arko saved in its folder, from there and from every open session.
+    /// Arko saved in the keyring, from there and from every open session.
     /// `Ok` says what was done, `Err` why not.
     fn remove_key(&self, provider: &str) -> Result<String, String>;
 
@@ -954,6 +960,10 @@ impl Backend for ArkoBackend {
         Accounts::read(&self.root)
     }
 
+    fn keyring(&self) -> Option<account_words::KeyringNote> {
+        arko::accounts::keyring_note_in(&self.root)
+    }
+
     fn session_names(&self) -> SessionNames {
         SessionNames::read(&self.root)
     }
@@ -1068,6 +1078,8 @@ struct FakeState {
     /// key saved comes before and which come back when it's removed, as in
     /// Arko.
     environment: Vec<account_words::KeyState>,
+    /// Why keys can't be saved in the keyring, when they can't.
+    keyring: Option<account_words::KeyringNote>,
     /// How many times the accounts were read.
     accounts_read: usize,
     /// OpenRouter's models, and how many times they were fetched again.
@@ -1126,6 +1138,7 @@ impl FakeBackend {
                 created: 0,
                 keys: Vec::new(),
                 environment: from_environment(&Accounts::sample(Path::new("/home/ada"), &root)),
+                keyring: None,
                 accounts: Accounts::sample(Path::new("/home/ada"), &root),
                 accounts_read: 0,
                 catalog: Catalog::default(),
@@ -1727,6 +1740,10 @@ impl Backend for FakeBackend {
         })
     }
 
+    fn keyring(&self) -> Option<account_words::KeyringNote> {
+        self.with_state(|state| state.keyring.clone())
+    }
+
     fn session_names(&self) -> SessionNames {
         self.with_state(|state| state.names.clone())
     }
@@ -1969,6 +1986,15 @@ impl FakeBackend {
         self.with_state(|state| state.keys.clone())
     }
 
+    /// Sets why keys can't be saved in the keyring, as the accounts and
+    /// the session's prompts read it.
+    pub fn set_keyring(&self, keyring: Option<account_words::KeyringNote>) {
+        self.with_state(|state| {
+            state.accounts.keyring = keyring.clone();
+            state.keyring = keyring;
+        });
+    }
+
     /// How many times the accounts were read (Check again reads them).
     pub fn accounts_read(&self) -> usize {
         self.with_state(|state| state.accounts_read)
@@ -1978,6 +2004,7 @@ impl FakeBackend {
     pub fn set_accounts(&self, accounts: Accounts) {
         self.with_state(|state| {
             state.environment = from_environment(&accounts);
+            state.keyring = accounts.keyring.clone();
             state.accounts = accounts;
         });
     }
