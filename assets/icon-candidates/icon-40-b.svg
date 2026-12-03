@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="40" height="40" viewBox="0 0 40 40">
   <!-- 40 px, candidate B. As A, with the three nodes, the line through them and the links down to the bottom node. One unit is one pixel and straight edges sit on whole pixels, so only the curves are smoothed. -->
-  <g fill="#D5642A">
+  <g fill="#FF5A1F">
     <!-- the arch, stopping one pixel above the hollow node -->
     <path d="M2 17A15 15 0 0 1 32 17H28A11 11 0 0 0 6 17Z"/>
     <!-- the stem, open where the arrow passes -->
@@ -11,7 +11,7 @@
     <!-- the arrow, with its line from the hollow node -->
     <path d="M7 20H35V17L39 21L35 25V22H7Z"/>
     <!-- the links down to the bottom node -->
-    <path fill="none" stroke="#D5642A" stroke-width="2" d="M5.34 22.74L14 34M21 21L14 34"/>
+    <path fill="none" stroke="#FF5A1F" stroke-width="2" d="M5.34 22.74L14 34M21 21L14 34"/>
     <!-- the right node and the bottom node -->
     <circle cx="21" cy="21" r="3"/>
     <circle cx="14" cy="34" r="3"/>
