@@ -1,4 +1,4 @@
-//! The keyboard shortcuts sheet (Mod+/, Help > Keyboard Shortcuts): every
+//! The keyboard shortcuts sheet (Mod+/, Help › Keyboard shortcuts): every
 //! key chord of the app by group, searchable, in a dialog. It's made from the
 //! command table the key bindings come from, so it lists exactly what works.
 
@@ -84,7 +84,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         let view = view.clone();
         let focus_on_mount = focus_on_mount.clone();
         dialog
-            .title("Keyboard Shortcuts")
+            .title("Keyboard shortcuts")
             .w(px(520.))
             .content(move |content, window, cx| {
                 if focus_on_mount.replace(false) {
@@ -201,13 +201,13 @@ mod tests {
                 .map(|shortcut| shortcut.name)
                 .collect()
         };
-        assert_eq!(found("zoom"), ["Zoom In", "Zoom Out"]);
+        assert_eq!(found("zoom"), ["Zoom in", "Zoom out"]);
         assert!(found("message box").contains(&"Stop"));
-        assert!(found("f2").contains(&"Rename Session…"));
+        assert!(found("f2").contains(&"Rename session…"));
         // ↑ walks the history, Alt+↑ edits the last message.
         let edit = shortcuts
             .iter()
-            .find(|shortcut| shortcut.name == "Edit the Last Message")
+            .find(|shortcut| shortcut.name == "Edit the last message")
             .expect("in the sheet");
         assert_eq!(edit.group, crate::commands::Group::Composer);
         assert_eq!(edit.keys, [gpui_kit::Keystroke::parse("alt-up").unwrap()]);

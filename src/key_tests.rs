@@ -121,7 +121,7 @@ fn the_workers_panel_shortcut_reads_as_ctrl_shift_backslash(cx: &mut TestAppCont
     let sheet = crate::shortcuts::shortcuts();
     let row = sheet
         .iter()
-        .find(|row| row.name == "Toggle Workers Panel")
+        .find(|row| row.name == "Toggle workers panel")
         .expect("on the sheet");
     assert_eq!(row.keys, [spelled]);
 }
@@ -135,7 +135,7 @@ fn sent_for_mod(key: &str) -> Keystroke {
     }
 }
 
-/// Zoom In has a binding for `=` and one for `+`, the symbol Ctrl+Shift+= (and
+/// Zoom in has a binding for `=` and one for `+`, the symbol Ctrl+Shift+= (and
 /// the numpad's plus key) arrives as.
 #[gpui_kit::test]
 fn zoom_follows_the_keystrokes_the_platforms_send_for_plus_and_minus(cx: &mut TestAppContext) {

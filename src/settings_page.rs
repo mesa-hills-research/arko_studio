@@ -331,7 +331,7 @@ impl SettingsPage {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Add Font".into()),
+            prompt: Some("Add font".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else {
@@ -685,12 +685,12 @@ impl SettingsPage {
                         )
                         .default_value(zoom_label(1.0)),
                     )
-                    .description("Scales the whole window, as View › Zoom In and Zoom Out do."),
+                    .description("Scales the whole window, as View › Zoom in and Zoom out do."),
                 ),
                 SettingGroup::new().key(keys[4]).title("Transcript").items([
                     switch(
                         "Render Markdown",
-                        "Show replies formatted. View › Show Markdown Source, or a reply’s menu, shows the source instead.",
+                        "Show replies formatted. View › Show Markdown source, or a reply’s menu, shows the source instead.",
                         |prefs| prefs.appearance.render_markdown,
                         |prefs, on| prefs.appearance.render_markdown = on,
                         defaults.render_markdown,

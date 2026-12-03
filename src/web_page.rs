@@ -319,7 +319,7 @@ impl RenderOnce for WebPagePanel {
                                     Button::new("web-page-settings")
                                         .outline()
                                         .small()
-                                        .label("Web Page Settings")
+                                        .label("Web page settings")
                                         .on_click(move |event, window, cx| open(event, window, cx)),
                                 ),
                             )

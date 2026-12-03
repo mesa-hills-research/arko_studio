@@ -36,7 +36,7 @@ pub struct AppTitleBar {
 impl AppTitleBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let menu_bar = AppMenuBar::new(cx);
-        // The menus change with the app's state (Show or Hide Sidebar).
+        // The menus change with the app's state (Show or Hide sidebar).
         let menus = cx.observe_global::<menus::MenuState>(|this, cx| {
             this.menu_bar.update(cx, |menu_bar, cx| menu_bar.reload(cx));
         });

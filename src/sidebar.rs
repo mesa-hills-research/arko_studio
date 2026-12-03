@@ -949,7 +949,7 @@ impl Sidebar {
                             let open_folder = folder.clone();
                             let sidebar = sidebar.clone();
                             menu.action_context(focus.clone())
-                                .item(PopupMenuItem::new("New Session").on_click(
+                                .item(PopupMenuItem::new("New session").on_click(
                                     move |_, _, cx| {
                                         sidebar
                                             .update(cx, |_, cx| {
@@ -960,7 +960,7 @@ impl Sidebar {
                                             .ok();
                                     },
                                 ))
-                                .item(PopupMenuItem::new("Open Folder").on_click(
+                                .item(PopupMenuItem::new("Open folder").on_click(
                                     move |_, _, cx| {
                                         cx.open_with_system(&open_folder);
                                     },
@@ -1177,15 +1177,15 @@ impl Sidebar {
                         };
                         menu.action_context(focus.clone())
                             .menu("Rename…", Box::new(RenameSession))
-                            .item(PopupMenuItem::new("Open in New Window").on_click(open_new))
+                            .item(PopupMenuItem::new("Open in new window").on_click(open_new))
                             .item(
-                                PopupMenuItem::new("Branch from Here")
+                                PopupMenuItem::new("Branch from here")
                                     .disabled(!ready)
                                     .on_click(branch),
                             )
                             .when_some(workspace.clone(), |menu, folder| {
                                 menu.item(
-                                    PopupMenuItem::new("Reveal Folder")
+                                    PopupMenuItem::new("Reveal folder")
                                         .on_click(move |_, _, cx| cx.reveal_path(&folder)),
                                 )
                             })
@@ -1750,7 +1750,7 @@ mod focus_tests {
         let key = |index: usize, cx: &mut TestAppContext| {
             cx.read(|cx| sidebar.read(cx).rows[index].key())
         };
-        // Go to Session, then ↓ from the filter into the list.
+        // Go to session, then ↓ from the filter into the list.
         let to_list = |cx: &mut TestAppContext| {
             act(cx, window, |window, cx| {
                 window.dispatch_action(Box::new(menus::FocusSessionFilter), cx)

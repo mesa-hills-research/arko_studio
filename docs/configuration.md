@@ -120,7 +120,7 @@ describes.
 
 ## Logs
 
-**Help › Open Logs Folder** opens the app's log folder.
+**Help › Open logs folder** opens the app's log folder.
 
 | Platform | Log folder |
 |---|---|

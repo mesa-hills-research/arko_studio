@@ -391,7 +391,7 @@ pub enum TranscriptView {
 }
 
 impl TranscriptView {
-    /// The next view, as View › Next Transcript View steps.
+    /// The next view, as View › Next transcript view steps.
     pub fn next(self) -> Self {
         match self {
             TranscriptView::Full => TranscriptView::Quiet,

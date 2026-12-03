@@ -371,7 +371,7 @@ fn a_name_given_to_a_session_in_the_background_reaches_the_sidebar_and_the_palet
                 .any(|row| matches!(row, Row::Session { title, .. } if title == "Pear count"));
             let entry = crate::palette::sections(sidebar.sessions())
                 .iter()
-                .filter(|section| section.title == "Go to Session")
+                .filter(|section| section.title == "Go to session")
                 .flat_map(|section| section.rows.iter())
                 .any(|row| row.label == "Pear count");
             (row, entry)

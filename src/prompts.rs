@@ -359,7 +359,7 @@ impl Render for CredentialsForm {
                         Button::new("credentials-settings")
                             .ghost()
                             .small()
-                            .label("Open Settings")
+                            .label("Open settings")
                             .tooltip("Settings › Models & accounts. The session waits.")
                             .on_click(|_, window, cx| {
                                 window.close_dialog(cx);
@@ -912,7 +912,7 @@ pub fn confirm_stop(
     let answer = std::rc::Rc::new(answer);
     let dont_ask = std::rc::Rc::new(std::cell::Cell::new(false));
     let quit_label = if !quitting {
-        "Close Session"
+        "Close session"
     } else if cfg!(target_os = "windows") {
         "Exit"
     } else {

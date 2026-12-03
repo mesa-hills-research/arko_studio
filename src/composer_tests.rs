@@ -1193,7 +1193,7 @@ fn the_first_at_says_the_files_are_being_listed(cx: &mut TestAppContext) {
     });
 }
 
-/// Branch from Here also works for a session this app hasn't opened.
+/// Branch from here also works for a session this app hasn't opened.
 #[gpui_kit::test]
 fn branch_from_here_accepts_a_closed_session(cx: &mut TestAppContext) {
     let (_, window, workspace) = start(cx);
@@ -1215,7 +1215,7 @@ fn branch_from_here_accepts_a_closed_session(cx: &mut TestAppContext) {
     });
     act(cx, window, |window, cx| {
         let branch = window.within("popup-menu").find(2usize);
-        assert_eq!(branch.label(), Some("Branch from Here"));
+        assert_eq!(branch.label(), Some("Branch from here"));
         window.within("popup-menu").click(2usize, cx);
     });
     assert!(
