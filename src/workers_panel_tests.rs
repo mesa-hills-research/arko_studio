@@ -851,6 +851,69 @@ fn a_worker_billed_per_token_says_so(cx: &mut TestAppContext) {
     );
 }
 
+/// A handover size set for a worker or its model shows on a line of its own
+/// under the worker's facts and in its row's tooltip, as Arko's list of
+/// workers says it, and so does Claude Code's compaction. A worker with no
+/// size of its own says nothing of it.
+#[gpui_kit::test]
+fn a_size_set_for_a_worker_or_its_model_shows_in_its_view_and_tip(cx: &mut TestAppContext) {
+    use crate::workers::HandoverSize;
+    use arko::remote::WorkerState::Running;
+    let panel = open(cx);
+    panel.show(
+        cx,
+        ["r1", "r2", "r3"]
+            .map(|id| summary(id, None, Running, None))
+            .into(),
+    );
+    let size = |at, compacts| HandoverSize { at, compacts };
+    panel.panel.update(cx, |panel, cx| {
+        panel.set_handover_sizes(
+            [
+                ("r1".to_string(), size(300_000, false)),
+                ("r2".to_string(), size(150_000, true)),
+            ]
+            .into(),
+            cx,
+        )
+    });
+    panel.draw(cx);
+    let line =
+        |cx: &mut TestAppContext, id: &str| cx.read(|cx| panel.panel.read(cx).handover_line(id));
+    assert_eq!(
+        line(cx, "r1").as_deref(),
+        Some("hands over at 300k tokens of input")
+    );
+    assert_eq!(
+        line(cx, "r2").as_deref(),
+        Some("Claude Code compacts at 150k tokens of input")
+    );
+    assert_eq!(line(cx, "r3"), None);
+    let tip = |cx: &mut TestAppContext, id: &str| cx.read(|cx| panel.panel.read(cx).row_tip(id));
+    assert_eq!(
+        tip(cx, "r1").as_deref(),
+        Some("Running\nhands over at 300k tokens of input")
+    );
+    assert_eq!(tip(cx, "r3").as_deref(), Some("Running"));
+    // The worker's view has the line, under its facts, which stay as they
+    // were.
+    let shows = |cx: &mut TestAppContext, worker: &str| {
+        cx.update_window(panel.window, |_, window, cx| {
+            panel.panel.update(cx, |panel, cx| {
+                panel.show_worker(worker.to_string().into(), window, cx)
+            });
+            window.render_frame(cx);
+            window.try_find("worker-handover").is_some()
+        })
+        .unwrap()
+    };
+    assert!(shows(cx, "r1"));
+    assert!(!shows(cx, "r3"));
+    let now = *panel.now.borrow();
+    let facts = cx.read(|cx| panel.panel.read(cx).facts("r1", now));
+    assert_eq!(facts, "Running · 0 s · 0 calls");
+}
+
 /// A worker's billing that changes on its own (the session switched how
 /// it reaches OpenAI) shows at once in its row.
 #[gpui_kit::test]

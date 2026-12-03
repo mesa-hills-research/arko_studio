@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arko::details::{IndexFacts, IndexWatch, McpFacts, SessionFacts, SkillsFacts};
+use arko::details::{HandoverFacts, IndexFacts, IndexWatch, McpFacts, SessionFacts, SkillsFacts};
 use arko::kept_notes::{KeptNotes, Note};
 use arko::remote::Reading;
 use arko::{ModelChoice, ProjectFiles, WorkerBilling};
@@ -115,6 +115,19 @@ pub fn handover_value(tokens: usize) -> String {
         grouped.push(digit);
     }
     grouped
+}
+
+/// What new workers on the session's worker model hand over at, when a size
+/// set for that model differs from the workers' size `group` ("300k for new
+/// workers on sonnet"), as `/session` says it in the terminal.
+fn workers_model_size(handover: &HandoverFacts, group: usize) -> Option<String> {
+    let model = handover.workers_model_size.as_ref()?;
+    (handover.workers_at != group).then(|| {
+        format!(
+            "{} for new workers on {model}",
+            handover_value(handover.workers_at)
+        )
+    })
 }
 
 use arko::commands::{parse_background_after, parse_handover_size};
@@ -246,6 +259,9 @@ pub struct SessionInfo {
     errors: std::collections::HashMap<Field, SharedString>,
     fields: Vec<(Field, Entity<InputState>)>,
     _load: Option<Task<()>>,
+    /// Reads the session's own facts again while the info shows
+    /// ([`Self::follow_session_facts`]).
+    _follow: Option<Task<()>>,
     _session: Option<Subscription>,
     _fields: Vec<Subscription>,
 }
@@ -303,6 +319,7 @@ impl SessionInfo {
             errors: std::collections::HashMap::new(),
             fields,
             _load: None,
+            _follow: None,
             _session: None,
             _fields: subscriptions,
         }
@@ -354,7 +371,49 @@ impl SessionInfo {
         self.open = open;
         if open {
             self.load(cx);
+            self.follow_session_facts(cx);
+        } else {
+            self._follow = None;
         }
+    }
+
+    /// While the info shows, reads the session's own facts again every
+    /// [`DETAILS_EVERY`](crate::live::DETAILS_EVERY), as a command can change
+    /// them (a handover size for a model) without the status saying so. Its
+    /// servers, skills, indexes and notes stay as read when it opened.
+    fn follow_session_facts(&mut self, cx: &mut Context<Self>) {
+        self._follow = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(crate::live::DETAILS_EVERY)
+                    .await;
+                // (The opening read for, whose facts alone it may change.)
+                let Ok(details) = this.update(cx, |this, cx| {
+                    let session = this.session.as_ref()?;
+                    let live = session.read(cx);
+                    let opening = (session.entity_id(), live.opening());
+                    Some((opening, live.link()?.details.clone()))
+                }) else {
+                    break;
+                };
+                let Some((opening, details)) = details else {
+                    continue;
+                };
+                let read = cx.background_spawn(async move { details.session() }).await;
+                let updated = this.update(cx, |this, cx| {
+                    if this.facts_for == Some(opening)
+                        && let Some(facts) = this.facts.as_mut()
+                        && facts.session != read
+                    {
+                        facts.session = read;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     /// While the info shows, reads the facts of an opening of the session
@@ -973,10 +1032,29 @@ impl Render for SessionInfo {
                 cx,
             ))
             .when(agent && reading.models.has_workers, |this| {
+                let model_size = facts.as_ref().and_then(|facts| {
+                    workers_model_size(
+                        &facts.session.handover,
+                        reading.settings.workers_handover_at,
+                    )
+                });
                 this.child(row(
                     narrow,
                     "Workers at",
-                    h_flex().children(input(Field::HandoverWorkers, self)),
+                    h_flex()
+                        .gap_2()
+                        .children(input(Field::HandoverWorkers, self))
+                        .when_some(model_size, |this, size| {
+                            this.child(
+                                div()
+                                    .id("workers-model-size")
+                                    .test_support()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(size),
+                            )
+                        }),
                     cx,
                 ))
             });
@@ -1607,13 +1685,34 @@ mod tests {
     // shadow Rust's.
     use super::{
         Field, background_value, clicked, field_command, handover_value, index_text, indexes_text,
-        mcp_lines, shown_folder, skills_lines,
+        mcp_lines, shown_folder, skills_lines, workers_model_size,
     };
     use arko::details::{
         IndexEmbeddings, IndexFacts, IndexKind, IndexWatch, McpFacts, McpServerFacts, SkillFacts,
         SkillsFacts,
     };
     use std::path::{Path, PathBuf};
+
+    /// New workers on the session's worker model go by a size set for that
+    /// model, which the info says beside the workers' size while the two
+    /// differ.
+    #[test]
+    fn a_size_for_the_workers_model_shows_beside_the_workers_size() {
+        let handover = |model: Option<&str>| arko::details::HandoverFacts {
+            main_at: 950_000,
+            main_compacts: false,
+            workers_at: 300_000,
+            workers_compact: false,
+            workers_model_size: model.map(str::to_string),
+        };
+        assert_eq!(
+            workers_model_size(&handover(Some("sonnet")), 200_000).as_deref(),
+            Some("300k for new workers on sonnet")
+        );
+        // The workers' size set to the model's, or no size for the model.
+        assert_eq!(workers_model_size(&handover(Some("sonnet")), 300_000), None);
+        assert_eq!(workers_model_size(&handover(None), 200_000), None);
+    }
 
     #[test]
     fn fields_send_the_terminals_commands() {

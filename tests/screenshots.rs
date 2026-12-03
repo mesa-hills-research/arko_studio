@@ -1564,6 +1564,20 @@ parse of the whole text.";
         feed
     }
 
+    /// A turn that ran a command, with a note the agent hasn't read and a
+    /// second command that runs, which the Quiet row of the first takes
+    /// once it ends.
+    pub fn command_waits() -> Feed {
+        let feed = Feed::new("main");
+        feed.user("Find where the parser starts.", Source::App, Delivery::Turn);
+        feed.turn_started();
+        let ls = call(&feed, "shell", &[("command", "ls src".into())]);
+        result(&feed, ls, "shell", "exit code 0, 0.1 s\nmain.rs\nparse.rs");
+        feed.note("Skip the tests folder.", Source::App, 1, Vec::new());
+        call(&feed, "shell", &[("command", "rg -n parse src".into())]);
+        feed
+    }
+
     /// A turn whose thinking and reply hold "parser" in each part of
     /// Markdown with colors of its own.
     pub fn markdown() -> Feed {
@@ -2182,6 +2196,51 @@ fn transcript_working_light() {
 #[test]
 fn transcript_working_dark() {
     goldens().assert("transcript-working-dark", &working_window(ThemeMode::Dark));
+}
+
+/// Quiet while a command waits to join the row of commands before it,
+/// showing nowhere yet, so "Working…" stands at the end, below the note
+/// the agent hasn't read.
+fn command_waits_window(mode: ThemeMode) -> Screenshot {
+    use arko_studio::transcript::{AgentFilter, TranscriptView};
+    use gpui_kit::AppContext as _;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    settings.appearance.motion = Motion::Off;
+    settings.view = prefs::TranscriptView::Quiet;
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
+    let feed = feed::command_waits();
+    let window = app
+        .open_window_with(size(px(900.), px(280.)), 1., |options, cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| TranscriptView::new(&feed, AgentFilter::Main, window, cx))
+            })
+            .map(|(window, _)| window)
+        })
+        .unwrap();
+    app.capture(window).unwrap()
+}
+
+#[test]
+fn transcript_command_waits_light() {
+    goldens().assert(
+        "transcript-command-waits-light",
+        &command_waits_window(ThemeMode::Light),
+    );
+}
+
+#[test]
+fn transcript_command_waits_dark() {
+    goldens().assert(
+        "transcript-command-waits-dark",
+        &command_waits_window(ThemeMode::Dark),
+    );
 }
 
 /// The design's session ([`feed::design`]) at `step` in `view`, alone in a
@@ -3654,6 +3713,134 @@ fn workers_docked_dark() {
     );
 }
 
+/// A worker's own view in the docked panel, with the handover size set for
+/// it on a line of its own under its facts, as Arko's list of workers has
+/// it. `narrowest` draws the panel at its narrowest, with Claude Code's
+/// compaction, whose words are longer.
+fn worker_view_window(mode: ThemeMode, narrowest: bool) -> Screenshot {
+    use arko::remote::{Delivery, Feed, Source, WorkerChange};
+    use arko_agents::AgentEvent;
+    use arko_studio::workers::HandoverSize;
+    use arko_studio::workers_panel::PanelSource;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    settings.appearance.motion = Motion::Off;
+    if narrowest {
+        settings.workers_panel.width = 16.;
+    }
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
+    let feed = Feed::new("main");
+    feed.user("Write the release notes.", Source::App, Delivery::Turn);
+    feed.turn_started();
+    feed.worker("r1", "Write the release notes", WorkerChange::Started);
+    let step = |event: AgentEvent| {
+        feed.event(
+            &arko_workflows::WorkflowEvent {
+                timestamp: chrono::Utc::now(),
+                workflow_run_id: uuid::Uuid::nil(),
+                agent_name: "worker".into(),
+                agent_run_id: uuid::Uuid::nil(),
+                event,
+            },
+            Some("r1"),
+        )
+    };
+    let read = uuid::Uuid::new_v4();
+    step(AgentEvent::ToolCallFormatted {
+        tool_call_id: read,
+        tool_name: "read_file".into(),
+        parameters: [("path".to_string(), "CHANGELOG.md".into())].into(),
+    });
+    step(AgentEvent::ToolResult {
+        tool_call_id: read,
+        tool_name: "read_file".into(),
+        output: "1 | # Changelog\n".into(),
+        receipt: None,
+    });
+    let mut workers = feed.subscribe().0.workers;
+    for worker in &mut workers {
+        worker.started_at = Some(WORKERS_NOW - 3 * 60_000);
+        worker.running_since = worker.started_at;
+        worker.tool_calls = 1;
+    }
+    let opened = std::cell::RefCell::new(None);
+    let window = app
+        .open_window_with(size(px(1300.), px(500.)), 1., |options, cx| {
+            workspace::open_window(options, cx).map(|(window, workspace)| {
+                opened.replace(Some(workspace));
+                window
+            })
+        })
+        .unwrap();
+    let workspace = opened.take().unwrap();
+    app.update_window(window, |_, window, cx| {
+        window.dispatch_action(Box::new(arko_studio::menus::ToggleWorkersPanel), cx)
+    })
+    .unwrap();
+    app.run_until_parked();
+    app.update_window(window, |_, window, cx| {
+        let panel = workspace.read(cx).workers_panel().clone();
+        panel.update(cx, |panel, cx| {
+            panel.set_source(
+                PanelSource {
+                    workers,
+                    feed: Some(feed.clone()),
+                    ..PanelSource::default()
+                },
+                cx,
+            );
+            panel.set_clock(|| WORKERS_NOW, cx);
+            let size = HandoverSize {
+                at: if narrowest { 150_000 } else { 300_000 },
+                compacts: narrowest,
+            };
+            panel.set_handover_sizes([("r1".to_string(), size)].into(), cx);
+            panel.show_worker("r1".into(), window, cx);
+        });
+    })
+    .unwrap();
+    app.run_until_parked();
+    app.capture(window).unwrap()
+}
+
+#[test]
+fn worker_view_light() {
+    goldens().assert(
+        "worker-view-light",
+        &worker_view_window(ThemeMode::Light, false),
+    );
+}
+
+#[test]
+fn worker_view_dark() {
+    goldens().assert(
+        "worker-view-dark",
+        &worker_view_window(ThemeMode::Dark, false),
+    );
+}
+
+#[test]
+fn worker_view_narrowest_light() {
+    goldens().assert(
+        "worker-view-narrowest-light",
+        &worker_view_window(ThemeMode::Light, true),
+    );
+}
+
+#[test]
+fn worker_view_narrowest_dark() {
+    goldens().assert(
+        "worker-view-narrowest-dark",
+        &worker_view_window(ThemeMode::Dark, true),
+    );
+}
+
 /// The dialog that asks before an edit in an agent session removes the
 /// messages after the message, over a new window.
 fn edit_dialog_window(mode: ThemeMode) -> Screenshot {
@@ -4915,12 +5102,13 @@ fn session_info(mode: ThemeMode) -> Screenshot {
                 model: model("claude-sonnet-5-5 (high effort) on the Anthropic API"),
                 max_running: None,
             }),
+            // New workers on the workers' model go by a size set for it.
             handover: HandoverFacts {
                 main_at: 950_000,
                 main_compacts: false,
-                workers_at: 200_000,
+                workers_at: 300_000,
                 workers_compact: false,
-                workers_model_size: None,
+                workers_model_size: Some("sonnet".into()),
             },
             text_replies: true,
             cc_compact: false,
@@ -5781,6 +5969,43 @@ fn questions_chosen_dark() {
     goldens().assert(
         "questions-chosen-dark",
         &questions_chosen_window(ThemeMode::Dark),
+    );
+}
+
+/// The answer panel above the approval tray, both in the column over the
+/// composer, which take their room from the transcript.
+fn questions_over_tray_window(mode: ThemeMode) -> Screenshot {
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    asking_window_with(settings, questions_sample(), None, false, |app, window| {
+        let requests: Vec<_> = approval_requests()
+            .into_iter()
+            .filter(|request| ["a1", "a2"].contains(&request.id.as_str()))
+            .collect();
+        let _ = window;
+        app.update(|cx| {
+            let session = arko_studio::live::LiveSessions::all(cx)
+                .into_iter()
+                .next()
+                .unwrap();
+            session.update(cx, |session, cx| session.show_approvals(requests, cx));
+        });
+    })
+}
+
+#[test]
+fn questions_over_tray_light() {
+    goldens().assert(
+        "questions-over-tray-light",
+        &questions_over_tray_window(ThemeMode::Light),
+    );
+}
+
+#[test]
+fn questions_over_tray_dark() {
+    goldens().assert(
+        "questions-over-tray-dark",
+        &questions_over_tray_window(ThemeMode::Dark),
     );
 }
 

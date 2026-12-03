@@ -2040,10 +2040,19 @@ impl TranscriptView {
     }
 
     /// What the live line at the end says: what the call `id` does while
-    /// it runs (Messages counts it), else "Working…".
+    /// it runs (Messages counts it, and elsewhere rows came after its row),
+    /// else "Working…". A long call that hasn't stood may wait to join the
+    /// Quiet row before it, showing nowhere yet, so outside Messages the
+    /// line says only that the agent works, as it did before the call came.
     pub(super) fn working_words(&self, id: u64) -> String {
+        let says = |item: &Item| {
+            self.settings.view == crate::prefs::TranscriptView::Messages
+                || item.stood
+                || !item.act.as_ref().is_some_and(arko::remote::quiet::long)
+        };
         self.item(id)
             .filter(|item| item.kind == Kind::Call && item.status == Some(CallStatus::Running))
+            .filter(|item| says(item))
             .and_then(|item| item.act.as_ref())
             .map_or_else(
                 || WORKING.to_string(),
@@ -2052,10 +2061,11 @@ impl TranscriptView {
     }
 
     /// "Working…" while the agent waits on the model and no other row says
-    /// it's busy, or in Messages what the call that runs does. The spinner
-    /// stands in the markers' column and the words where a thought's start,
-    /// so the thought that takes its place starts where it stood. The
-    /// spinner alone moves.
+    /// it's busy, or what the call that runs does where the last row
+    /// doesn't say it ([`Self::working_words`]). The spinner stands in the
+    /// markers' column and the words where a thought's start, so the
+    /// thought that takes its place starts where it stood. The spinner
+    /// alone moves.
     fn working(&self, id: u64, cx: &App) -> AnyElement {
         let theme = cx.theme();
         h_flex()

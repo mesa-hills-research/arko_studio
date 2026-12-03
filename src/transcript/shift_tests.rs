@@ -2014,3 +2014,340 @@ fn no_line_moves_down_as_an_agent_works() {
         meter.examples()
     );
 }
+
+/// A session's window for the answer panel's tests, `size` logical pixels,
+/// in Quiet, with twelve turns of history drawn and settled.
+fn with_turns(
+    size: (f32, f32),
+) -> (
+    HeadlessAppContext,
+    AnyWindowHandle,
+    Entity<Workspace>,
+    Entity<LiveSession>,
+    Feed,
+) {
+    let (mut cx, window, workspace, session, feed) = open(size, 1., View::Quiet, false);
+    for n in 0..12 {
+        feed.user(&format!("Question {n}"), Source::App, Delivery::Turn);
+        feed.turn_started();
+        feed.reply(&format!(
+            "Reply {n}. The parser reads its input as it arrives, a chunk at a time."
+        ));
+        feed.turn_ended("3 s · $0.01", None);
+    }
+    real::settle(&mut cx, window);
+    (cx, window, workspace, session, feed)
+}
+
+/// The session's status with `questions` open and `approvals` waiting.
+fn ask(
+    cx: &mut HeadlessAppContext,
+    session: &Entity<LiveSession>,
+    feed: &Feed,
+    questions: &[&str],
+    approvals: usize,
+) {
+    let asked: Vec<(String, &str)> = questions
+        .iter()
+        .enumerate()
+        .map(|(n, text)| (format!("q{n}"), *text))
+        .collect();
+    let asked: Vec<(&str, &str)> = asked
+        .iter()
+        .map(|(id, text)| (id.as_str(), *text))
+        .collect();
+    if !asked.is_empty() {
+        crate::questions::ask(feed, &asked, true);
+    }
+    let reading = Reading {
+        questions: feed.open_questions(),
+        approvals: (0..approvals)
+            .map(|n| crate::approvals_tests::profile(&format!("a{n}"), "reviewer"))
+            .collect(),
+        ..Reading::default()
+    };
+    cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.set_status(reading, arko::remote::Activity::default(), cx)
+        })
+    });
+}
+
+/// The bounds of the element `id` in `window`, if it shows.
+fn bounds_of(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<ElementId>,
+) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(window, |_, window, _| {
+        window.try_find(id).map(|found| found.bounds())
+    })
+    .unwrap()
+}
+
+/// The bounds of the transcript's screen, as last laid out.
+fn transcript_bounds(cx: &mut HeadlessAppContext, workspace: &Entity<Workspace>) -> Bounds<Pixels> {
+    cx.update(|cx| {
+        let view = workspace.read(cx).session_view().clone();
+        let transcript = view.read(cx).transcript(cx).cloned().unwrap();
+        transcript.read(cx).list.viewport_bounds()
+    })
+}
+
+/// The transcript's screen and its last row, as drawn.
+fn transcript_end(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    workspace: &Entity<Workspace>,
+) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let last = cx.update(|cx| {
+        let view = workspace.read(cx).session_view().clone();
+        let transcript = view.read(cx).transcript(cx).cloned().unwrap();
+        transcript.read(cx).rows.last().unwrap().key
+    });
+    let transcript = transcript_bounds(cx, workspace);
+    let row = bounds_of(cx, window, super::row::element_id(last)).unwrap();
+    (transcript, row)
+}
+
+/// The answer panel takes its room from the transcript, in the column
+/// above the composer. A follower's end stays in sight above it as the
+/// agent asks and the panel opens, and as the panel closes and opens again,
+/// with no more blank under the end than before.
+#[test]
+fn a_followers_end_stays_above_the_answer_panel() {
+    // (Tall enough that the panel takes less than the view keeps, which
+    // GPUI's list needs to give the lines back as it closes, as the test
+    // below says.)
+    let (mut cx, window, workspace, session, feed) = with_turns((900., 900.));
+    let (before, end) = transcript_end(&mut cx, window, &workspace);
+    let blank = before.bottom() - end.bottom();
+    let check = |cx: &mut HeadlessAppContext, what: &str| {
+        let (shown, end) = transcript_end(cx, window, &workspace);
+        assert!(
+            (shown.bottom() - end.bottom() - blank).abs() < px(1.),
+            "{what}: the end {end:?} in {shown:?}, {blank:?} below it before"
+        );
+        shown
+    };
+    ask(
+        &mut cx,
+        &session,
+        &feed,
+        &["Tabs or spaces?", "Push now?"],
+        0,
+    );
+    real::settle(&mut cx, window);
+    let panel = bounds_of(&mut cx, window, "answer-panel").expect("the panel opens");
+    let asked = check(&mut cx, "asked");
+    assert!(asked.bottom() <= panel.top(), "{asked:?} {panel:?}");
+    let view = cx.update(|cx| workspace.read(cx).session_view().clone());
+    // Closed, with its questions still open, which the chip above the
+    // composer says.
+    cx.update(|cx| {
+        let panel = view.read(cx).answer_panel().cloned().unwrap();
+        panel.update(cx, |_, cx| {
+            cx.emit(crate::questions::AnswerPanelEvent::Close)
+        });
+    });
+    real::settle(&mut cx, window);
+    assert!(bounds_of(&mut cx, window, "answer-panel").is_none());
+    let closed = check(&mut cx, "closed");
+    assert!(closed.size.height > asked.size.height);
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.answer_questions(window, cx))
+    })
+    .unwrap();
+    real::settle(&mut cx, window);
+    assert!(bounds_of(&mut cx, window, "answer-panel").is_some());
+    let opened = check(&mut cx, "opened again");
+    assert_eq!(opened.size.height, asked.size.height);
+}
+
+/// A reader scrolled up keeps the lines they read where they are as the
+/// answer panel opens below them.
+#[test]
+fn a_reader_keeps_their_place_as_the_answer_panel_opens() {
+    let (mut cx, window, workspace, session, feed) = with_turns((900., 700.));
+    let transcript = transcript_bounds(&mut cx, &workspace);
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            ScrollWheelEvent {
+                position: transcript.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(300.))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    real::settle(&mut cx, window);
+    let rows = |cx: &mut HeadlessAppContext| {
+        cx.update(|cx| {
+            let view = workspace.read(cx).session_view().clone();
+            let transcript = view.read(cx).transcript(cx).cloned().unwrap();
+            transcript
+                .read(cx)
+                .rows
+                .iter()
+                .map(|row| row.key)
+                .collect::<Vec<_>>()
+        })
+    };
+    // The first row drawn whole at the top.
+    let top = rows(&mut cx)
+        .into_iter()
+        .filter_map(|key| {
+            let found = bounds_of(&mut cx, window, super::row::element_id(key))?;
+            (found.top() >= transcript.top()).then_some((key, found.top()))
+        })
+        .next()
+        .unwrap();
+    ask(&mut cx, &session, &feed, &["Tabs or spaces?"], 0);
+    real::settle(&mut cx, window);
+    assert!(bounds_of(&mut cx, window, "answer-panel").is_some());
+    let now = bounds_of(&mut cx, window, super::row::element_id(top.0)).unwrap();
+    assert!((now.top() - top.1).abs() < px(0.5), "{top:?} now {now:?}");
+}
+
+/// In a short window with the composer expanded, the answer panel and the
+/// approval tray give way to the transcript's newest lines and the
+/// composer, which stay in sight, and scroll together, with room for a
+/// whole button. At the window's smallest, zoomed to 150 %, the transcript
+/// gives way too, and at 200 % the composer scrolls with them, so every
+/// button stays within reach.
+#[test]
+fn the_panel_and_the_tray_give_way_in_a_short_window() {
+    for (size, zoom) in [
+        ((900., 460.), 1.),
+        ((400., 300.), 1.),
+        ((400., 300.), 1.5),
+        ((400., 300.), 2.),
+    ] {
+        let (mut cx, window, workspace, session, feed) = with_turns(size);
+        cx.update(|cx| {
+            prefs::update(cx, |prefs| {
+                prefs.input.composer_expanded = true;
+                prefs.appearance.zoom = zoom;
+            })
+        });
+        real::settle(&mut cx, window);
+        ask(
+            &mut cx,
+            &session,
+            &feed,
+            &[
+                "Tabs or spaces for the new files?",
+                "Which tests should I run before I push?",
+                "Which branch should the change go to?",
+            ],
+            5,
+        );
+        real::settle(&mut cx, window);
+        let rem = cx
+            .update_window(window, |_, window, _| window.rem_size())
+            .unwrap();
+        let transcript = transcript_bounds(&mut cx, &workspace);
+        // (The column reaches past its rows by the room it keeps for their
+        // shadows, which the transcript and the composer stand under.)
+        let room = px(12.);
+        let column = bounds_of(&mut cx, window, "composer-above").unwrap();
+        let above = Bounds::from_corners(
+            point(column.left() + room, column.top() + room),
+            point(column.right() - room, column.bottom() - room),
+        );
+        let composer = bounds_of(&mut cx, window, "composer").unwrap();
+        let send = bounds_of(&mut cx, window, "answer-send").unwrap();
+        let approve = bounds_of(&mut cx, window, "approval-approve").unwrap();
+        // (At 150 % in the smallest window the transcript gives way too.)
+        if zoom == 1. {
+            assert!(
+                transcript.size.height >= rem * 4. - px(0.5),
+                "{size:?} {transcript:?}"
+            );
+            assert!(transcript.bottom() <= above.top() + px(0.5), "{size:?}");
+        }
+        // (Where nothing else fits, the composer scrolls with them.)
+        let composer_scrolls = cx
+            .update_window(window, |_, window, _| {
+                window
+                    .within("composer-above")
+                    .try_find("composer")
+                    .is_some()
+            })
+            .unwrap();
+        if !composer_scrolls {
+            assert!(
+                above.bottom() <= composer.top(),
+                "{size:?} {above:?} {composer:?}"
+            );
+            assert!(composer.bottom() <= px(size.1), "{size:?} {composer:?}");
+        }
+        for button in [send, approve] {
+            assert!(
+                above.size.height >= button.size.height,
+                "{size:?} {above:?} can't hold {button:?}"
+            );
+        }
+        // The wheel over their column brings each button whole into sight.
+        let wheel = |cx: &mut HeadlessAppContext, by: f32| {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    ScrollWheelEvent {
+                        position: point(above.left() + px(2.), above.top() + px(2.)),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            real::settle(cx, window);
+        };
+        let ids: &[&str] = if composer_scrolls {
+            &["answer-send", "approval-approve", "send"]
+        } else {
+            &["answer-send", "approval-approve"]
+        };
+        for &id in ids {
+            wheel(&mut cx, 2000.);
+            let whole = (0..60).any(|_| {
+                let button = bounds_of(&mut cx, window, id).unwrap();
+                let whole = button.top() >= above.top() - px(0.5)
+                    && button.bottom() <= above.bottom() + px(0.5);
+                if !whole {
+                    wheel(&mut cx, -20.);
+                }
+                whole
+            });
+            assert!(
+                whole,
+                "{size:?} at {zoom}: {id} never shows whole in {above:?}"
+            );
+        }
+    }
+}
+
+/// A view that got shorter than the end moved below it gives the lines
+/// back as it gets taller again. GPUI's list gives nothing back where the
+/// end went more than the new view's height below its bottom edge, so a
+/// tall approval tray that closes leaves blank under a follower's end.
+#[test]
+#[ignore = "GPUI's list gives back nothing past one view's height (list_moves.rs, Follow::Yes)"]
+fn a_tall_tray_that_closes_gives_the_lines_back() {
+    let (mut cx, window, workspace, session, feed) = with_turns((900., 700.));
+    let (before, end) = transcript_end(&mut cx, window, &workspace);
+    let blank = before.bottom() - end.bottom();
+    ask(&mut cx, &session, &feed, &[], 8);
+    real::settle(&mut cx, window);
+    ask(&mut cx, &session, &feed, &[], 0);
+    real::settle(&mut cx, window);
+    let (closed, end) = transcript_end(&mut cx, window, &workspace);
+    assert!(
+        (closed.bottom() - end.bottom() - blank).abs() < px(1.),
+        "the end {end:?} in {closed:?}, {blank:?} below it before"
+    );
+}

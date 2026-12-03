@@ -1,5 +1,7 @@
 //! Where a list shows each worker and how its figures read.
 
+use std::collections::HashMap;
+
 use arko::remote::{WorkerState, WorkerSummary};
 use arko::workers::{BILLING_ABOUT, MODELS_ABOUT, MODELS_APPLIES};
 use arko::{ModelChoice, WorkerBilling};
@@ -417,6 +419,49 @@ pub fn elapsed_label(ms: i64) -> String {
         0..60 => format!("{seconds} s"),
         60..3600 => format!("{} m", seconds / 60),
         _ => format!("{} h {:02} m", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// The handover size set for a worker or its model, which the worker goes
+/// by instead of the workers' size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandoverSize {
+    /// In tokens of input.
+    pub at: usize,
+    /// Claude Code compacts the worker's conversation at it.
+    pub compacts: bool,
+}
+
+impl HandoverSize {
+    /// The sizes `facts` say were set for workers or their models, by
+    /// worker id.
+    pub fn of(facts: &[arko::details::WorkerFacts]) -> HashMap<String, HandoverSize> {
+        facts
+            .iter()
+            .filter(|worker| worker.handover_scoped)
+            .filter_map(|worker| {
+                let at = worker.handover_at?;
+                let size = HandoverSize {
+                    at,
+                    compacts: worker.compacts,
+                };
+                Some((worker.id.clone(), size))
+            })
+            .collect()
+    }
+
+    /// "hands over at 300k tokens of input", as Arko's list of workers says
+    /// it.
+    pub fn words(self) -> String {
+        let how = if self.compacts {
+            "Claude Code compacts at"
+        } else {
+            "hands over at"
+        };
+        format!(
+            "{how} {} tokens of input",
+            crate::session_info::handover_value(self.at)
+        )
     }
 }
 

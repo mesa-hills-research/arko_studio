@@ -1827,9 +1827,11 @@ impl TranscriptView {
     /// waits on the model, and no other row says it's busy. Text that
     /// stopped coming [`STALL_MS`] ago counts as waiting, and while text
     /// comes, a timer looks again when it would have stopped that long.
+    /// While a call of the agent runs, the rows say whether a line at the
+    /// end stands for it ([`model::rows`]).
     fn working_after(&mut self, cx: &mut Context<Self>) -> Option<u64> {
         let after = match self.model.waiting() {
-            Waiting::No => return None,
+            Waiting::No | Waiting::Call(_) => return None,
             Waiting::Yes(after) => return Some(after),
             Waiting::AfterText(after) => after,
         };

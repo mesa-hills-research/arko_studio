@@ -747,12 +747,11 @@ impl Composer {
         .detach();
     }
 
-    /// Tall (`rows` lines) or growing with its text.
-    pub fn set_rows(&mut self, rows: Option<usize>, cx: &mut Context<Self>) {
-        self.textarea.update(cx, |textarea, cx| match rows {
-            Some(rows) => textarea.set_auto_grow(rows, rows, cx),
-            None => textarea.set_auto_grow(1, MAX_ROWS, cx),
-        });
+    /// Grows with its text from `least` lines to `most`, or is `least`
+    /// lines tall when the two are equal (expanded).
+    pub fn set_rows(&mut self, (least, most): (usize, usize), cx: &mut Context<Self>) {
+        self.textarea
+            .update(cx, |textarea, cx| textarea.set_auto_grow(least, most, cx));
     }
 
     pub fn menu(&self) -> Option<&SlashMenu> {
