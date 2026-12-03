@@ -387,18 +387,22 @@ impl SessionInfo {
                 cx.background_executor()
                     .timer(crate::live::DETAILS_EVERY)
                     .await;
+                // (The opening read for, whose facts alone it may change.)
                 let Ok(details) = this.update(cx, |this, cx| {
-                    let session = this.session.as_ref()?.read(cx);
-                    Some(session.link()?.details.clone())
+                    let session = this.session.as_ref()?;
+                    let live = session.read(cx);
+                    let opening = (session.entity_id(), live.opening());
+                    Some((opening, live.link()?.details.clone()))
                 }) else {
                     break;
                 };
-                let Some(details) = details else {
+                let Some((opening, details)) = details else {
                     continue;
                 };
                 let read = cx.background_spawn(async move { details.session() }).await;
                 let updated = this.update(cx, |this, cx| {
-                    if let Some(facts) = this.facts.as_mut()
+                    if this.facts_for == Some(opening)
+                        && let Some(facts) = this.facts.as_mut()
                         && facts.session != read
                     {
                         facts.session = read;
