@@ -33,7 +33,7 @@ use crate::figures;
 use crate::live::LiveSession;
 use crate::menus;
 use crate::transcript::{AgentFilter, TranscriptEvent, TranscriptView};
-use crate::workers::{self, Section};
+use crate::workers::{self, HandoverSize, Section};
 
 /// The key contexts of the list and of a worker's view.
 pub const LIST_CONTEXT: &str = "WorkersList";
@@ -229,7 +229,13 @@ pub struct WorkersPanel {
     clock: Clock,
     /// Draws again while a time on show goes on.
     ticker: Option<Task<()>>,
+    /// The handover sizes set for workers or their models, by worker id,
+    /// which the session's details give and its status doesn't.
+    handover: HashMap<String, HandoverSize>,
     _session: Option<Subscription>,
+    /// Reads the session's details again while the panel shows
+    /// ([`Self::follow_details`]).
+    _details: Option<Task<()>>,
     _focus: Vec<Subscription>,
 }
 
@@ -267,7 +273,9 @@ impl WorkersPanel {
             scroll: ScrollHandle::new(),
             clock: Rc::new(|| chrono::Utc::now().timestamp_millis()),
             ticker: None,
+            handover: HashMap::new(),
             _session: None,
+            _details: None,
             _focus: focus,
         }
     }
@@ -293,14 +301,68 @@ impl WorkersPanel {
     /// Follows the session's workers while the panel shows.
     fn follow(&mut self, cx: &mut Context<Self>) {
         self._session = None;
+        self._details = None;
         match self.session.clone() {
             Some(session) if self.shown => {
                 self._session =
                     Some(cx.observe(&session, |this, session, cx| this.pull(&session, cx)));
                 self.pull(&session, cx);
+                self.follow_details(&session, cx);
             }
             Some(_) => {}
-            None => self.set_source(PanelSource::default(), cx),
+            None => {
+                self.set_source(PanelSource::default(), cx);
+                self.set_handover_sizes(HashMap::new(), cx);
+            }
+        }
+    }
+
+    /// Reads what the session's details say of its workers now and every
+    /// [`DETAILS_EVERY`](crate::live::DETAILS_EVERY), for the handover sizes
+    /// set for a worker or its model, which a command changes without the
+    /// status or the feed saying so.
+    fn follow_details(&mut self, session: &Entity<LiveSession>, cx: &mut Context<Self>) {
+        let session = session.downgrade();
+        self._details = Some(cx.spawn(async move |this, cx| {
+            loop {
+                // (The opening read for, whose workers alone it may tell of.)
+                let Ok(details) = session.update(cx, |session, cx| {
+                    let key = Some((cx.entity_id(), session.opening()));
+                    session.link().map(|link| (key, link.details.clone()))
+                }) else {
+                    break;
+                };
+                if let Some((key, details)) = details {
+                    let sizes = cx
+                        .background_spawn(async move { HandoverSize::of(&details.workers()) })
+                        .await;
+                    let updated = this.update(cx, |this, cx| {
+                        if this.source.key == key {
+                            this.set_handover_sizes(sizes, cx);
+                        }
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+                cx.background_executor()
+                    .timer(crate::live::DETAILS_EVERY)
+                    .await;
+            }
+        }));
+    }
+
+    /// Takes the handover sizes set for workers or their models, by worker
+    /// id, from the session's details or given (tests and screenshots).
+    #[doc(hidden)]
+    pub fn set_handover_sizes(
+        &mut self,
+        sizes: HashMap<String, HandoverSize>,
+        cx: &mut Context<Self>,
+    ) {
+        if sizes != self.handover {
+            self.handover = sizes;
+            cx.notify();
         }
     }
 
@@ -324,6 +386,7 @@ impl WorkersPanel {
             self.finished_open = false;
             self.seen.clear();
             self.row_views.clear();
+            self.handover.clear();
         }
         // The rows' chips name what isn't usual, and how a worker is billed.
         let same = source.workers == self.source.workers
@@ -901,8 +964,8 @@ impl WorkersPanel {
     }
 
     /// What the pointer resting on worker `id`'s row shows, a line each for
-    /// its state, its setup in full, what it cost alone and with its
-    /// workers, and why it failed.
+    /// its state, its setup in full, the handover size set for it or its
+    /// model, what it cost alone and with its workers, and why it failed.
     fn row_tip(&self, id: &str) -> Option<String> {
         let worker = self.worker(id)?;
         let mut lines = vec![workers::state_label(worker.state).to_string()];
@@ -913,6 +976,7 @@ impl WorkersPanel {
             Some(sentence) => Some(sentence),
             None => self.setup(worker, workers::BILLED_PER_TOKEN),
         });
+        lines.extend(self.handover_line(id));
         lines.extend(workers::costs_label(worker));
         lines.extend(workers::failure(worker).map(str::to_string));
         Some(lines.join("\n"))
@@ -1037,6 +1101,13 @@ impl WorkersPanel {
         facts.join(" · ")
     }
 
+    /// The handover size set for worker `id` or its model, as Arko's list of
+    /// workers says it, on a line of its own under the worker's facts and in
+    /// its row's tooltip.
+    pub(crate) fn handover_line(&self, id: &str) -> Option<String> {
+        self.handover.get(id).map(|size| size.words())
+    }
+
     /// "88k / 200k": the worker's context, when known.
     fn context_label(&self, id: &str) -> Option<String> {
         let agent = self.source.agents.iter().find(|agent| agent.id == id)?;
@@ -1071,6 +1142,7 @@ impl WorkersPanel {
             .workers
             .iter()
             .any(|other| other.parent.as_deref() == Some(id.as_ref()));
+        let handover = self.handover_line(&id);
         let transcript = self.transcript().map(TranscriptView::cached);
         let (stop_id, message_id) = (id.clone(), id.clone());
         let full_title: SharedString = title.clone().into();
@@ -1131,50 +1203,66 @@ impl WorkersPanel {
                     .child(close_button()),
             )
             .child(
-                h_flex()
+                v_flex()
                     .flex_none()
                     .px_3()
                     .py_1()
-                    .gap_1()
                     .border_b_1()
                     .border_color(theme.sidebar_border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(
-                        div()
-                            .id("worker-facts")
-                            .test_support()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_features(tabular_figures())
-                            .when_some(narrowed, |this, narrowed| {
-                                this.managed_tooltip(move |window, cx| {
-                                    Tooltip::new(narrowed.clone()).build(window, cx)
-                                })
-                            })
-                            .child(facts),
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("worker-facts")
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_features(tabular_figures())
+                                    .when_some(narrowed, |this, narrowed| {
+                                        this.managed_tooltip(move |window, cx| {
+                                            Tooltip::new(narrowed.clone()).build(window, cx)
+                                        })
+                                    })
+                                    .child(facts),
+                            )
+                            .child(
+                                Button::new("worker-message")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Message")
+                                    .tooltip(format!("Write to {id} in the message box"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.message(message_id.clone(), cx)
+                                    })),
+                            )
+                            .when(active, |this| {
+                                this.child(
+                                    Button::new("worker-stop")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Stop")
+                                        .tooltip(workers::stop_tip(with_workers))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.stop(&stop_id, cx)
+                                        })),
+                                )
+                            }),
                     )
-                    .child(
-                        Button::new("worker-message")
-                            .ghost()
-                            .xsmall()
-                            .label("Message")
-                            .tooltip(format!("Write to {id} in the message box"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.message(message_id.clone(), cx)
-                            })),
-                    )
-                    .when(active, |this| {
+                    // On a line of its own under the facts and the buttons,
+                    // as Arko's list of workers has it, so the size shows
+                    // at the panel's narrowest.
+                    .when_some(handover, |this, handover| {
                         this.child(
-                            Button::new("worker-stop")
-                                .ghost()
-                                .xsmall()
-                                .label("Stop")
-                                .tooltip(workers::stop_tip(with_workers))
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.stop(&stop_id, cx)),
-                                ),
+                            div()
+                                .id("worker-handover")
+                                .test_support()
+                                .truncate()
+                                .font_features(tabular_figures())
+                                .child(handover),
                         )
                     }),
             )

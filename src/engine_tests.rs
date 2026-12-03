@@ -916,6 +916,54 @@ fn a_size_set_for_the_workers_model_shows_in_the_open_info(cx: &mut TestAppConte
     app.close_all(cx);
 }
 
+/// A handover size set for a worker shows in its view in the workers panel
+/// as Arko's list of workers says it, while the panel shows.
+#[gpui_kit::test]
+fn a_size_set_for_a_worker_shows_in_its_view(cx: &mut TestAppContext) {
+    const RUN: &str = "You are agent run";
+    let mock = Mock::start(|_, body| {
+        if body.contains(&format!("{RUN} r1")) {
+            let done = arko::testing::complete("w1", "Indented.");
+            return Box::pin(async move { done });
+        }
+        if body.contains("Indented.") {
+            return reply("m3", "Done.");
+        }
+        if body.contains("call_m1") {
+            return reply("m2", "Started it.");
+        }
+        let call = arko::testing::tool_call(
+            "m1",
+            "start_agent",
+            serde_json::json!({ "agent": "worker", "task": "Indent it." }),
+        );
+        Box::pin(async move { call })
+    });
+    let app = start(cx, &mock);
+    app.send(cx, "Indent the file.");
+    app.wait_for_text(cx, "Done.");
+    let session = app.shown(cx).unwrap();
+    wait_until(cx, "the turn to end", |cx| {
+        cx.read(|cx| !session.read(cx).is_working())
+    });
+    act(cx, app.window, |window, cx| {
+        window.dispatch_action(Box::new(menus::ToggleWorkersPanel), cx)
+    });
+    let panel = cx.read(|cx| app.workspace.read(cx).workers_panel().clone());
+    let line = |cx: &mut TestAppContext| cx.read(|cx| panel.read(cx).handover_line("r1"));
+    let words = "hands over at 120k tokens of input";
+    assert_eq!(line(cx), None);
+    session
+        .update(cx, |session, cx| {
+            session.send(arko::Input::Line("/handover-at r1 120k".into()), cx)
+        })
+        .unwrap();
+    wait_until(cx, "the size in r1's view", |cx| {
+        line(cx).as_deref() == Some(words)
+    });
+    app.close_all(cx);
+}
+
 /// The switches for what agents add, changed in Settings while a session is
 /// open, reach its status, which its web page shows, with nothing in its
 /// transcript. Its project's .arko folder follows the git switch.
