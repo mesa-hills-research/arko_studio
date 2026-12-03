@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 pub use arko::accounts::{
-    ChatGptLogin, ClaudeCodeStatus, KeySource, KeyState, LoginSource, LoginState, Problem, Ready,
-    key_states_in, outdated_text,
+    ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState, KeyringNote, LoginSource,
+    LoginState, Problem, Ready, key_states_in, keyring_note_in, outdated_text,
 };
 
 /// The variable that turns the long prompt cache on for the sessions arko
@@ -18,6 +18,9 @@ pub struct Accounts {
     /// Every API key arko takes, in its keys menu's order: Anthropic,
     /// OpenAI, Gemini, OpenRouter, Voyage.
     pub keys: Vec<KeyState>,
+    /// Why keys aren't saved in the keyring, when they aren't (none is
+    /// reachable, so they go in Arko's `.env`, or it couldn't be read).
+    pub keyring: Option<KeyringNote>,
     /// The ChatGPT logins in the order Arko uses them, which is one, Codex's
     /// own, while none is set.
     pub chatgpt: Vec<ChatGptLogin>,
@@ -28,13 +31,15 @@ pub struct Accounts {
 }
 
 impl Accounts {
-    /// As arko finds them now: the keys in the app's environment and the
-    /// `.env` files it reads (Arko's folder `root`'s last), the ChatGPT
-    /// login, Claude Code. It runs `claude`: call it off the UI thread.
+    /// As arko finds them now: the keys in the app's environment, the
+    /// `.env` files it reads (Arko's folder `root`'s last) and the keyring,
+    /// the ChatGPT login, Claude Code. It runs `claude` and may wait for the
+    /// keyring: call it off the UI thread.
     pub fn read(root: &Path) -> Self {
         let keys = key_states_in(root);
         Self {
             keys,
+            keyring: keyring_note_in(root),
             chatgpt: arko::accounts::chatgpt_logins_in(root),
             claude_code: arko::accounts::claude_code(),
             cache_1h: arko::Env::for_folder_in(None, true, Some(root))
@@ -49,10 +54,10 @@ impl Accounts {
     }
 
     /// A set-up for tests and screenshots, in `home` with Arko's folder
-    /// `arko`: an Anthropic key saved in Arko's folder, an OpenAI key from
-    /// the environment, a Gemini key in the `.env` beside the program, no
+    /// `arko`: an Anthropic key saved in the keyring, an OpenAI key from the
+    /// environment, a Gemini key in the `.env` beside the program, no
     /// ChatGPT login, and Claude Code signed in to a Claude plan.
-    pub fn sample(home: &Path, arko: &Path) -> Self {
+    pub fn sample(home: &Path, _arko: &Path) -> Self {
         let state = |id: &str, masked: Option<&str>, source: Option<KeySource>| {
             let key = key_named(id).expect("arko takes this key");
             KeyState {
@@ -65,11 +70,7 @@ impl Accounts {
         let claude = home.join(".local/bin/claude");
         Self {
             keys: vec![
-                state(
-                    "anthropic",
-                    Some("sk-ant-…3f9a"),
-                    Some(KeySource::Arko(arko.join(".env"))),
-                ),
+                state("anthropic", Some("sk-ant-…3f9a"), Some(KeySource::Keyring)),
                 state("openai", Some("sk-…b20c"), Some(KeySource::Environment)),
                 state(
                     "gemini",
@@ -79,6 +80,7 @@ impl Accounts {
                 state("openrouter", None, None),
                 state("voyage", None, None),
             ],
+            keyring: None,
             chatgpt: vec![ChatGptLogin {
                 path: Some(home.join(".codex/auth.json")),
                 source: LoginSource::Default,
@@ -133,11 +135,12 @@ pub fn masked(value: &str, prefix: &str) -> String {
     }
 }
 
-/// Where a key comes from, in a few words: "the environment", "Arko's
-/// folder", or the `.env` file's path (with `~` for `home`).
+/// Where a key comes from, in a few words: "the environment", the keyring,
+/// Arko's `.env`, or the `.env` file's path (with `~` for `home`).
 pub fn source_words(source: &KeySource, home: Option<&Path>) -> String {
     match source {
-        KeySource::Arko(_) => "saved in Arko’s folder".to_string(),
+        KeySource::Keyring => format!("saved in {KEYRING}"),
+        KeySource::Arko(_) => "saved in Arko’s .env".to_string(),
         KeySource::Environment => "from the environment".to_string(),
         KeySource::DotEnv(path) => format!("from {}", tilde(path, home)),
     }
@@ -240,6 +243,17 @@ mod tests {
         assert_eq!(
             source_words(&KeySource::Environment, Some(home)),
             "from the environment"
+        );
+        assert_eq!(
+            source_words(&KeySource::Keyring, Some(home)),
+            format!("saved in {KEYRING}")
+        );
+        assert_eq!(
+            source_words(
+                &KeySource::Arko(home.join(".local/share/arko/.env")),
+                Some(home)
+            ),
+            "saved in Arko’s .env"
         );
         assert_eq!(tilde(Path::new("/srv/x"), Some(home)), "/srv/x");
     }

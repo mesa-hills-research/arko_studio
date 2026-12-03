@@ -226,7 +226,7 @@ impl CredentialsForm {
 
     fn description(&self) -> String {
         match &self.need {
-            arko::Need::Any => "Add an API key, or sign in to ChatGPT (`codex login`) or Claude Code, then check again. Keys are saved in Arko’s folder, readable only by you.".to_string(),
+            arko::Need::Any => "Add an API key, or sign in to ChatGPT (`codex login`) or Claude Code, then check again.".to_string(),
             arko::Need::ChatGptLogin { problem, .. } => format!(
                 "Arko couldn’t use your ChatGPT login ({problem}). Sign in with `codex login`, or choose Codex’s auth.json file."
             ),
@@ -247,7 +247,7 @@ impl CredentialsForm {
             } => arko::accounts::outdated_text(version),
             // (Arko's own words: install, sign in or update the CLI.)
             arko::Need::Antigravity { .. } => self.need.message(),
-            _ => "The key is saved in Arko’s folder, readable only by you, and the session uses it at once.".to_string(),
+            _ => "The session uses the key at once.".to_string(),
         }
     }
 

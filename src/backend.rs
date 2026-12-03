@@ -37,8 +37,8 @@ pub use writes::{Read, SaveState, begin_read, observe_saves, save_state, write_l
 /// Reading accounts in words, for Settings.
 pub mod account_words {
     pub use super::accounts::{
-        CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KeySource, KeyState, LoginSource,
-        LoginState, Problem, Ready, outdated_text, source_words, switch_value, tilde,
+        CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState,
+        LoginSource, LoginState, Problem, Ready, outdated_text, source_words, switch_value, tilde,
     };
 }
 
@@ -1611,16 +1611,18 @@ impl Backend for FakeBackend {
             return Err("That doesn’t look like a key.".into());
         }
         let key = key_named(provider).ok_or_else(|| format!("Arko takes no {provider} key."))?;
-        let dotenv = self.root.join(".env");
         self.with_state(|state| {
             state.keys.push((provider.into(), value.into()));
             if let Some(row) = state.accounts.keys.iter_mut().find(|row| row.key == key) {
                 row.masked = Some(accounts::masked(value, key.prefix));
                 row.variable = key.name;
-                row.source = Some(account_words::KeySource::Arko(dotenv));
+                row.source = Some(account_words::KeySource::Keyring);
             }
         });
-        Ok(format!("Arko saved the {provider} key."))
+        Ok(format!(
+            "Arko saved the {provider} key in {}.",
+            account_words::KEYRING
+        ))
     }
 
     fn set_chatgpt_login(&self, path: &Path) -> Result<String, String> {
@@ -1727,13 +1729,15 @@ impl Backend for FakeBackend {
                 .iter_mut()
                 .find(|row| row.key.id == provider)
                 .ok_or_else(|| format!("Arko takes no {provider} key."))?;
-            if !matches!(row.source, Some(account_words::KeySource::Arko(_))) {
-                return Err("Arko didn’t save this key, so it can’t remove it.".into());
-            }
+            let from = match &row.source {
+                Some(account_words::KeySource::Keyring) => account_words::KEYRING,
+                Some(account_words::KeySource::Arko(_)) => "its .env",
+                _ => return Err("Arko didn’t save this key, so it can’t remove it.".into()),
+            };
             row.masked = None;
             row.source = None;
             state.keys.retain(|(id, _)| id != provider);
-            Ok(format!("Arko removed the {provider} key from its .env."))
+            Ok(format!("Arko removed the {provider} key from {from}."))
         })
     }
 
