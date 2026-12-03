@@ -1792,7 +1792,8 @@ mod tests {
         let menu = slash_menu("/new ", &reading).unwrap();
         let words: Vec<&str> = menu.items.iter().map(|item| item.label.as_ref()).collect();
         assert_eq!(words, ["continue"]);
-        assert!(!slash_menu("/handover-at", &reading).unwrap().complete);
+        assert!(slash_menu("/handover-at", &reading).unwrap().complete);
+        assert!(!slash_menu("/background-after", &reading).unwrap().complete);
 
         assert!(goes_bare(""));
         assert!(goes_bare("[continue]"));

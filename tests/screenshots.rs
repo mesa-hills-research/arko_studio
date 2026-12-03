@@ -4920,6 +4920,7 @@ fn session_info(mode: ThemeMode) -> Screenshot {
                 main_compacts: false,
                 workers_at: 200_000,
                 workers_compact: false,
+                workers_model_size: None,
             },
             text_replies: true,
             cc_compact: false,

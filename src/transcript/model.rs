@@ -1323,8 +1323,8 @@ fn step<'a>(entry: &'a Entry, layout: &Layout) -> quiet::Step<'a> {
             // failed.)
             content: super::row::opens(entry, false),
             ended: item.ended,
-            settled_at: item.settled_at,
             sealed: (layout.sealed)(item.id),
+            stood: item.stood,
         });
     }
     // A thought the reader opened on a line of its own stays there.
@@ -2529,17 +2529,17 @@ mod tests {
         );
     }
 
-    /// A long call (a command) has a Quiet row of its own while it runs. A
-    /// note that came below it meanwhile keeps it there once it ends, as
-    /// Arko places it for every client, and so does the agent reading the
+    /// A long call (a command) that a note came below while it ran stands on
+    /// a Quiet row of its own (`Item::stood`, which Arko sets for every
+    /// client). It keeps that row once it ends, and once the agent reads the
     /// note, which comes again with a new id and the one it waited as.
     #[test]
     fn a_note_that_waits_below_a_long_call_keeps_the_call_on_its_own_row() {
-        let command = |id: u64, status, settled_at| {
+        let command = |id: u64, status, stood| {
             let mut call = item(id, Kind::Call, "main", "$ cargo build");
             call.status = Some(status);
             call.turn = Some(1);
-            call.settled_at = settled_at;
+            call.stood = stood;
             call.act = Some(arko::remote::Act {
                 kind: arko::remote::ActKind::Command,
                 target: "cargo build".into(),
@@ -2552,8 +2552,8 @@ mod tests {
         note.pending = true;
         let mut model = model(vec![
             item(1, Kind::User, "main", "go"),
-            command(2, CallStatus::Ok, Some(3)),
-            command(3, CallStatus::Running, None),
+            command(2, CallStatus::Ok, false),
+            command(3, CallStatus::Running, true),
             note.clone(),
         ]);
         let members = |model: &Model| {
@@ -2565,10 +2565,10 @@ mod tests {
         };
         assert_eq!(members(&model), [vec![2], vec![3]]);
 
-        // It ends: the note came below it while it ran.
+        // It ends.
         let mut changes = Changes::default();
         model.apply(
-            Update::Change(command(3, CallStatus::Ok, Some(5))),
+            Update::Change(command(3, CallStatus::Ok, true)),
             &mut changes,
         );
         assert_eq!(members(&model), [vec![2], vec![3]]);
