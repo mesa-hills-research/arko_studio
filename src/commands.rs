@@ -46,7 +46,7 @@ impl Group {
         match self {
             Group::General => "General",
             Group::Sessions => "Sessions",
-            Group::Composer => "Message Box",
+            Group::Composer => "Message box",
             Group::Approvals => "Approvals",
             Group::Transcript => "Transcript",
             Group::Workers => "Workers",
@@ -187,196 +187,196 @@ pub fn commands() -> Vec<Command> {
         "Quit"
     };
     let mut commands = vec![
-        Command::new(General, "Command Palette…", CommandPalette)
+        Command::new(General, "Command palette…", CommandPalette)
             .keys(&["secondary-k", "secondary-shift-p"])
             .not_in_palette(),
-        Command::new(General, "Keyboard Shortcuts", KeyboardShortcuts).keys(&["secondary-/"]),
+        Command::new(General, "Keyboard shortcuts", KeyboardShortcuts).keys(&["secondary-/"]),
         Command::new(General, "Settings…", OpenSettings).keys(&["secondary-,"]),
-        Command::new(General, "Models & Accounts…", OpenAccounts),
-        Command::new(General, "Close Settings", CloseSettings)
+        Command::new(General, "Models & accounts…", OpenAccounts),
+        Command::new(General, "Close settings", CloseSettings)
             .keys(&["escape"])
             .context(crate::settings_page::CONTEXT)
             .not_in_palette(),
-        Command::new(General, "New Window", NewWindow).keys(&["secondary-shift-n"]),
+        Command::new(General, "New window", NewWindow).keys(&["secondary-shift-n"]),
         Command::new(General, "Find…", Find).keys(&["secondary-f"]),
         // Also where Ctrl+F belongs to the composer's Emacs or Vim keymap:
         // F3 opens Find when it isn't open.
-        Command::new(General, "Find Next", FindNext).keys(if mac {
+        Command::new(General, "Find next", FindNext).keys(if mac {
             &["cmd-g", "f3"]
         } else {
             &["f3"]
         }),
-        Command::new(General, "Find Previous", FindPrevious).keys(if mac {
+        Command::new(General, "Find previous", FindPrevious).keys(if mac {
             &["cmd-shift-g", "shift-f3"]
         } else {
             &["shift-f3"]
         }),
-        Command::new(General, "Close Window", CloseWindow).keys(if mac { &["cmd-w"] } else { &[] }),
+        Command::new(General, "Close window", CloseWindow).keys(if mac { &["cmd-w"] } else { &[] }),
         Command::new(General, "Minimize", Minimize).keys(if mac { &["cmd-m"] } else { &[] }),
         Command::new(General, if mac { "Zoom" } else { "Maximize" }, Zoom),
-        Command::new(General, "Open Arko’s Folder", OpenDataFolder),
-        Command::new(General, "Open Logs Folder", OpenLogsFolder),
+        Command::new(General, "Open Arko’s folder", OpenDataFolder),
+        Command::new(General, "Open logs folder", OpenLogsFolder),
         Command::new(General, "About Arko Studio", About),
         Command::new(General, quit, Quit).keys(&["secondary-q"]),
-        Command::new(Sessions, "New Session", NewSession).keys(&["secondary-n"]),
-        Command::new(Sessions, "Go to Session…", FocusSessionFilter).keys(&["secondary-p"]),
-        Command::new(Sessions, "Session Info…", SessionInfo),
-        Command::new(Sessions, "Rename Session…", RenameSession),
-        Command::new(Sessions, "Rename Session…", RenameSession)
+        Command::new(Sessions, "New session", NewSession).keys(&["secondary-n"]),
+        Command::new(Sessions, "Go to session…", FocusSessionFilter).keys(&["secondary-p"]),
+        Command::new(Sessions, "Session info…", SessionInfo),
+        Command::new(Sessions, "Rename session…", RenameSession),
+        Command::new(Sessions, "Rename session…", RenameSession)
             .keys(&["f2"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Branch from Here", BranchSession),
-        Command::new(Sessions, "Hand Over Now", HandOverNow),
-        Command::new(Sessions, "Refresh Cache", RefreshCache),
-        Command::new(Sessions, "Share Web Page", ShareWebPage),
-        Command::new(Sessions, "Stop Sharing Web Page", StopSharingWebPage),
+        Command::new(Sessions, "Branch from here", BranchSession),
+        Command::new(Sessions, "Hand over now", HandOverNow),
+        Command::new(Sessions, "Refresh cache", RefreshCache),
+        Command::new(Sessions, "Share web page", ShareWebPage),
+        Command::new(Sessions, "Stop sharing web page", StopSharingWebPage),
         Command::new(Sessions, "Export as Markdown…", ExportMarkdown),
-        Command::new(Sessions, "Close Session", CloseSession),
-        Command::new(Sessions, "Delete Session…", DeleteSession),
-        Command::new(Sessions, "Delete Session…", DeleteSession)
+        Command::new(Sessions, "Close session", CloseSession),
+        Command::new(Sessions, "Delete session…", DeleteSession),
+        Command::new(Sessions, "Delete session…", DeleteSession)
             .keys(&["delete", "backspace"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Previous in the List", SelectPrevious)
+        Command::new(Sessions, "Previous in the list", SelectPrevious)
             .keys(&["up"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Next in the List", SelectNext)
+        Command::new(Sessions, "Next in the list", SelectNext)
             .keys(&["down"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "First in the List", SelectFirst)
+        Command::new(Sessions, "First in the list", SelectFirst)
             .keys(&["home"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Last in the List", SelectLast)
+        Command::new(Sessions, "Last in the list", SelectLast)
             .keys(&["end"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Close Group or Conversations", Collapse)
+        Command::new(Sessions, "Close group or conversations", Collapse)
             .keys(&["left"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Open Group or Conversations", Expand)
+        Command::new(Sessions, "Open group or conversations", Expand)
             .keys(&["right"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Open Session", OpenSelected)
+        Command::new(Sessions, "Open session", OpenSelected)
             .keys(&["enter"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "From the Filter to the List", FocusList)
+        Command::new(Sessions, "From the filter to the list", FocusList)
             .keys(&["down"])
             .context(FILTER_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Clear the Filter", ClearFilter)
+        Command::new(Sessions, "Clear the filter", ClearFilter)
             .keys(&["escape"])
             .context(FILTER_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Cancel Renaming", CancelRename)
+        Command::new(Sessions, "Cancel renaming", CancelRename)
             .keys(&["escape"])
             .context(RENAME_CONTEXT)
             .not_in_palette(),
         // Free in every keymap on Linux and Windows. On macOS the default
         // keymap takes it to a line's start, which the empty composer
         // turns into this.
-        Command::new(Composer, "Edit the Last Message", EditLastMessage)
+        Command::new(Composer, "Edit the last message", EditLastMessage)
             .keys(&["alt-up"])
             .context(crate::composer::CONTEXT)
             .not_in_palette(),
         // Option+Q on macOS. Free in every keymap, and in the terminal.
         Command::new(
             Composer,
-            "Answer Questions",
+            "Answer questions",
             crate::questions::AnswerQuestions,
         )
         .keys(&["alt-q"]),
-        Command::new(Composer, "Answer in Chat", crate::questions::AnswerInChat)
+        Command::new(Composer, "Answer in chat", crate::questions::AnswerInChat)
             .keys(&["escape"])
             .context(crate::questions::PANEL_CONTEXT)
             .not_in_palette(),
-        Command::new(Composer, "Expand the Message Box", ExpandComposer)
+        Command::new(Composer, "Expand the message box", ExpandComposer)
             .keys(&["secondary-shift-e"]),
         Command::new(Composer, "Stop", StopTurn).keys(&["secondary-."]),
         // Esc stops a turn from the composer too (it handles that key itself).
-        Command::new(Composer, "Move to Background", MoveToBackground).keys(&["ctrl-b"]),
+        Command::new(Composer, "Move to background", MoveToBackground).keys(&["ctrl-b"]),
         // They work while the message box has the keyboard, since its words
         // go with the answer. No keymap of the box takes them.
-        Command::new(Approvals, "Approve Selected", approvals::ApproveSelected)
+        Command::new(Approvals, "Approve selected", approvals::ApproveSelected)
             .keys(&["secondary-shift-a"]),
-        Command::new(Approvals, "Reject All", approvals::RejectAll).keys(&["secondary-shift-r"]),
+        Command::new(Approvals, "Reject all", approvals::RejectAll).keys(&["secondary-shift-r"]),
         // Option+A on macOS, beside Alt+Q.
-        Command::new(Approvals, "Focus Approvals", approvals::FocusApprovals).keys(&["alt-a"]),
-        Command::new(Approvals, "Approve Selected", approvals::Confirm)
+        Command::new(Approvals, "Focus approvals", approvals::FocusApprovals).keys(&["alt-a"]),
+        Command::new(Approvals, "Approve selected", approvals::Confirm)
             .keys(&["enter"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Previous Request", approvals::SelectPrevious)
+        Command::new(Approvals, "Previous request", approvals::SelectPrevious)
             .keys(&["up"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Next Request", approvals::SelectNext)
+        Command::new(Approvals, "Next request", approvals::SelectNext)
             .keys(&["down"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Select or Deselect", approvals::ToggleSelected)
+        Command::new(Approvals, "Select or deselect", approvals::ToggleSelected)
             .keys(&["space"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Select All or None", approvals::SelectAll)
+        Command::new(Approvals, "Select all or none", approvals::SelectAll)
             .keys(&["a"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Open Details", approvals::OpenDetails)
+        Command::new(Approvals, "Open details", approvals::OpenDetails)
             .keys(&["right"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Include Message", approvals::ToggleMessage)
+        Command::new(Approvals, "Include message", approvals::ToggleMessage)
             .keys(&["m"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Close Details", approvals::CloseDetails)
+        Command::new(Approvals, "Close details", approvals::CloseDetails)
             .keys(&["escape"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
         // A box of text in the details, once Tab reaches it.
-        Command::new(Approvals, "Scroll Up", approvals::ScrollUp)
+        Command::new(Approvals, "Scroll up", approvals::ScrollUp)
             .keys(&["up"])
             .context(approvals::BOX_CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Scroll Down", approvals::ScrollDown)
+        Command::new(Approvals, "Scroll down", approvals::ScrollDown)
             .keys(&["down"])
             .context(approvals::BOX_CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Scroll Up a Page", approvals::ScrollPageUp)
+        Command::new(Approvals, "Scroll up a page", approvals::ScrollPageUp)
             .keys(&["pageup"])
             .context(approvals::BOX_CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Scroll Down a Page", approvals::ScrollPageDown)
+        Command::new(Approvals, "Scroll down a page", approvals::ScrollPageDown)
             .keys(&["pagedown"])
             .context(approvals::BOX_CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Scroll to the Start", approvals::ScrollToStart)
+        Command::new(Approvals, "Scroll to the start", approvals::ScrollToStart)
             .keys(&["home"])
             .context(approvals::BOX_CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Scroll to the End", approvals::ScrollToEnd)
+        Command::new(Approvals, "Scroll to the end", approvals::ScrollToEnd)
             .keys(&["end"])
             .context(approvals::BOX_CONTEXT)
             .not_in_palette(),
-        Command::new(Transcript, "Full Transcript", ViewFull),
-        Command::new(Transcript, "Quiet Transcript", ViewQuiet),
-        Command::new(Transcript, "Messages Only", ViewMessages),
-        Command::new(Transcript, "Show Markdown Source", ToggleMarkdownSource),
-        Command::new(Transcript, "Next Transcript View", CycleView).keys(&["secondary-shift-o"]),
+        Command::new(Transcript, "Full transcript", ViewFull),
+        Command::new(Transcript, "Quiet transcript", ViewQuiet),
+        Command::new(Transcript, "Messages only", ViewMessages),
+        Command::new(Transcript, "Show Markdown source", ToggleMarkdownSource),
+        Command::new(Transcript, "Next transcript view", CycleView).keys(&["secondary-shift-o"]),
         Command::new(Transcript, "Copy", gpui_kit::component::input::Copy)
             .keys(&["secondary-c"])
             .context(crate::transcript::CONTEXT)
             .not_in_palette(),
         Command::new(
             Transcript,
-            "Scroll Up a Page",
+            "Scroll up a page",
             crate::transcript::ScrollPageUp,
         )
         .keys(&["pageup"])
@@ -384,7 +384,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Transcript,
-            "Scroll Down a Page",
+            "Scroll down a page",
             crate::transcript::ScrollPageDown,
         )
         .keys(&["pagedown"])
@@ -392,7 +392,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Transcript,
-            "Scroll to the Start",
+            "Scroll to the start",
             crate::transcript::ScrollToStart,
         )
         .keys(&["home", "secondary-home"])
@@ -400,7 +400,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Transcript,
-            "Jump to Latest",
+            "Jump to latest",
             crate::transcript::ScrollToLatest,
         )
         .keys(&["end", "secondary-end"])
@@ -408,25 +408,25 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Transcript,
-            "Focus Transcript",
+            "Focus transcript",
             crate::transcript::FocusTranscript,
         )
         .keys(&["f6"]),
         Command::new(
             Transcript,
-            "Previous Row",
+            "Previous row",
             crate::transcript::SelectPrevious,
         )
         .keys(&["up"])
         .context(crate::transcript::CONTEXT)
         .not_in_palette(),
-        Command::new(Transcript, "Next Row", crate::transcript::SelectNext)
+        Command::new(Transcript, "Next row", crate::transcript::SelectNext)
             .keys(&["down"])
             .context(crate::transcript::CONTEXT)
             .not_in_palette(),
         Command::new(
             Transcript,
-            "Open or Close Row",
+            "Open or close row",
             crate::transcript::ToggleRow,
         )
         .keys(&["enter"])
@@ -434,50 +434,50 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Transcript,
-            "Back to the Message Box",
+            "Back to the message box",
             crate::transcript::Leave,
         )
         .keys(&["escape"])
         .context(crate::transcript::CONTEXT)
         .not_in_palette(),
         // The workers panel's list, and a worker's view in it.
-        Command::new(Workers, "Previous Worker", workers_panel::SelectPrevious)
+        Command::new(Workers, "Previous worker", workers_panel::SelectPrevious)
             .keys(&["up"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Workers, "Next Worker", workers_panel::SelectNext)
+        Command::new(Workers, "Next worker", workers_panel::SelectNext)
             .keys(&["down"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Workers, "First Worker", workers_panel::SelectFirst)
+        Command::new(Workers, "First worker", workers_panel::SelectFirst)
             .keys(&["home"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Workers, "Last Worker", workers_panel::SelectLast)
+        Command::new(Workers, "Last worker", workers_panel::SelectLast)
             .keys(&["end"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Workers, "Next Worker, Then On", workers_panel::TabNext)
+        Command::new(Workers, "Next worker, then on", workers_panel::TabNext)
             .keys(&["tab"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
         Command::new(
             Workers,
-            "Previous Worker, Then Back",
+            "Previous worker, then back",
             workers_panel::TabPrevious,
         )
         .keys(&["shift-tab"])
         .context(workers_panel::LIST_CONTEXT)
         .not_in_palette(),
-        Command::new(Workers, "Open Worker", workers_panel::OpenSelected)
+        Command::new(Workers, "Open worker", workers_panel::OpenSelected)
             .keys(&["enter"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Workers, "Back to the Message Box", workers_panel::Back)
+        Command::new(Workers, "Back to the message box", workers_panel::Back)
             .keys(&["escape"])
             .context(workers_panel::LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Workers, "All Workers", workers_panel::Back)
+        Command::new(Workers, "All workers", workers_panel::Back)
             .keys(&["escape"])
             .context(workers_panel::WORKER_CONTEXT)
             .not_in_palette(),
@@ -492,17 +492,17 @@ pub fn commands() -> Vec<Command> {
             .context(WINDOW_CONTEXT)
             .not_in_palette(),
         // The notifications panel's list, and what works on all of them.
-        Command::new(Notifications, "Toggle Notifications", ToggleNotifications)
+        Command::new(Notifications, "Toggle notifications", ToggleNotifications)
             .keys(&["secondary-shift-m"]),
         Command::new(
             Notifications,
-            "Mark All Notifications Read",
+            "Mark all notifications read",
             MarkNotificationsRead,
         ),
-        Command::new(Notifications, "Clear Notifications", ClearNotifications),
+        Command::new(Notifications, "Clear notifications", ClearNotifications),
         Command::new(
             Notifications,
-            "Previous Notification",
+            "Previous notification",
             notifications_panel::SelectPrevious,
         )
         .keys(&["up"])
@@ -510,7 +510,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Notifications,
-            "Next Notification",
+            "Next notification",
             notifications_panel::SelectNext,
         )
         .keys(&["down"])
@@ -518,7 +518,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Notifications,
-            "First Notification",
+            "First notification",
             notifications_panel::SelectFirst,
         )
         .keys(&["home"])
@@ -526,7 +526,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Notifications,
-            "Last Notification",
+            "Last notification",
             notifications_panel::SelectLast,
         )
         .keys(&["end"])
@@ -534,7 +534,7 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Notifications,
-            "Open Notification",
+            "Open notification",
             notifications_panel::OpenSelected,
         )
         .keys(&["enter"])
@@ -542,24 +542,24 @@ pub fn commands() -> Vec<Command> {
         .not_in_palette(),
         Command::new(
             Notifications,
-            "Back to the Message Box",
+            "Back to the message box",
             notifications_panel::Back,
         )
         .keys(&["escape"])
         .context(notifications_panel::LIST_CONTEXT)
         .not_in_palette(),
-        Command::new(View, "Toggle Sidebar", ToggleSidebar).keys(&["secondary-\\"]),
-        Command::new(View, "Toggle Workers Panel", ToggleWorkersPanel)
+        Command::new(View, "Toggle sidebar", ToggleSidebar).keys(&["secondary-\\"]),
+        Command::new(View, "Toggle workers panel", ToggleWorkersPanel)
             .keys(&["secondary-shift-\\"]),
-        Command::new(View, "Zoom In", ZoomIn).keys(&["secondary-=", "secondary-+"]),
-        Command::new(View, "Zoom Out", ZoomOut).keys(&["secondary--"]),
-        Command::new(View, "Actual Size", ResetZoom).keys(&["secondary-0"]),
+        Command::new(View, "Zoom in", ZoomIn).keys(&["secondary-=", "secondary-+"]),
+        Command::new(View, "Zoom out", ZoomOut).keys(&["secondary--"]),
+        Command::new(View, "Actual size", ResetZoom).keys(&["secondary-0"]),
     ];
     if mac {
         commands.extend([
             Command::new(General, "Hide Arko Studio", Hide).keys(&["cmd-h"]),
-            Command::new(General, "Hide Others", HideOthers).keys(&["alt-cmd-h"]),
-            Command::new(General, "Show All", ShowAll),
+            Command::new(General, "Hide others", HideOthers).keys(&["alt-cmd-h"]),
+            Command::new(General, "Show all", ShowAll),
         ]);
     }
     commands

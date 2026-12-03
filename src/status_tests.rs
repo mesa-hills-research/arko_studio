@@ -718,8 +718,8 @@ fn the_composers_caret_leaves_the_other_panes_alone(cx: &mut TestAppContext) {
     }
 }
 
-/// Share Web Page serves the page where Settings say and shows its links
-/// once it's up. Stop Sharing Web Page stops it.
+/// Share web page serves the page where Settings say and shows its links
+/// once it's up. Stop sharing web page stops it.
 #[gpui_kit::test]
 fn sharing_the_web_page_serves_it_and_shows_its_links(cx: &mut TestAppContext) {
     let (window, workspace, session) = window_with_session(cx);
@@ -792,8 +792,8 @@ fn page_requests_report_errors_without_waiting_for_a_timeout(cx: &mut TestAppCon
     assert!(!cx.read(|cx| workspace.read(cx).status_bar().read(cx).is_web_page_open()));
 }
 
-/// In a new session, before its first message, Share Web Page, Stop
-/// Sharing Web Page and Refresh Cache each say why they can't, from the
+/// In a new session, before its first message, Share web page, Stop
+/// sharing web page and Refresh cache each say why they can't, from the
 /// menu and the command palette alike (both send the same action).
 #[gpui_kit::test]
 fn a_new_session_says_why_it_cant_share_yet(cx: &mut TestAppContext) {
@@ -815,13 +815,13 @@ fn a_new_session_says_why_it_cant_share_yet(cx: &mut TestAppContext) {
         act(cx, window, |window, cx| window.dispatch_action(action, cx));
         assert_eq!(notes(cx), said + 1);
     }
-    // The palette offers Share Web Page with the same action.
+    // The palette offers Share web page with the same action.
     assert!(crate::commands::commands().iter().any(
         |command| command.in_palette && command.action.partial_eq(&crate::menus::ShareWebPage)
     ));
 }
 
-/// Refresh Cache asks the session to keep its cache warm, and says why it
+/// Refresh cache asks the session to keep its cache warm, and says why it
 /// couldn't.
 #[gpui_kit::test]
 fn refresh_cache_asks_the_session(cx: &mut TestAppContext) {
@@ -843,7 +843,7 @@ fn refresh_cache_asks_the_session(cx: &mut TestAppContext) {
 }
 
 /// On arko's engine: after a turn the bar shows the context and the cache
-/// timer, the session's info reads what /session says, and Refresh Cache
+/// timer, the session's info reads what /session says, and Refresh cache
 /// asks the model to keep the cache warm.
 #[gpui_kit::test]
 fn the_bar_and_the_info_follow_a_session_on_the_engine(cx: &mut TestAppContext) {
@@ -898,7 +898,7 @@ fn the_bar_and_the_info_follow_a_session_on_the_engine(cx: &mut TestAppContext) 
     // The indexes come with the facts, from the engine: the folder has none.
     assert!(facts.indexes.is_empty(), "{:?}", facts.indexes);
 
-    // Refresh Cache: the model is asked again.
+    // Refresh cache: the model is asked again.
     let asked = mock.bodies.lock().unwrap().len();
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(crate::menus::RefreshCache), cx)
@@ -1000,7 +1000,7 @@ fn page_addr(
     })
 }
 
-/// Share Web Page serves where Settings say (here this computer only),
+/// Share web page serves where Settings say (here this computer only),
 /// even in a session that served on every network before.
 #[gpui_kit::test]
 fn sharing_serves_where_settings_say_not_where_the_page_was(cx: &mut TestAppContext) {

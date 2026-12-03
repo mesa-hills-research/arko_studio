@@ -110,7 +110,7 @@ pub fn remember_placement(window: &Window, cx: &mut App) {
 }
 
 /// The one close check. The macOS and Windows close buttons, Alt+F4, the
-/// Linux compositor and title bar, Close Window and Quit all end here.
+/// Linux compositor and title bar, Close window and Quit all end here.
 ///
 /// Closing the last window quits the app on Windows and Linux, so its
 /// sessions close first (asking about the work still running), and the app

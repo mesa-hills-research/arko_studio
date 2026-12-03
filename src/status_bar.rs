@@ -69,7 +69,7 @@ pub struct StatusBar {
     cost: Option<CostReport>,
     /// The web page's popover shows.
     web_page_open: bool,
-    /// It opens as soon as the page is served (Share Web Page).
+    /// It opens as soon as the page is served (Share web page).
     web_page_asked: bool,
     /// The session's latest Stop or Close, invalidating older popovers.
     web_page_epoch: u64,

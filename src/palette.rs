@@ -86,7 +86,7 @@ pub fn sections(sessions: &[SessionEntry]) -> Vec<Section> {
     let mut sessions: Vec<&SessionEntry> = sessions.iter().collect();
     sessions.sort_by_key(|session| std::cmp::Reverse(session.activity()));
     sections.push(Section {
-        title: "Go to Session",
+        title: "Go to session",
         rows: sessions
             .into_iter()
             .map(|session| Row {
@@ -110,7 +110,7 @@ pub fn sections(sessions: &[SessionEntry]) -> Vec<Section> {
 /// its name and what it does.
 fn arko_commands() -> Section {
     Section {
-        title: "Arko Commands",
+        title: "Arko commands",
         rows: arko::commands::COMMANDS
             .iter()
             .filter(|command| command.runs == arko::commands::Runs::Session)
@@ -237,14 +237,14 @@ mod tests {
             [
                 "General",
                 "Sessions",
-                "Message Box",
+                "Message box",
                 "Approvals",
                 "Transcript",
                 "Notifications",
                 "View",
-                "Arko Commands",
+                "Arko commands",
                 "Settings",
-                "Go to Session"
+                "Go to session"
             ]
         );
         let labels = |title: &str| -> Vec<String> {
@@ -258,7 +258,7 @@ mod tests {
                 .collect()
         };
         // The palette leaves itself out, and keys that move around a list.
-        assert!(!labels("General").contains(&"Command Palette…".to_string()));
+        assert!(!labels("General").contains(&"Command palette…".to_string()));
         assert!(
             !labels("Sessions")
                 .iter()
@@ -267,23 +267,23 @@ mod tests {
         // Each command once.
         let rename = labels("Sessions")
             .iter()
-            .filter(|label| *label == "Rename Session…")
+            .filter(|label| *label == "Rename session…")
             .count();
         assert_eq!(rename, 1);
         assert_eq!(labels("Settings")[0], "Settings › Appearance");
         // Arko's commands, those of the full-screen terminal view left out.
-        assert!(labels("Arko Commands").contains(&"/cost".to_string()));
-        assert!(!labels("Arko Commands").contains(&"/watch".to_string()));
+        assert!(labels("Arko commands").contains(&"/cost".to_string()));
+        assert!(!labels("Arko commands").contains(&"/watch".to_string()));
         // The most recent session first.
         assert_eq!(
-            labels("Go to Session")[0],
+            labels("Go to session")[0],
             "Split the engine out of main.rs"
         );
         let last = sections.last().unwrap().rows.last().unwrap();
         assert!(matches!(last.target, Target::Session(_)));
     }
 
-    /// "Go to Session" lists a session by its short name, and finds it by
+    /// "Go to session" lists a session by its short name, and finds it by
     /// the whole first line of its conversation.
     #[test]
     fn a_session_is_found_by_its_whole_first_line() {
@@ -301,7 +301,7 @@ mod tests {
         let sections = sections(&sessions);
         let row = sections
             .iter()
-            .find(|section| section.title == "Go to Session")
+            .find(|section| section.title == "Go to session")
             .unwrap()
             .rows
             .iter()

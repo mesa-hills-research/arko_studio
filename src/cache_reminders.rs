@@ -636,7 +636,7 @@ impl Render for Countdown {
     }
 }
 
-/// Keeps `session`'s cache warm now (Session › Refresh Cache), from
+/// Keeps `session`'s cache warm now (Session › Refresh cache), from
 /// `window`, saying how it went as the reminder's Refresh does.
 pub fn refresh(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     let reminders = cx

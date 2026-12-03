@@ -70,7 +70,7 @@ accounts**, or use an existing ChatGPT or Claude Code login. Type a message and 
 send it. **Settings › Input** changes the send key.
 
 Open a session from the sidebar, then click its title at the top of the window to open
-**Session info**. Use **Help › Keyboard Shortcuts** to find an action's keys.
+**Session info**. Use **Help › Keyboard shortcuts** to find an action's keys.
 
 ## More
 

@@ -159,8 +159,8 @@ fn a_folder_menu_starts_an_agent_session_in_that_folder(cx: &mut TestAppContext)
     });
     act(cx, window, |window, cx| {
         let mut menu = window.within("popup-menu");
-        assert_eq!(menu.find(0_usize).label(), Some("New Session"));
-        assert_eq!(menu.find(1_usize).label(), Some("Open Folder"));
+        assert_eq!(menu.find(0_usize).label(), Some("New session"));
+        assert_eq!(menu.find(1_usize).label(), Some("Open folder"));
         menu.click(0_usize, cx);
     });
     assert_eq!(open_title(&workspace, cx), None);
@@ -2485,7 +2485,7 @@ fn the_command_palette_runs_commands_in_the_window(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| workspace.read(cx).settings().is_none()));
 }
 
-/// The View menu's Show Markdown Source, as the menus have it now: whether
+/// The View menu's Show Markdown source, as the menus have it now: whether
 /// it is checked, and whether it is disabled.
 fn markdown_source_item(cx: &mut TestAppContext) -> (bool, bool) {
     use gpui_kit::OwnedMenuItem;
@@ -2505,14 +2505,14 @@ fn markdown_source_item(cx: &mut TestAppContext) -> (bool, bool) {
                     checked,
                     disabled,
                     ..
-                } if name == "Show Markdown Source" => Some((*checked, *disabled)),
+                } if name == "Show Markdown source" => Some((*checked, *disabled)),
                 _ => None,
             })
-            .expect("Show Markdown Source in the View menu")
+            .expect("Show Markdown source in the View menu")
     })
 }
 
-/// View › Show Markdown Source and the command palette's entry for it turn
+/// View › Show Markdown source and the command palette's entry for it turn
 /// the session's source view on and off. The menu item is checked while it
 /// is on, and disabled while Settings has Markdown off, as there is nothing
 /// to show then.
@@ -2612,7 +2612,7 @@ fn the_shortcuts_sheet_opens_on_mod_slash_and_searches(cx: &mut TestAppContext) 
     let (window, _) = open(cx, 1300.);
     let sheet = crate::shortcuts::shortcuts();
     let row = |name: &str| sheet.iter().position(|row| row.name == name).unwrap();
-    let (zoom_in, stop) = (row("Zoom In"), row("Stop"));
+    let (zoom_in, stop) = (row("Zoom in"), row("Stop"));
     act(cx, window, |window, cx| window.press("secondary-/", cx));
     act(cx, window, |window, cx| {
         assert!(window.try_find("shortcuts").is_some());

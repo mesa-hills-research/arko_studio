@@ -172,8 +172,8 @@ pub(crate) fn menus(state: MenuStateKey) -> Vec<Menu> {
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(format!("Hide {APP_NAME}"), Hide),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            MenuItem::action("Hide others", HideOthers),
+            MenuItem::action("Show all", ShowAll),
             MenuItem::separator(),
             MenuItem::action(format!("Quit {APP_NAME}"), Quit),
         ]));
@@ -189,13 +189,13 @@ pub(crate) fn menus(state: MenuStateKey) -> Vec<Menu> {
 
 fn file_menu(mac: bool) -> Menu {
     let mut items = vec![
-        MenuItem::action("New Session", NewSession),
-        MenuItem::action("New Window", NewWindow),
+        MenuItem::action("New session", NewSession),
+        MenuItem::action("New window", NewWindow),
     ];
     if mac {
         items.extend([
             MenuItem::separator(),
-            MenuItem::action("Close Window", CloseWindow),
+            MenuItem::action("Close window", CloseWindow),
         ]);
     } else {
         let quit = if cfg!(target_os = "windows") {
@@ -223,7 +223,7 @@ fn edit_menu() -> Menu {
         MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
         MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
         MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
-        MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+        MenuItem::os_action("Select all", input::SelectAll, OsAction::SelectAll),
         MenuItem::separator(),
         MenuItem::action("Find…", Find),
     ])
@@ -231,68 +231,68 @@ fn edit_menu() -> Menu {
 
 fn view_menu(state: MenuStateKey) -> Menu {
     let sidebar = if state.sidebar_open {
-        "Hide Sidebar"
+        "Hide sidebar"
     } else {
-        "Show Sidebar"
+        "Show sidebar"
     };
     Menu::new("View").items([
         MenuItem::action(sidebar, ToggleSidebar),
-        MenuItem::action("Workers Panel", ToggleWorkersPanel),
+        MenuItem::action("Workers panel", ToggleWorkersPanel),
         MenuItem::action("Notifications", ToggleNotifications),
         MenuItem::separator(),
         checked(
-            "Full Transcript",
+            "Full transcript",
             ViewFull,
             state.view == prefs::TranscriptView::Full,
         ),
         checked(
-            "Quiet Transcript",
+            "Quiet transcript",
             ViewQuiet,
             state.view == prefs::TranscriptView::Quiet,
         ),
         checked(
-            "Messages Only",
+            "Messages only",
             ViewMessages,
             state.view == prefs::TranscriptView::Messages,
         ),
-        MenuItem::action("Next Transcript View", CycleView),
+        MenuItem::action("Next transcript view", CycleView),
         MenuItem::separator(),
         // With Markdown off in Settings, every text shows as written already.
         MenuItem::Action {
-            name: "Show Markdown Source".into(),
+            name: "Show Markdown source".into(),
             action: Box::new(ToggleMarkdownSource),
             os_action: None,
             checked: state.source,
             disabled: !state.markdown,
         },
         MenuItem::separator(),
-        MenuItem::action("Zoom In", ZoomIn),
-        MenuItem::action("Zoom Out", ZoomOut),
-        MenuItem::action("Actual Size", ResetZoom),
+        MenuItem::action("Zoom in", ZoomIn),
+        MenuItem::action("Zoom out", ZoomOut),
+        MenuItem::action("Actual size", ResetZoom),
         MenuItem::separator(),
-        MenuItem::action("Command Palette…", CommandPalette),
-        MenuItem::action("Go to Session…", FocusSessionFilter),
+        MenuItem::action("Command palette…", CommandPalette),
+        MenuItem::action("Go to session…", FocusSessionFilter),
     ])
 }
 
 fn session_menu() -> Menu {
     Menu::new("Session").items([
-        MenuItem::action("Session Info…", SessionInfo),
+        MenuItem::action("Session info…", SessionInfo),
         MenuItem::action("Rename…", RenameSession),
-        MenuItem::action("Branch from Here", BranchSession),
+        MenuItem::action("Branch from here", BranchSession),
         MenuItem::action("Export as Markdown…", ExportMarkdown),
         MenuItem::separator(),
-        MenuItem::action("Answer Questions", crate::questions::AnswerQuestions),
+        MenuItem::action("Answer questions", crate::questions::AnswerQuestions),
         MenuItem::action("Stop", StopTurn),
-        MenuItem::action("Move to Background", MoveToBackground),
-        MenuItem::action("Hand Over Now", HandOverNow),
-        MenuItem::action("Refresh Cache", RefreshCache),
+        MenuItem::action("Move to background", MoveToBackground),
+        MenuItem::action("Hand over now", HandOverNow),
+        MenuItem::action("Refresh cache", RefreshCache),
         MenuItem::separator(),
-        MenuItem::action("Share Web Page", ShareWebPage),
-        MenuItem::action("Stop Sharing Web Page", StopSharingWebPage),
+        MenuItem::action("Share web page", ShareWebPage),
+        MenuItem::action("Stop sharing web page", StopSharingWebPage),
         MenuItem::separator(),
-        MenuItem::action("Close Session", CloseSession),
-        MenuItem::action("Delete Session…", DeleteSession),
+        MenuItem::action("Close session", CloseSession),
+        MenuItem::action("Delete session…", DeleteSession),
     ])
 }
 
@@ -303,16 +303,16 @@ fn window_menu(mac: bool) -> Menu {
         MenuItem::action("Minimize", Minimize),
         MenuItem::action(zoom, Zoom),
         MenuItem::separator(),
-        MenuItem::action("New Window", NewWindow),
+        MenuItem::action("New window", NewWindow),
     ])
 }
 
 fn help_menu(mac: bool) -> Menu {
     let mut items = vec![
-        MenuItem::action("Keyboard Shortcuts", KeyboardShortcuts),
+        MenuItem::action("Keyboard shortcuts", KeyboardShortcuts),
         MenuItem::separator(),
-        MenuItem::action("Open Arko’s Folder", OpenDataFolder),
-        MenuItem::action("Open Logs Folder", OpenLogsFolder),
+        MenuItem::action("Open Arko’s folder", OpenDataFolder),
+        MenuItem::action("Open logs folder", OpenLogsFolder),
     ];
     if !mac {
         items.extend([
@@ -367,8 +367,8 @@ mod tests {
         let view = |menus: &[Menu]| {
             names(menus.iter().find(|menu| menu.name == "View").unwrap())[0].clone()
         };
-        assert_eq!(view(&open), "Hide Sidebar");
-        assert_eq!(view(&closed), "Show Sidebar");
+        assert_eq!(view(&open), "Hide sidebar");
+        assert_eq!(view(&closed), "Show sidebar");
     }
 
     #[test]
@@ -383,7 +383,7 @@ mod tests {
         for menu in menus(MenuStateKey::default()) {
             for name in names(&menu) {
                 let opens_more = [
-                    "Settings", "Export", "Find", "Rename", "Delete", "Info", "Palette", "Go to",
+                    "Settings", "Export", "Find", "Rename", "Delete", "info", "palette", "Go to",
                 ]
                 .iter()
                 .any(|word| name.contains(word));

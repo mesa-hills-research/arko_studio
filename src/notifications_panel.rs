@@ -1149,9 +1149,9 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Toggle Notifications",
-                "Mark All Notifications Read",
-                "Clear Notifications"
+                "Toggle notifications",
+                "Mark all notifications read",
+                "Clear notifications"
             ]
         );
     }
