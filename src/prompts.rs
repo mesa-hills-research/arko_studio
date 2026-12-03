@@ -250,7 +250,7 @@ impl CredentialsForm {
 fn credentials_text(need: &arko::Need, key_entry: Option<KeyEntry>) -> String {
     if key_entry == Some(KeyEntry::Environment) {
         if matches!(need, arko::Need::Any) {
-            return "Sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save an API key: set one in the environment Arko Studio starts in, then restart Arko Studio.".to_string();
+            return "Sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save an API key. Set one in the environment Arko Studio starts in, then restart Arko Studio.".to_string();
         }
         if let Some(key) =
             key_provider(need).and_then(|id| arko::accounts::KEYS.iter().find(|key| key.id == id))
@@ -1020,7 +1020,7 @@ mod tests {
         );
         assert_eq!(
             credentials_text(&arko::Need::Any, Some(KeyEntry::Environment)),
-            "Sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save an API key: set one in the environment Arko Studio starts in, then restart Arko Studio."
+            "Sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save an API key. Set one in the environment Arko Studio starts in, then restart Arko Studio."
         );
     }
 

@@ -336,7 +336,7 @@ impl ExtensionsPage {
                     .key(super::group_key("Projects’ servers", &revision))
                     .title("Projects’ servers")
                     .description(
-                        "A project’s .arko/mcp.json and .mcp.json would run programs as soon as a session opens in its folder, so Arko asks first, and remembers the answer until the file’s servers change.",
+                        "A project’s .arko/mcp.json and .mcp.json would run programs as soon as a session opens in its folder, so Arko asks first and remembers the answer until the file’s servers change.",
                     )
                     .items(projects),
             );
