@@ -243,10 +243,10 @@ version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fca092251864b76a91d11e88ae577b72e025701f2522ec1c02c9b71ed7f54739"
 dependencies = [
- "arko_agents",
+ "arko_agents 0.10.0",
  "arko_ai",
  "arko_index",
- "arko_workflows",
+ "arko_workflows 0.11.0",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -329,10 +329,38 @@ dependencies = [
 ]
 
 [[package]]
-name = "arko_ai"
-version = "0.4.0"
+name = "arko_agents"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db61b0c8ae97007f50bf1a65c6385efa0ff12a49f560cf870a2eece4194c0a8f"
+checksum = "6a60131cf7f1d31aac8d4c3d1cfab5a0d8a12fc7f22e1ef1b2679b427eabed47"
+dependencies = [
+ "arko_ai",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "ignore",
+ "log",
+ "nix",
+ "regex",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "shellexpand",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "walkdir",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "arko_ai"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7094c5aa8453cf052f4d6b3de4e9354cc1bff7502324edb42beb23f081bc245d"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -433,9 +461,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arko-tui",
- "arko_agents",
+ "arko_agents 0.11.0",
  "arko_ai",
- "arko_workflows",
+ "arko_workflows 0.12.0",
  "async-trait",
  "caseless",
  "chrono",
@@ -465,7 +493,28 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f1ca5e2e69380528838824c7b4a5a7961f259271c7d5e6fd985a892ff756fcd"
 dependencies = [
- "arko_agents",
+ "arko_agents 0.10.0",
+ "arko_ai",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "log",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "arko_workflows"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d4fbd5e473e123b277acb620d5f3e82ba7e03e50bf5ba0253630d25508c6db1"
+dependencies = [
+ "arko_agents 0.11.0",
  "arko_ai",
  "async-trait",
  "base64 0.22.1",
