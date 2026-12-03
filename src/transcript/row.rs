@@ -20,6 +20,7 @@ use gpui_kit::component::{
     clipboard::Clipboard,
     diff_view::{Diff, DiffView},
     h_flex,
+    ink::TextMetrics,
     menu::{DropdownMenu as _, PopupMenuItem},
     tooltip::{ManagedTooltipExt as _, Tooltip},
     v_flex,
@@ -85,6 +86,9 @@ const GAP: f32 = 0.375;
 /// Where a line's words start, past its marker, in rem, and where what an
 /// open line holds starts.
 pub(super) const WORDS: f32 = 1.;
+/// The space from a line's words to what follows them, and between those
+/// parts, measured from their ink, in rem: about a space of the code font.
+const AFTER: f32 = 0.5;
 /// A line of work's height, in rem, and a thought's line height.
 pub(super) const LINE: f32 = 1.25;
 /// Where an open line's rail stands, in rem, under its marker's centre,
@@ -127,6 +131,11 @@ impl Marker {
 /// A line of work, `marker` in the markers' column, then whose it is,
 /// `who`, then its `words`, cut to fit, then `after`, and at its right
 /// `right`.
+///
+/// The line's parts are laid out by their ink, text from its capitals to
+/// its baseline and from its first glyph's ink to its last's, and centred
+/// on the line, so the words' capitals, the markers and the marks between
+/// line up, and the words start at the words' column.
 fn work_line(
     marker: AnyElement,
     who: Option<AnyElement>,
@@ -141,13 +150,115 @@ fn work_line(
         .gap(rems(GAP))
         .line_height(rems(LINE))
         .child(marker)
-        .children(who.map(|who| div().flex_none().child(who)))
-        .child(div().flex_initial().min_w_0().truncate().child(words))
-        .children(after)
+        .children(who)
+        .child(cut(div().flex_initial().min_w_0()).child(words))
+        .children(after.into_iter().map(|part| {
+            div()
+                .flex_none()
+                .min_w_0()
+                .ml(rems(AFTER - GAP))
+                .child(part)
+        }))
         .when_some(right, |this, right| {
             this.child(div().flex_1())
                 .child(div().flex_none().child(right))
         })
+}
+
+/// `this`, cutting the text inside it to fit with an ellipsis. Text laid
+/// out by its ink reaches past its box, so `this` keeps its overflow
+/// visible rather than clip the glyphs.
+fn cut(this: Div) -> Div {
+    this.min_w_0().whitespace_nowrap().text_ellipsis()
+}
+
+/// `text` laid out by its ink, for a line of work.
+fn trimmed(text: impl Into<SharedString>) -> StyledText {
+    StyledText::new(text).text_box_trim()
+}
+
+/// Text that starts its ink where its box starts, so that it lines up with
+/// the words of a line laid out by its ink, while it keeps the height and
+/// the baseline of an untrimmed line.
+#[derive(IntoElement)]
+struct InkStart(SharedString);
+
+impl RenderOnce for InkStart {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let first = self.0.chars().find(|ch| !ch.is_whitespace());
+        let bearing = first
+            .and_then(|first| {
+                let first = first.to_string();
+                let line = window.text_system().layout_line(
+                    &first,
+                    size,
+                    &[style.to_run(first.len())],
+                    None,
+                );
+                let run = line.runs.first()?;
+                let glyph = run.glyphs.first()?;
+                window
+                    .glyph_ink_bounds(run.font_id, glyph.id, size, glyph.is_emoji)
+                    .ok()
+                    .flatten()
+                    .map(|ink| ink.left() - glyph.position.x)
+            })
+            .unwrap_or_default();
+        div()
+            .min_w_0()
+            .ml(-window.pixel_snap(bearing))
+            .child(self.0)
+    }
+}
+
+/// A marker beside the first line of text it inherits the style of, as tall
+/// as that line and centred on its capitals rather than on the line's box.
+#[derive(IntoElement)]
+struct OnCaps(AnyElement);
+
+impl RenderOnce for OnCaps {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let style = window.text_style();
+        let line = TextMetrics::of(&style, window);
+        // The line's glyphs stand on a baseline at a whole device pixel, and
+        // a capital's ink is read from the glyph as it's painted, hinting
+        // included.
+        let scale = window.scale_factor();
+        let device = line.baseline().as_f32() * scale;
+        let rounded = if (device - device.trunc()).abs() == 0.5 {
+            device.trunc()
+        } else {
+            device.round()
+        };
+        let baseline = px(rounded / scale);
+        let capital =
+            window
+                .text_system()
+                .layout_line("H", line.font_size, &[style.to_run(1)], None);
+        let ink = capital
+            .runs
+            .first()
+            .and_then(|run| Some((run.font_id, run.glyphs.first()?)))
+            .and_then(|(font, glyph)| {
+                window
+                    .glyph_ink_bounds(font, glyph.id, line.font_size, glyph.is_emoji)
+                    .ok()
+                    .flatten()
+            });
+        let caps = match ink {
+            Some(ink) => baseline + (ink.top() + ink.bottom()) / 2.,
+            None => line.baseline() - line.cap_height / 2.,
+        };
+        let down = window.pixel_snap(caps - line.line_height / 2.);
+        div()
+            .flex_none()
+            .relative()
+            .top(down)
+            .h(line.line_height)
+            .child(self.0)
+    }
 }
 
 /// What an open line holds, under it on a rail that hangs from its
@@ -169,20 +280,22 @@ fn on_rail(held: AnyElement, theme: &Theme) -> Div {
         .child(held)
 }
 
-/// Whose the call `id` is, a worker's ID on the secondary fill.
+/// Whose the call `id` is, a worker's ID on the secondary fill, which
+/// reaches as far from the ID's ink on every side.
 fn who(id: u64, agent: &str, theme: &Theme) -> AnyElement {
     div()
         .id(("call-who", id))
         .test_support()
-        .px_1()
+        .flex_none()
+        .p_1()
         .rounded(theme.semantic_tokens().radius.sm)
         .bg(theme.secondary)
         .text_color(theme.secondary_foreground)
         .font_family(theme.font_family.clone())
         .text_xs()
-        .line_height(rems(1.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(agent.to_string())
+        .whitespace_nowrap()
+        .child(trimmed(agent.to_string()))
         .into_any_element()
 }
 
@@ -1896,11 +2009,7 @@ impl TranscriptView {
                 .line_height(rems(LINE))
                 .italic()
                 .cursor_pointer()
-                .child(div().flex_none().h(rems(LINE)).child(self.marker(
-                    ("live", id),
-                    Marker::live(live),
-                    cx,
-                )))
+                .child(OnCaps(self.marker(("live", id), Marker::live(live), cx)))
                 .child(div().flex_1().min_w_0().child(body))
                 .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                     if event.click_count > 1 {
@@ -2037,8 +2146,9 @@ impl TranscriptView {
             .justify_center()
             .code_font(theme)
             .text_color(theme.muted_foreground)
+            .whitespace_nowrap()
             .when(marker == Marker::Live, |this| this.child(spinner(id, cx)))
-            .children(glyph)
+            .children(glyph.map(trimmed))
             .into_any_element()
     }
 
@@ -2078,8 +2188,15 @@ impl TranscriptView {
             .text_size(rems(THOUGHT_SIZE))
             .line_height(rems(LINE))
             .text_color(theme.muted_foreground)
-            .child(self.marker(("working-spinner", id), Marker::Live, cx))
-            .child(div().min_w_0().truncate().child(self.working_words(id)))
+            // Its words keep the height and baseline a thought's line gives
+            // them, as the thought takes their place, and start their ink at
+            // the words' column. The spinner centres on their capitals.
+            .child(OnCaps(self.marker(
+                ("working-spinner", id),
+                Marker::Live,
+                cx,
+            )))
+            .child(cut(div().min_w_0()).child(InkStart(self.working_words(id).into())))
             .into_any_element()
     }
 
@@ -2213,8 +2330,10 @@ impl TranscriptView {
             .line_height(rems(LINE))
             .italic()
             .text_color(theme.muted_foreground)
-            .child(self.marker(("live", id), Marker::live(live), cx))
-            .child(div().flex_1().min_w_0().truncate().child(words.clone()));
+            // Its words keep the place the thought's first line has when
+            // it opens, and the spinner centres on their capitals.
+            .child(OnCaps(self.marker(("live", id), Marker::live(live), cx)))
+            .child(cut(div().flex_1().min_w_0()).child(words.clone()));
         let view = view.downgrade();
         div()
             .id(("thinking-row", id))
@@ -2263,20 +2382,24 @@ impl TranscriptView {
         let id = item.id;
         let muted = theme.muted_foreground;
         let widest = self.widest_after(inner);
-        let part = |mark: Option<(&'static str, Hsla)>, words: AnyElement| {
-            h_flex()
-                .id(("outcome", id))
-                .test_support()
-                .flex_none()
-                .min_w_0()
-                .when_some(widest, |this, widest| this.max_w(widest))
-                .gap(rems(GAP))
-                .text_color(muted)
-                .child(div().flex_none().child("·"))
-                .children(mark.map(|(mark, color)| div().flex_none().text_color(color).child(mark)))
-                .child(div().min_w_0().truncate().child(words))
-                .into_any_element()
-        };
+        let part =
+            |mark: Option<(&'static str, Hsla)>, words: AnyElement| {
+                h_flex()
+                    .id(("outcome", id))
+                    .test_support()
+                    .flex_none()
+                    .min_w_0()
+                    .when_some(widest, |this, widest| this.max_w(widest))
+                    .gap(rems(AFTER))
+                    .whitespace_nowrap()
+                    .text_color(muted)
+                    .child(div().flex_none().child(trimmed("·")))
+                    .children(mark.map(|(mark, color)| {
+                        div().flex_none().text_color(color).child(trimmed(mark))
+                    }))
+                    .child(cut(div().min_w_0()).child(words))
+                    .into_any_element()
+            };
         let outcome = item
             .outcome
             .as_deref()
@@ -2287,21 +2410,21 @@ impl TranscriptView {
             (Some(JobLine::Outcome { text, failed: true }), _) => (
                 vec![part(
                     Some(("✗", theme.danger)),
-                    text.clone().into_any_element(),
+                    trimmed(text.clone()).into_any_element(),
                 )],
                 text.chars().count() + 4,
             ),
             (Some(job), _) => {
                 let words = self.job_words(job);
                 let chars = words.chars().count() + 2;
-                (vec![part(None, words.into_any_element())], chars)
+                (vec![part(None, trimmed(words).into_any_element())], chars)
             }
             (None, Some(CallStatus::Running)) => {
                 let time = duration((self.clock)() - item.at);
                 let chars = time.chars().count() + 4;
                 (
                     vec![
-                        part(None, time.into_any_element()),
+                        part(None, trimmed(time).into_any_element()),
                         div()
                             .flex_none()
                             .child(self.spinner(id, cx))
@@ -2313,14 +2436,17 @@ impl TranscriptView {
             (None, Some(CallStatus::Ok)) => {
                 let chars = outcome.chars().count() + 4;
                 (
-                    vec![part(Some(("✓", theme.success)), outcome.into_any_element())],
+                    vec![part(
+                        Some(("✓", theme.success)),
+                        trimmed(outcome).into_any_element(),
+                    )],
                     chars,
                 )
             }
             (None, Some(CallStatus::Failed)) => {
                 let chars = outcome.chars().count() + 4;
                 let words =
-                    self.marked_plain(id, Place::Outcome, outcome, call_line_ink(muted, theme), cx);
+                    self.marked_line(id, Place::Outcome, outcome, call_line_ink(muted, theme), cx);
                 (vec![part(Some(("✗", theme.danger)), words)], chars)
             }
             _ => (Vec::new(), 0),
@@ -2434,7 +2560,7 @@ impl TranscriptView {
         } else {
             theme.foreground
         };
-        let words = div().text_color(color).child(self.marked_plain(
+        let words = div().text_color(color).child(self.marked_line(
             id,
             Place::Text,
             line.clone(),
@@ -2837,7 +2963,13 @@ impl TranscriptView {
         if let Some(news) = &words.news {
             let news = format!("({news})");
             chars += news.chars().count() + 1;
-            parts.push(div().flex_none().child(news).into_any_element());
+            parts.push(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(trimmed(news))
+                    .into_any_element(),
+            );
         }
         let mut note: Vec<String> = words.note.iter().cloned().collect();
         if let Some(running) = running {
@@ -2847,12 +2979,9 @@ impl TranscriptView {
             let note = format!("· {}", note.join(" · "));
             chars += note.chars().count() + 1;
             parts.push(
-                div()
-                    .flex_none()
-                    .min_w_0()
+                cut(div().flex_none().min_w_0())
                     .when_some(self.widest_after(false), |this, widest| this.max_w(widest))
-                    .truncate()
-                    .child(note)
+                    .child(trimmed(note))
                     .into_any_element(),
             );
         }
@@ -2943,15 +3072,19 @@ impl TranscriptView {
         } else {
             theme.foreground
         };
-        let failed = words
-            .failed
-            .then(|| div().text_color(theme.danger).child("✗").into_any_element());
+        let failed = words.failed.then(|| {
+            div()
+                .whitespace_nowrap()
+                .text_color(theme.danger)
+                .child(trimmed("✗"))
+                .into_any_element()
+        });
         let content = work_line(
             self.marker(("group-mark", first), Marker::of(opens, open), cx),
             None,
             div()
                 .text_color(color)
-                .child(self.marked_plain(
+                .child(self.marked_line(
                     first,
                     Place::Row,
                     words.text.clone(),
@@ -3043,25 +3176,32 @@ impl TranscriptView {
             after.push(
                 h_flex()
                     .flex_none()
-                    .gap(rems(GAP))
-                    .child("·")
+                    .gap(rems(AFTER))
+                    .whitespace_nowrap()
+                    .child(trimmed("·"))
                     .child(
                         div()
                             .text_color(theme.danger)
-                            .child(format!("{} failed", count.failed)),
+                            .child(trimmed(format!("{} failed", count.failed))),
                     )
                     .into_any_element(),
             );
         }
         if count.running > 0 {
-            after.push(div().flex_none().child("· running").into_any_element());
+            after.push(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(trimmed("· running"))
+                    .into_any_element(),
+            );
         }
         let content = work_line(
             self.marker(("count-mark", first), Marker::of(true, open), cx),
             None,
             div()
                 .text_color(theme.foreground)
-                .child(words.clone())
+                .child(trimmed(words.clone()))
                 .into_any_element(),
             after,
             None,

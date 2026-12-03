@@ -1569,6 +1569,25 @@ impl TranscriptView {
         )
     }
 
+    /// `text` with the matches of `place` painted on it, laid out by its
+    /// ink, for the words of a line of work.
+    pub(super) fn marked_line(
+        &self,
+        entry: u64,
+        place: Place,
+        text: impl Into<SharedString>,
+        ink: Ink,
+        cx: &App,
+    ) -> AnyElement {
+        let text = text.into();
+        let highlights = self.highlights(entry, place, &text, ink, cx);
+        let words = StyledText::new(text).text_box_trim();
+        if highlights.is_empty() {
+            return words.into_any_element();
+        }
+        self.found(entry, place, words.with_highlights(highlights))
+    }
+
     /// The matches of `place` in `text`, drawn in `ink`, painted with the
     /// current one stronger, their text in a shade of its color that reads
     /// on their highlight.

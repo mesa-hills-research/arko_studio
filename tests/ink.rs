@@ -244,6 +244,42 @@ fn ink(shot: &Screenshot, scale: f32, (left, top, right, bottom): (f32, f32, f32
     }
 }
 
+/// The runs of columns with ink in a band, split where `gap` logical pixels
+/// or more have none, as (left, right) in logical pixels.
+fn runs(
+    shot: &Screenshot,
+    scale: f32,
+    (left, top, right, bottom): (f32, f32, f32, f32),
+    gap: f32,
+) -> Vec<(f32, f32)> {
+    let device = |v: f32| (v * scale).round() as u32;
+    let (x0, y0, x1, y1) = (device(left), device(top), device(right), device(bottom));
+    let background = shot.image.get_pixel(x0, y0).0;
+    let inked = |x: u32| {
+        (y0..y1).any(|y| {
+            let p = shot.image.get_pixel(x, y).0;
+            (0..3).any(|c| (p[c] as i32 - background[c] as i32).abs() > 24)
+        })
+    };
+    let mut out = Vec::new();
+    let mut run: Option<(u32, u32)> = None;
+    for x in x0..x1 {
+        if !inked(x) {
+            continue;
+        }
+        run = match run {
+            Some((start, last)) if ((x - last) as f32) / scale < gap => Some((start, x)),
+            Some((start, last)) => {
+                out.push((start as f32 / scale, (last + 1) as f32 / scale));
+                Some((x, x))
+            }
+            None => Some((x, x)),
+        };
+    }
+    out.extend(run.map(|(start, last)| (start as f32 / scale, (last + 1) as f32 / scale)));
+    out
+}
+
 /// The rows of a column where a border line is drawn, between `top` and
 /// `bottom`.
 fn borders(shot: &Screenshot, scale: f32, x: f32, top: f32, bottom: f32) -> Vec<f32> {
@@ -261,6 +297,36 @@ fn borders(shot: &Screenshot, scale: f32, x: f32, top: f32, bottom: f32) -> Vec<
         .filter(|&i| drawn[i] && (i == 0 || !drawn[i - 1]))
         .map(|i| top + i as f32 / scale)
         .collect()
+}
+
+/// The bands of rows with ink between `left` and `right`, from `top` down
+/// to `bottom`, split where a logical pixel or more has none.
+fn bands(
+    shot: &Screenshot,
+    scale: f32,
+    (left, top, right, bottom): (f32, f32, f32, f32),
+) -> Vec<(f32, f32)> {
+    let device = |v: f32| (v * scale).round() as u32;
+    let (x0, y0, x1, y1) = (device(left), device(top), device(right), device(bottom));
+    let background = shot.image.get_pixel(x0, y0).0;
+    let inked = |y: u32| {
+        (x0..x1).any(|x| {
+            let p = shot.image.get_pixel(x, y).0;
+            (0..3).any(|c| (p[c] as i32 - background[c] as i32).abs() > 24)
+        })
+    };
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for y in y0..y1 {
+        if !inked(y) {
+            continue;
+        }
+        let (top, bottom) = (y as f32 / scale, (y + 1) as f32 / scale);
+        match out.last_mut() {
+            Some(band) if top - band.1 < 1. => band.1 = bottom,
+            _ => out.push((top, bottom)),
+        }
+    }
+    out
 }
 
 /// Asserts `value` is within `tolerance` device pixels of `expected`.
@@ -429,6 +495,107 @@ fn the_facts_strip_spaces_its_text_by_ink() {
             below - hands.bottom,
             12.,
             HALF,
+        );
+    }
+}
+
+/// In the transcript, the marker, the ✓ and the spinner centre on the
+/// words' capitals, a call's words and "Working…" start at the words'
+/// column, 1 rem from the line's start, by their ink, and a call's marks
+/// after its words stand 8 px apart.
+#[test]
+fn a_line_of_work_centres_its_marks_on_its_words() {
+    for scale in [1., 2.] {
+        let (shot, at) = worker_view(scale, "Write the release notes");
+        let facts = at["worker-facts"];
+        let left = f32::from(facts.left()) - 12.;
+        let lines = borders(
+            &shot,
+            scale,
+            left + 4.,
+            at["close-workers"].top().into(),
+            300.,
+        );
+        let top = lines[1] + 1.;
+        // The call's line and the Working line, the first two bands of ink.
+        let found = bands(&shot, scale, (left + 2., top, 1298., top + 80.));
+        let call = (found[0].0 - 2., found[0].1 + 2.);
+        let parts = runs(&shot, scale, (left + 2., call.0, 1298., call.1), 4.);
+        let parts_ink: Vec<Ink> = parts
+            .iter()
+            .map(|(a, b)| ink(&shot, scale, (a - 0.5, call.0, b + 0.5, call.1)))
+            .collect();
+        let marker = parts_ink[0];
+        let words = parts_ink[1];
+        let caps = ink(
+            &shot,
+            scale,
+            (parts[2].0 - 0.5, call.0, parts[2].0 + 6.5, call.1),
+        );
+        let dot = parts
+            .iter()
+            .skip(2)
+            .position(|(a, b)| b - a <= 3.5)
+            .unwrap()
+            + 2;
+        let check = parts_ink[dot + 1];
+        near(
+            "the marker",
+            scale,
+            marker.center_y(),
+            caps.center_y(),
+            HALF,
+        );
+        near("the ✓", scale, check.center_y(), caps.center_y(), HALF);
+        let working = (found[1].0 - 2., found[1].1 + 2.);
+        let parts = runs(&shot, scale, (left + 2., working.0, 1200., working.1), 4.);
+        let spinner = ink(
+            &shot,
+            scale,
+            (parts[0].0 - 0.5, working.0, parts[0].1 + 0.5, working.1),
+        );
+        let w = ink(
+            &shot,
+            scale,
+            (parts[1].0 - 0.5, working.0, parts[1].0 + 13., working.1),
+        );
+        near("the spinner", scale, spinner.center_y(), w.center_y(), HALF);
+        near(
+            "the markers' column",
+            scale,
+            marker.center_x(),
+            spinner.center_x(),
+            HALF,
+        );
+        // The markers' column is 10 px wide, and the words' column 16 px in.
+        near(
+            "the words' column",
+            scale,
+            words.left,
+            marker.center_x() + 11.,
+            text_edges(scale),
+        );
+        near(
+            "Working's column",
+            scale,
+            w.left,
+            words.left,
+            text_edges(scale),
+        );
+        let dot_ink = parts_ink[dot];
+        near(
+            "the dot's gap",
+            scale,
+            dot_ink.left - parts_ink[dot - 1].right,
+            8.,
+            text_edges(scale),
+        );
+        near(
+            "the ✓'s gap",
+            scale,
+            check.left - dot_ink.right,
+            8.,
+            text_edges(scale),
         );
     }
 }
