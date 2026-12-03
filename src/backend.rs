@@ -42,6 +42,9 @@ pub mod account_words {
     };
 }
 
+/// Where the user adds API keys in the app, as Arko names it to them.
+pub const KEYS_PLACE: &str = "Settings › Models & accounts";
+
 /// A session's id: the name of its folder in `<arko>/sessions`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub String);
@@ -745,6 +748,7 @@ fn prepare(
         root: Some(root.to_path_buf()),
         app: "arko-studio",
         app_name: "Arko Studio",
+        keys_place: Some(KEYS_PLACE),
         shows_page_links: true,
         ..arko::Options::default()
     };
@@ -2342,6 +2346,16 @@ mod tests {
     }
 
     /// The engine reads every configured MCP file and reports problems.
+    /// A session Studio starts names Settings › Models & accounts as where
+    /// keys are added, which Arko says of keys it no longer reads.
+    #[test]
+    fn sessions_say_keys_are_added_in_settings() {
+        let defaults = SessionDefaults::from_prefs(&crate::prefs::Prefs::default());
+        let resume = Start::Resume(SessionId("s1".into()));
+        let options = prepare(Path::new("/arko"), None, &defaults, resume);
+        assert_eq!(options.keys_place, Some("Settings › Models & accounts"));
+    }
+
     #[test]
     fn mcp_config_files_are_optional_and_left_for_the_engine_to_read() {
         let temp = tempfile::tempdir().unwrap();
