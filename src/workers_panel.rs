@@ -21,7 +21,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    ink::{between, ink_box, ink_text, snap_ink_insets},
+    ink::{InkText, between, ink_text, snap_ink_insets},
     menu::{DropdownMenu as _, PopupMenuItem},
     nested_radius,
     tooltip::{ManagedTooltipExt as _, Tooltip},
@@ -1172,20 +1172,18 @@ impl WorkersPanel {
                 between(
                     h_flex()
                         .gap_2()
-                        .child(by_ink(
+                        .child(
                             Button::new("workers-back")
                                 .ghost()
                                 .xsmall()
                                 .compact()
+                                .trim_to_ink()
                                 .icon(Icon::new(Lucide::ChevronLeft))
                                 .tooltip_with_action("All workers", &Back, Some(WORKER_CONTEXT))
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.show_list(window, cx)),
                                 ),
-                            Icon::new(Lucide::ChevronLeft),
-                            window,
-                            cx,
-                        ))
+                        )
                         .child(
                             ink_text(id.clone())
                                 .whitespace_nowrap()
@@ -1194,6 +1192,7 @@ impl WorkersPanel {
                         ),
                     div()
                         .id("worker-title")
+                        .test_support()
                         .flex()
                         .min_w_0()
                         // Room to point at, above and below the capitals.
@@ -1204,14 +1203,15 @@ impl WorkersPanel {
                         .child(
                             ink_text(title)
                                 .min_w_0()
-                                .truncate()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
                                 // What a cut title leaves of its line splits
                                 // either side of it, so it stays centred.
                                 .text_center()
                                 .text_sm()
                                 .font_medium(),
                         ),
-                    by_ink(close_button(), Icon::new(IconName::Close), window, cx),
+                    close_button().trim_to_ink(),
                 )
                 .flex_none()
                 .h_10()
@@ -1222,54 +1222,75 @@ impl WorkersPanel {
                 .border_color(theme.sidebar_border),
             )
             .child(
+                // Every space here runs from ink: 12 px above the facts'
+                // capitals and below the last line's baseline, 8 px between
+                // the lines and between the facts and each button's label.
+                // The buttons' labels end under the X.
                 v_flex()
                     .flex_none()
-                    .px_3()
-                    .py_1()
+                    .pl_3()
+                    .pr(close_inset(window, cx))
+                    .py_3()
+                    .gap_2()
                     .border_b_1()
                     .border_color(theme.sidebar_border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
+                    .font_features(tabular_figures())
                     .child(
                         h_flex()
-                            .gap_1()
+                            .gap_2()
                             .child(
                                 div()
                                     .id("worker-facts")
                                     .test_support()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .font_features(tabular_figures())
+                                    .flex()
+                                    // Room to point at, outside the line's
+                                    // place.
+                                    .py_1()
+                                    .my(-BUTTON_PADDING)
                                     .when_some(narrowed, |this, narrowed| {
                                         this.managed_tooltip(move |window, cx| {
                                             Tooltip::new(narrowed.clone()).build(window, cx)
                                         })
                                     })
-                                    .child(facts),
+                                    .child(cut(facts)),
                             )
+                            // The buttons take no height in the line, and
+                            // their labels' ink, not their boxes, meets the
+                            // facts and the padding.
                             .child(
-                                Button::new("worker-message")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Message")
-                                    .tooltip(format!("Write to {id} in the message box"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.message(message_id.clone(), cx)
-                                    })),
-                            )
-                            .when(active, |this| {
-                                this.child(
-                                    Button::new("worker-stop")
-                                        .ghost()
-                                        .xsmall()
-                                        .label("Stop")
-                                        .tooltip(workers::stop_tip(with_workers))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.stop(&stop_id, cx)
-                                        })),
-                                )
-                            }),
+                                h_flex()
+                                    .flex_none()
+                                    .h_0()
+                                    .mx(-BUTTON_PADDING)
+                                    .child(
+                                        Button::new("worker-message")
+                                            .ghost()
+                                            .xsmall()
+                                            .trim_to_ink()
+                                            .label("Message")
+                                            .tooltip(format!("Write to {id} in the message box"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.message(message_id.clone(), cx)
+                                            })),
+                                    )
+                                    .when(active, |this| {
+                                        this.child(
+                                            Button::new("worker-stop")
+                                                .ghost()
+                                                .xsmall()
+                                                .trim_to_ink()
+                                                .label("Stop")
+                                                .tooltip(workers::stop_tip(with_workers))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.stop(&stop_id, cx)
+                                                })),
+                                        )
+                                    }),
+                            ),
                     )
                     // On a line of its own under the facts and the buttons,
                     // as Arko's list of workers has it, so the size shows
@@ -1279,9 +1300,9 @@ impl WorkersPanel {
                             div()
                                 .id("worker-handover")
                                 .test_support()
-                                .truncate()
-                                .font_features(tabular_figures())
-                                .child(handover),
+                                .flex()
+                                .min_w_0()
+                                .child(cut(handover)),
                         )
                     }),
             )
@@ -1296,6 +1317,14 @@ impl WorkersPanel {
     }
 }
 
+/// `text` laid out by its ink, on one line, cut with an ellipsis to fit.
+fn cut(text: impl Into<SharedString>) -> InkText {
+    ink_text(text).min_w_0().whitespace_nowrap().text_ellipsis()
+}
+
+/// How far an `xsmall` button's label stands in from its box's sides.
+const BUTTON_PADDING: Rems = Rems(0.25);
+
 /// The side of an `xsmall` icon button, and of its icon, in rems.
 const ICON_BUTTON: f32 = 1.25;
 const BUTTON_ICON: f32 = 0.75;
@@ -1306,19 +1335,18 @@ fn icon_button_size(window: &Window) -> Size<Pixels> {
     size(side, side)
 }
 
-/// How far `icon`'s strokes sit inside an `xsmall` icon button's box.
-fn icon_button_ink(icon: Icon, window: &Window, cx: &mut App) -> Edges<Pixels> {
+/// How far `icon`'s strokes sit inside an `xsmall` icon button's box, as
+/// [`Button::trim_to_ink`] lays the button out.
+/// `None` where the icon can't be measured, and the button keeps its box.
+fn icon_button_ink(icon: Icon, window: &Window, cx: &mut App) -> Option<Edges<Pixels>> {
     let margin = rems((ICON_BUTTON - BUTTON_ICON) / 2.).to_pixels(window.rem_size());
-    let insets = icon.xsmall().ink(window, cx).unwrap_or_default();
+    let insets = icon.xsmall().ink(window, cx)?;
     let insets = insets.map(|inset| *inset + margin);
-    snap_ink_insets(insets, icon_button_size(window), window.scale_factor())
-}
-
-/// An `xsmall` icon `button` laid out by its icon's strokes. It still paints
-/// and takes clicks over its whole box.
-fn by_ink(button: Button, icon: Icon, window: &Window, cx: &mut App) -> Div {
-    let insets = icon_button_ink(icon, window, cx);
-    ink_box(button, icon_button_size(window), insets, window)
+    Some(snap_ink_insets(
+        insets,
+        icon_button_size(window),
+        window.scale_factor(),
+    ))
 }
 
 /// The padding at the right of a worker's view that leaves the close
@@ -1326,7 +1354,8 @@ fn by_ink(button: Button, icon: Icon, window: &Window, cx: &mut App) -> Div {
 fn close_inset(window: &Window, cx: &mut App) -> Pixels {
     // The list's header pads it by a quarter of a rem (`pr_1`).
     rems(0.25).to_pixels(window.rem_size())
-        + icon_button_ink(Icon::new(IconName::Close), window, cx).right
+        + icon_button_ink(Icon::new(IconName::Close), window, cx)
+            .map_or(Pixels::ZERO, |ink| ink.right)
 }
 
 /// The close button of the panel's headers.
