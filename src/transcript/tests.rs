@@ -1594,11 +1594,11 @@ fn working_shows_while_the_agent_waits_on_the_model(cx: &mut TestAppContext) {
     let text = *ids_of(&feed, Kind::Text).last().unwrap();
     assert_eq!(working_row(&view, cx), Some(RowKey::Working(text)));
 
-    // A note waits below it, and a question for the user ends it.
+    // A note waits above it, and a question for the user ends it.
     let note = feed.note("Use release mode.", Source::App, 1, Vec::new());
     settle(cx, window);
     assert!(
-        keys(&view, cx).ends_with(&[RowKey::Working(text), RowKey::User(note)]),
+        keys(&view, cx).ends_with(&[RowKey::User(note), RowKey::Working(text)]),
         "{:?}",
         keys(&view, cx)
     );
@@ -1768,7 +1768,7 @@ fn the_new_count_includes_rows_above_the_notes_waiting_at_the_end(cx: &mut TestA
     let mut count = new(cx);
     assert!(count > 0, "the message");
 
-    // Two notes wait below what the agent does.
+    // Two notes wait below what the agent does, above "Working…".
     for (seq, text) in [(1, "Use tabs."), (2, "And the tests.")] {
         feed.note(text, Source::App, seq, Vec::new());
         settle(cx, window);
@@ -1777,7 +1777,10 @@ fn the_new_count_includes_rows_above_the_notes_waiting_at_the_end(cx: &mut TestA
     }
     let rows = keys(&view, cx);
     assert!(
-        matches!(rows[rows.len() - 2..], [RowKey::User(_), RowKey::User(_)]),
+        matches!(
+            rows[rows.len() - 3..],
+            [RowKey::User(_), RowKey::User(_), RowKey::Working(_)]
+        ),
         "{rows:?}"
     );
 
@@ -1916,13 +1919,20 @@ fn a_note_waiting_from_before_the_first_entries_shows_with_them(cx: &mut TestApp
         !rows.iter().any(|row| row.entry() == first),
         "the entries after the note aren't all ready"
     );
-    assert_eq!(rows.last(), Some(&RowKey::User(note)));
+    // (Only "Working…" comes after it.)
+    let last = |rows: &[RowKey]| {
+        rows.iter()
+            .rev()
+            .find(|row| !matches!(row, RowKey::Working(_)))
+            .copied()
+    };
+    assert_eq!(last(&rows), Some(RowKey::User(note)));
     assert!(cx.read(|cx| view.read(cx).ui.contains_key(&note)));
 
     // Once all are ready, the note is still last and shows once.
     load_all(cx, window, &view);
     let rows = keys(&view, cx);
-    assert_eq!(rows.last(), Some(&RowKey::User(note)));
+    assert_eq!(last(&rows), Some(RowKey::User(note)));
     assert_eq!(
         rows.iter()
             .filter(|row| **row == RowKey::User(note))
@@ -5438,8 +5448,13 @@ fn notes_show_in_every_view(
         cx.update(|cx| prefs::update(cx, |prefs| prefs.view = shown));
         settle(cx, window);
         let rows = keys(view, cx);
+        // ("Working…" stands below them.)
+        let end = match rows.last() {
+            Some(RowKey::Working(_)) => rows.len() - 1,
+            _ => rows.len(),
+        };
         assert!(
-            rows.ends_with(&waiting),
+            rows[..end].ends_with(&waiting),
             "{shown:?}: {waiting:?} in {rows:?}"
         );
         for user in &users {

@@ -1343,9 +1343,9 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
     let start = layout
         .first
         .map_or(0, |first| model.position(first).unwrap_or_else(|ix| ix));
-    // Notes the agent hasn't read wait at the end, below what it goes on
-    // with, until they come again where it read them. Those older than the
-    // entries ready to show wait there too.
+    // Notes the agent hasn't read wait at the end, below its output and
+    // above "Working…", until they come again where it read them. Those
+    // older than the entries ready to show wait there too.
     let waits = |at: usize| {
         let item = &entries[at].item;
         item.pending && show(filter, view, item) != Show::Hidden
@@ -1454,8 +1454,12 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
             }
         }
     }
-    // What the agent goes on with, above the notes it hasn't read, unless
-    // its thought, the live line, says it.
+    for ix in waiting {
+        rows.entry(&entries[ix], view);
+    }
+    // What the agent goes on with, unless its thought, the live line, says
+    // it. It stands below the notes the agent hasn't read, so a note keeps
+    // its row as "Working…" comes and goes and as the agent reads it.
     if let Some(after) = layout.working {
         let thinking = model
             .entry(after)
@@ -1478,9 +1482,6 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
         // says what it does, unless an open count shows its row.
         rows.push(RowKey::Working(running), Class::Work);
     }
-    for ix in waiting {
-        rows.entry(&entries[ix], view);
-    }
     Laid {
         rows: rows.out,
         quiet: rows.quiet,
@@ -1490,13 +1491,10 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
     }
 }
 
-/// Whether `rows` show "Working…". Only the notes the agent hasn't read
-/// come after it.
+/// Whether `rows` show "Working…", which is last when it shows.
 pub(crate) fn shows_working(rows: &[Row]) -> bool {
-    rows.iter()
-        .rev()
-        .take_while(|row| matches!(row.key, RowKey::User(_) | RowKey::Working(_)))
-        .any(|row| matches!(row.key, RowKey::Working(_)))
+    rows.last()
+        .is_some_and(|row| matches!(row.key, RowKey::Working(_)))
 }
 
 #[cfg(test)]
@@ -2897,10 +2895,10 @@ mod tests {
         assert_eq!(shown(View::Messages), (true, Some(RowKey::Working(6))));
     }
 
-    /// "Working…" goes below the agent's output, above the notes it hasn't
-    /// read.
+    /// "Working…" goes at the end, below the notes the agent hasn't read,
+    /// which wait below its output.
     #[test]
-    fn working_goes_above_the_notes_not_read_yet() {
+    fn working_goes_below_the_notes_not_read_yet() {
         let mut note = item(3, Kind::User, "main", "Use release mode.");
         note.delivery = Some(Delivery::Note);
         note.pending = true;
@@ -2919,8 +2917,8 @@ mod tests {
             [
                 RowKey::User(1),
                 RowKey::Call(2),
-                RowKey::Working(2),
-                RowKey::User(3)
+                RowKey::User(3),
+                RowKey::Working(2)
             ]
         );
     }
