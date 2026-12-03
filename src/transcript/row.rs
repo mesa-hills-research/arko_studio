@@ -169,9 +169,11 @@ fn on_rail(held: AnyElement, theme: &Theme) -> Div {
         .child(held)
 }
 
-/// Whose a call is, a worker's ID on the secondary fill.
-fn who(agent: &str, theme: &Theme) -> AnyElement {
+/// Whose the call `id` is, a worker's ID on the secondary fill.
+fn who(id: u64, agent: &str, theme: &Theme) -> AnyElement {
     div()
+        .id(("call-who", id))
+        .test_support()
         .px_1()
         .rounded(theme.semantic_tokens().radius.sm)
         .bg(theme.secondary)
@@ -184,12 +186,13 @@ fn who(agent: &str, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-/// The characters whose a call is takes on its line, as mono characters.
-fn who_chars(item: &Item) -> usize {
-    if item.is_main() {
-        0
-    } else {
+/// The characters whose a call is takes on its line, as mono characters,
+/// when the line `names` it.
+fn who_chars(item: &Item, names: bool) -> usize {
+    if names {
         item.agent.chars().count() + 2
+    } else {
+        0
     }
 }
 
@@ -2362,7 +2365,8 @@ impl TranscriptView {
         let job = self.job_line(item);
         let advance = m.mono.advance();
         let after = self.call_after_chars(item, job.as_ref()) as f32 * advance;
-        let words = (call_line(item).chars().count() + who_chars(item)) as f32 * advance;
+        let names = self.names_agent(item);
+        let words = (call_line(item).chars().count() + who_chars(item, names)) as f32 * advance;
         let actions = self.action_width(item, job.as_ref(), m);
         words + after.min(after_room(room, m)) + actions + 2. * GAP * m.rem > room
     }
@@ -2437,7 +2441,7 @@ impl TranscriptView {
             call_line_ink(color, theme),
             cx,
         ));
-        let who = (!item.is_main()).then(|| who(&item.agent, theme));
+        let who = self.names_agent(item).then(|| who(id, &item.agent, theme));
         let content = work_line(
             self.marker(("call-mark", id), Marker::of(opens, open), cx),
             who,
@@ -3116,6 +3120,14 @@ impl TranscriptView {
                 .text_color(theme.muted_foreground)
                 .into_any_element(),
         )
+    }
+
+    /// Whether a call's line names the agent it's from, which it does in
+    /// another agent's transcript. A worker's own view has its ID in its
+    /// header. A notice keeps its worker's ID, which its words follow ("r2
+    /// failed (…)").
+    pub(super) fn names_agent(&self, item: &Item) -> bool {
+        !self.model.filter().owns(item)
     }
 
     /// What a worker's notice is labelled with: the worker's ID, and in the

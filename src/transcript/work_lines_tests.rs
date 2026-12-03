@@ -862,3 +862,49 @@ fn each_open_thought_clicked_closes(cx: &mut TestAppContext) {
     settle(cx, window);
     assert!(thoughts.iter().all(|id| !is_open(cx, &view, *id)));
 }
+
+/// A worker's call carries the worker's ID in the main transcript, and not
+/// in the worker's own view, whose header names it. Its line counts the ID
+/// only where it shows, so in its own view it cuts its words no sooner than
+/// the main agent's would.
+#[gpui_kit::test]
+fn a_workers_own_view_leaves_its_id_off_its_calls(cx: &mut TestAppContext) {
+    start(cx);
+    set_view(cx, View::Full);
+    let feed = Feed::new("main");
+    feed.user("Read the changelog", Source::App, Delivery::Turn);
+    feed.turn_started();
+    feed.worker(
+        "r1",
+        "Read the changelog",
+        arko::remote::WorkerChange::Started,
+    );
+    let read = call(&feed, "r1", "read_file", &[("path", "CHANGELOG.md".into())]);
+    result(&feed, "r1", read, "read_file", "1 | # Changelog\n");
+    let id = ids_of(&feed, Kind::Call)[0];
+    // The narrowest room in which the call's line keeps its words whole.
+    let fits_in = |cx: &mut TestAppContext, view: &Entity<TranscriptView>| {
+        cx.read(|cx| {
+            let view = view.read(cx);
+            let metrics = view.metrics.clone().unwrap();
+            let item = &view.model.entry(id).unwrap().item;
+            (0..4000)
+                .map(|quarter| quarter as f32 / 4.)
+                .find(|room| !view.call_cut(item, *room, &metrics))
+                .unwrap()
+        })
+    };
+    let (window, main) = open(cx, &feed, AgentFilter::Main, 600.);
+    settle(cx, window);
+    assert!(drawn(cx, window, ("call-who", id)));
+    let main_fit = fits_in(cx, &main);
+    let (window, own) = open(cx, &feed, AgentFilter::Worker("r1".into()), 600.);
+    settle(cx, window);
+    assert!(drawn(cx, window, ("call-row", id)));
+    assert!(!drawn(cx, window, ("call-who", id)));
+    let advance = cx.read(|cx| own.read(cx).metrics.clone().unwrap().mono.advance());
+    // "r1" and the space each side of its badge, in the code font's advance,
+    // to the quarter pixel the rooms step by.
+    let saved = main_fit - fits_in(cx, &own);
+    assert!((saved - 4. * advance).abs() <= 0.25, "{saved}");
+}
