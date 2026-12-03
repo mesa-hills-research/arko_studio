@@ -1064,6 +1064,10 @@ struct FakeState {
     /// The keys added, by provider.
     keys: Vec<(String, String)>,
     accounts: Accounts,
+    /// The keys the environment sets, as the accounts first read, which a
+    /// key saved comes before and which come back when it's removed, as in
+    /// Arko.
+    environment: Vec<account_words::KeyState>,
     /// How many times the accounts were read.
     accounts_read: usize,
     /// OpenRouter's models, and how many times they were fetched again.
@@ -1097,6 +1101,16 @@ struct FakeState {
     billing_from_env: BillingFromEnv,
 }
 
+/// The keys the environment sets in `accounts`.
+fn from_environment(accounts: &Accounts) -> Vec<account_words::KeyState> {
+    accounts
+        .keys
+        .iter()
+        .filter(|row| row.source == Some(account_words::KeySource::Environment))
+        .cloned()
+        .collect()
+}
+
 impl FakeBackend {
     pub fn new(root: impl Into<PathBuf>, sessions: Vec<SessionEntry>) -> Self {
         let root = root.into();
@@ -1111,6 +1125,7 @@ impl FakeBackend {
                 open: Vec::new(),
                 created: 0,
                 keys: Vec::new(),
+                environment: from_environment(&Accounts::sample(Path::new("/home/ada"), &root)),
                 accounts: Accounts::sample(Path::new("/home/ada"), &root),
                 accounts_read: 0,
                 catalog: Catalog::default(),
@@ -1617,10 +1632,16 @@ impl Backend for FakeBackend {
         let key = key_named(provider).ok_or_else(|| format!("Arko takes no {provider} key."))?;
         self.with_state(|state| {
             state.keys.push((provider.into(), value.into()));
+            let unused = state
+                .environment
+                .iter()
+                .find(|row| row.key == key)
+                .map(|row| row.variable);
             if let Some(row) = state.accounts.keys.iter_mut().find(|row| row.key == key) {
                 row.masked = Some(accounts::masked(value, key.prefix));
                 row.variable = key.name;
                 row.source = Some(account_words::KeySource::Keyring);
+                row.unused = unused;
             }
         });
         Ok(format!(
@@ -1737,10 +1758,24 @@ impl Backend for FakeBackend {
                 Some(account_words::KeySource::Keyring) => account_words::KEYRING,
                 _ => return Err("Arko didn’t save this key, so it can’t remove it.".into()),
             };
-            row.masked = None;
-            row.source = None;
             state.keys.retain(|(id, _)| id != provider);
-            Ok(format!("Arko removed the {provider} key from {from}."))
+            // The environment's comes back, as in Arko.
+            match state.environment.iter().find(|env| env.key.id == provider) {
+                Some(env) => {
+                    *row = env.clone();
+                    Ok(format!(
+                        "Arko removed the {provider} key from {from}, and now uses {} in Arko’s environment.",
+                        env.variable
+                    ))
+                }
+                None => {
+                    row.masked = None;
+                    row.source = None;
+                    row.variable = row.key.name;
+                    row.unused = None;
+                    Ok(format!("Arko removed the {provider} key from {from}."))
+                }
+            }
         })
     }
 
@@ -1941,7 +1976,10 @@ impl FakeBackend {
 
     /// Sets what the accounts read as.
     pub fn set_accounts(&self, accounts: Accounts) {
-        self.with_state(|state| state.accounts = accounts);
+        self.with_state(|state| {
+            state.environment = from_environment(&accounts);
+            state.accounts = accounts;
+        });
     }
 }
 
@@ -2354,6 +2392,39 @@ mod tests {
         let resume = Start::Resume(SessionId("s1".into()));
         let options = prepare(Path::new("/arko"), None, &defaults, resume);
         assert_eq!(options.keys_place, Some("Settings › Models & accounts"));
+    }
+
+    /// The fake's keys follow Arko's order. A key saved comes before the one
+    /// the environment sets, which isn't used then, and comes back when the
+    /// saved one is removed, under its own name (GOOGLE_API_KEY for a
+    /// Gemini key).
+    #[test]
+    fn the_fakes_keys_follow_arkos_order() {
+        let backend = FakeBackend::sample("/arko", std::time::SystemTime::now());
+        let gemini = || backend.accounts().key("gemini").cloned().unwrap();
+        let before = gemini();
+        assert_eq!(before.variable, "GOOGLE_API_KEY");
+        assert_eq!(before.source, Some(account_words::KeySource::Environment));
+        backend.add_key("gemini", "AIza-saved-0123456789").unwrap();
+        let saved = gemini();
+        assert_eq!(
+            (saved.variable, saved.source.clone(), saved.unused),
+            (
+                "GEMINI_API_KEY",
+                Some(account_words::KeySource::Keyring),
+                Some("GOOGLE_API_KEY")
+            )
+        );
+        let said = backend.remove_key("gemini").unwrap();
+        assert!(
+            said.ends_with("now uses GOOGLE_API_KEY in Arko’s environment."),
+            "{said}"
+        );
+        assert_eq!(gemini(), before);
+        // A key the environment doesn't set is gone once removed.
+        backend.add_key("voyage", "pa-saved-0123456789").unwrap();
+        backend.remove_key("voyage").unwrap();
+        assert_eq!(backend.accounts().key("voyage").unwrap().source, None);
     }
 
     #[test]
