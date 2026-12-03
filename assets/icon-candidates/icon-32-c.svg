@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="32" height="32" viewBox="0 0 32 32">
   <!-- 32 px, candidate C. The mark of candidate B in near-black on a rounded tile. One unit is one pixel and straight edges sit on whole pixels, so only the curves are smoothed. -->
   <!-- the tile -->
-  <rect width="32" height="32" rx="7" fill="#D5642A"/>
+  <rect width="32" height="32" rx="7" fill="#FF5A1F"/>
   <g fill="#1b1b1f">
     <!-- the arch, stopping one pixel above the hollow node -->
     <path d="M2.18 12A11 11 0 0 1 24 14H21A8 8 0 0 0 5.25 12Z"/>

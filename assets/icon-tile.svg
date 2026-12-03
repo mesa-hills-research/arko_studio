@@ -7,7 +7,7 @@
   </defs>
   <!-- the tile, with the corner radius of a macOS app icon (22.4%) -->
   <rect width="1024" height="1024" rx="229" fill="url(#tile)"/>
-  <g fill="#D5642A">
+  <g fill="#FF5A1F">
     <!-- the hollow node -->
     <path fill-rule="evenodd" d="M194.1 528a55.3 55.3 0 1 1 110.6 0a55.3 55.3 0 1 1 -110.6 0ZM220.5 528a28.8 28.8 0 1 0 57.6 0a28.8 28.8 0 1 0 -57.6 0Z"/>
     <!-- the right node -->
