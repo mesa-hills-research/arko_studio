@@ -4974,12 +4974,13 @@ fn session_info(mode: ThemeMode) -> Screenshot {
                 model: model("claude-sonnet-5-5 (high effort) on the Anthropic API"),
                 max_running: None,
             }),
+            // New workers on the workers' model go by a size set for it.
             handover: HandoverFacts {
                 main_at: 950_000,
                 main_compacts: false,
-                workers_at: 200_000,
+                workers_at: 300_000,
                 workers_compact: false,
-                workers_model_size: None,
+                workers_model_size: Some("sonnet".into()),
             },
             text_replies: true,
             cc_compact: false,
