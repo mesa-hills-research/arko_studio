@@ -1731,7 +1731,6 @@ impl Backend for FakeBackend {
                 .ok_or_else(|| format!("Arko takes no {provider} key."))?;
             let from = match &row.source {
                 Some(account_words::KeySource::Keyring) => account_words::KEYRING,
-                Some(account_words::KeySource::Arko(_)) => "its .env",
                 _ => return Err("Arko didn’t save this key, so it can’t remove it.".into()),
             };
             row.masked = None;

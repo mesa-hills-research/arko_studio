@@ -54,9 +54,9 @@ impl Accounts {
     }
 
     /// A set-up for tests and screenshots, in `home` with Arko's folder
-    /// `arko`: an Anthropic key saved in the keyring, an OpenAI key from the
-    /// environment, a Gemini key in the `.env` beside the program, no
-    /// ChatGPT login, and Claude Code signed in to a Claude plan.
+    /// `arko`: an Anthropic key saved in the keyring, an OpenAI key and a
+    /// Gemini key (under its older name) from the environment, no ChatGPT
+    /// login, and Claude Code signed in to a Claude plan.
     pub fn sample(home: &Path, _arko: &Path) -> Self {
         let state = |id: &str, masked: Option<&str>, source: Option<KeySource>| {
             let key = key_named(id).expect("arko takes this key");
@@ -65,6 +65,7 @@ impl Accounts {
                 masked: masked.map(str::to_string),
                 variable: key.name,
                 source,
+                unused: None,
             }
         };
         let claude = home.join(".local/bin/claude");
@@ -72,11 +73,10 @@ impl Accounts {
             keys: vec![
                 state("anthropic", Some("sk-ant-…3f9a"), Some(KeySource::Keyring)),
                 state("openai", Some("sk-…b20c"), Some(KeySource::Environment)),
-                state(
-                    "gemini",
-                    Some("AIza…k1Qe"),
-                    Some(KeySource::DotEnv(PathBuf::from("/opt/arko-studio/.env"))),
-                ),
+                KeyState {
+                    variable: "GOOGLE_API_KEY",
+                    ..state("gemini", Some("AIza…k1Qe"), Some(KeySource::Environment))
+                },
                 state("openrouter", None, None),
                 state("voyage", None, None),
             ],
@@ -135,14 +135,11 @@ pub fn masked(value: &str, prefix: &str) -> String {
     }
 }
 
-/// Where a key comes from, in a few words: "the environment", the keyring,
-/// Arko's `.env`, or the `.env` file's path (with `~` for `home`).
-pub fn source_words(source: &KeySource, home: Option<&Path>) -> String {
+/// Where a key comes from, in a few words: the keyring or the environment.
+pub fn source_words(source: &KeySource, _home: Option<&Path>) -> String {
     match source {
         KeySource::Keyring => format!("saved in {KEYRING}"),
-        KeySource::Arko(_) => "saved in Arko’s .env".to_string(),
         KeySource::Environment => "from the environment".to_string(),
-        KeySource::DotEnv(path) => format!("from {}", tilde(path, home)),
     }
 }
 
@@ -237,10 +234,6 @@ mod tests {
     fn sources_read_in_words() {
         let home = Path::new("/home/ada");
         assert_eq!(
-            source_words(&KeySource::DotEnv(home.join("src/arko/.env")), Some(home)),
-            "from ~/src/arko/.env"
-        );
-        assert_eq!(
             source_words(&KeySource::Environment, Some(home)),
             "from the environment"
         );
@@ -248,20 +241,13 @@ mod tests {
             source_words(&KeySource::Keyring, Some(home)),
             format!("saved in {KEYRING}")
         );
-        assert_eq!(
-            source_words(
-                &KeySource::Arko(home.join(".local/share/arko/.env")),
-                Some(home)
-            ),
-            "saved in Arko’s .env"
-        );
         assert_eq!(tilde(Path::new("/srv/x"), Some(home)), "/srv/x");
     }
 
-    /// A key written to Arko's `.env` after the app started (by arko in the
-    /// terminal, or by hand) shows on its row.
+    /// A key saved after the app read its keys (by arko in the terminal,
+    /// say) shows on its row, and one in Arko's `.env` doesn't.
     #[test]
-    fn key_rows_read_the_env_files_as_they_are_now() {
+    fn key_rows_read_the_keyring_as_it_is_now() {
         if std::env::var_os("OPENROUTER_API_KEY").is_some() {
             return;
         }
@@ -277,6 +263,17 @@ mod tests {
             "OPENROUTER_API_KEY=sk-or-v1-notarealkey0000000000\n",
         )
         .unwrap();
+        assert!(!set(root.path()));
+        let key = key_named("openrouter").unwrap();
+        let added = arko::accounts::add(
+            root.path(),
+            key,
+            arko::accounts::Secret::new("sk-or-v1-notarealkey0000000000"),
+        );
+        assert!(
+            matches!(added, arko::accounts::Outcome::Done { .. }),
+            "{added:?}"
+        );
         assert!(set(root.path()));
     }
 
