@@ -1775,15 +1775,34 @@ impl SessionView {
 
     /// What the transcript keeps of its height ([`TRANSCRIPT_LEAST`]), but
     /// less in a window too short for it beside the composer's least and
-    /// the room the answer panel and the approval tray need to bring a
-    /// whole row or button into sight, so those stay within reach.
+    /// the room the answer panel, a device's card and the approval tray
+    /// need to bring a whole row or button into sight, so those stay within
+    /// reach.
     fn transcript_least(&self, window: &Window, cx: &App) -> Pixels {
         let rem = window.rem_size();
         let least = rem * TRANSCRIPT_LEAST;
-        if self.answer_panel().is_none() && self.approval_tray(cx).is_none() {
+        if !self.stacked(cx) {
             return least;
         }
         stack_room(window).clamp(px(0.), least)
+    }
+
+    /// Whether the answer panel, a device's card or the approval tray
+    /// stands above the composer.
+    fn stacked(&self, cx: &App) -> bool {
+        self.answer_panel().is_some()
+            || self.approval_tray(cx).is_some()
+            || self.device_card_shows(cx)
+    }
+
+    /// Whether a device's card stands above the composer: one waits, and
+    /// the Web page popover doesn't show it in its place.
+    fn device_card_shows(&self, cx: &App) -> bool {
+        !self.web_page_open
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| crate::devices::DeviceCard::shows(session, cx))
     }
 
     /// The composer's height follows the Expand setting: about 45% of the
@@ -1792,7 +1811,7 @@ impl SessionView {
     /// than leaves the transcript what it keeps and the panel and the tray
     /// room to show a whole row and its buttons, down to one line.
     fn sync_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let stacked = self.answer_panel().is_some() || self.approval_tray(cx).is_some();
+        let stacked = self.stacked(cx);
         let rem = f32::from(window.rem_size());
         let line = rem * 1.5;
         let height = f32::from(window.viewport_size().height);
@@ -4704,13 +4723,13 @@ impl SessionView {
         let device = self
             .session
             .as_ref()
-            .filter(|_| !self.web_page_open)
-            .filter(|session| crate::devices::DeviceCard::shows(session, cx))
+            .filter(|_| self.device_card_shows(cx))
             .map(|session| {
-                div()
-                    .w_full()
-                    .mb_2()
-                    .child(crate::devices::DeviceCard::new(session))
+                div().w_full().mb_2().child(
+                    crate::devices::DeviceCard::new(session)
+                        .exposed(self.presented)
+                        .inset(px(SHADOW_ROOM)),
+                )
             });
         // In a short window the panel and the tray give way, down to what
         // the transcript keeps (TRANSCRIPT_LEAST) and the composer. Each

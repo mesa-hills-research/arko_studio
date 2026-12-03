@@ -6280,12 +6280,23 @@ fn approvals_window_of(
 /// waiting to be let in to the web page, in a card above the message box,
 /// once it has shown long enough for Allow and Deny to take a click.
 fn devices_window(mode: ThemeMode, count: usize) -> Screenshot {
+    devices_window_sized(mode, count, size(px(900.), px(800.)), 1.)
+}
+
+/// [`devices_window`] in a window of `window_size` at `zoom`.
+fn devices_window_sized(
+    mode: ThemeMode,
+    count: usize,
+    window_size: gpui_kit::Size<gpui_kit::Pixels>,
+    zoom: f32,
+) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
 
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
     let mut settings = Prefs::default();
     settings.appearance.theme_mode = mode;
     settings.appearance.motion = Motion::Off;
+    settings.appearance.zoom = zoom;
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
     let startup = Startup::for_tests(backend)
         .with_prefs(settings)
@@ -6293,7 +6304,7 @@ fn devices_window(mode: ThemeMode, count: usize) -> Screenshot {
     app.update(|cx| arko_studio::init(startup, cx));
     let mut opened = None;
     let window = app
-        .open_window_with(size(px(900.), px(800.)), 1., |options, cx| {
+        .open_window_with(window_size, 1., |options, cx| {
             workspace::open_window(options, cx).map(|(window, workspace)| {
                 opened = Some(workspace);
                 window
@@ -6442,6 +6453,25 @@ fn devices_one_light() {
 #[test]
 fn devices_one_dark() {
     goldens().assert("devices-one-dark", &devices_window(ThemeMode::Dark, 1));
+}
+
+/// A window too short for the whole card: the device, where it asked from
+/// and the buttons, so they can be read together.
+#[test]
+fn devices_short_dark() {
+    goldens().assert(
+        "devices-short-dark",
+        &devices_window_sized(ThemeMode::Dark, 1, size(px(400.), px(300.)), 1.),
+    );
+}
+
+/// The same at twice the size.
+#[test]
+fn devices_short_zoomed_light() {
+    goldens().assert(
+        "devices-short-zoomed-light",
+        &devices_window_sized(ThemeMode::Light, 1, size(px(400.), px(300.)), 2.),
+    );
 }
 
 #[test]
