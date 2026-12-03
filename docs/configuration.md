@@ -35,11 +35,12 @@ session, and you can remove one.
 **Settings › Models & accounts** shows discovered credentials and lets you add or replace keys.
 Keys saved there go in your system's keyring (the Keychain, Credential Manager, or the Secret
 Service on Linux), and Arko uses them before the ones the environment sets. Where no keyring is
-reachable, set keys in the environment instead. ChatGPT and Claude Code use their existing
-logins. You can add several ChatGPT logins (each a Codex `auth.json`). Arko uses them in order, and
-the next one takes over when the one before it reaches its limit. Make first and Remove change the
-order and the list. See [Arko's documentation](https://github.com/mesa-hills-research/arko) for
-providers and credential discovery.
+reachable, set keys in the environment Arko Studio starts in, then restart it, since it reads its
+environment as it starts. ChatGPT and Claude Code use their existing logins. You can add several
+ChatGPT logins (each a Codex `auth.json`). Arko uses them in order, and the next one takes over
+when the one before it reaches its limit. Make first and Remove change the order and the list. See
+[Arko's documentation](https://github.com/mesa-hills-research/arko) for providers and credential
+discovery.
 
 **Settings › Worker profiles** lists the profiles the main agent starts workers with. A profile is a
 Markdown file in the `profiles` folder of the Arko folder, with a model, an effort and instructions,

@@ -1080,6 +1080,8 @@ struct FakeState {
     environment: Vec<account_words::KeyState>,
     /// Why keys can't be saved in the keyring, when they can't.
     keyring: Option<account_words::KeyringNote>,
+    /// How many times the keyring was read on its own.
+    keyring_read: usize,
     /// How many times the accounts were read.
     accounts_read: usize,
     /// OpenRouter's models, and how many times they were fetched again.
@@ -1140,6 +1142,7 @@ impl FakeBackend {
                 environment: from_environment(&Accounts::sample(Path::new("/home/ada"), &root)),
                 keyring: None,
                 accounts: Accounts::sample(Path::new("/home/ada"), &root),
+                keyring_read: 0,
                 accounts_read: 0,
                 catalog: Catalog::default(),
                 catalog_fetches: 0,
@@ -1741,7 +1744,10 @@ impl Backend for FakeBackend {
     }
 
     fn keyring(&self) -> Option<account_words::KeyringNote> {
-        self.with_state(|state| state.keyring.clone())
+        self.with_state(|state| {
+            state.keyring_read += 1;
+            state.keyring.clone()
+        })
     }
 
     fn session_names(&self) -> SessionNames {
@@ -1993,6 +1999,12 @@ impl FakeBackend {
             state.accounts.keyring = keyring.clone();
             state.keyring = keyring;
         });
+    }
+
+    /// How many times the keyring was read on its own, as a session's
+    /// question for credentials reads it.
+    pub fn keyring_read(&self) -> usize {
+        self.with_state(|state| state.keyring_read)
     }
 
     /// How many times the accounts were read (Check again reads them).
