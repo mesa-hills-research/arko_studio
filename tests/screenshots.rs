@@ -1564,6 +1564,20 @@ parse of the whole text.";
         feed
     }
 
+    /// A turn that ran a command, with a note the agent hasn't read and a
+    /// second command that runs, which the Quiet row of the first takes
+    /// once it ends.
+    pub fn command_waits() -> Feed {
+        let feed = Feed::new("main");
+        feed.user("Find where the parser starts.", Source::App, Delivery::Turn);
+        feed.turn_started();
+        let ls = call(&feed, "shell", &[("command", "ls src".into())]);
+        result(&feed, ls, "shell", "exit code 0, 0.1 s\nmain.rs\nparse.rs");
+        feed.note("Skip the tests folder.", Source::App, 1, Vec::new());
+        call(&feed, "shell", &[("command", "rg -n parse src".into())]);
+        feed
+    }
+
     /// A turn whose thinking and reply hold "parser" in each part of
     /// Markdown with colors of its own.
     pub fn markdown() -> Feed {
@@ -2182,6 +2196,51 @@ fn transcript_working_light() {
 #[test]
 fn transcript_working_dark() {
     goldens().assert("transcript-working-dark", &working_window(ThemeMode::Dark));
+}
+
+/// Quiet while a command waits to join the row of commands before it,
+/// showing nowhere yet, so "Working…" stands at the end, below the note
+/// the agent hasn't read.
+fn command_waits_window(mode: ThemeMode) -> Screenshot {
+    use arko_studio::transcript::{AgentFilter, TranscriptView};
+    use gpui_kit::AppContext as _;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    settings.appearance.motion = Motion::Off;
+    settings.view = prefs::TranscriptView::Quiet;
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
+    let feed = feed::command_waits();
+    let window = app
+        .open_window_with(size(px(900.), px(280.)), 1., |options, cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| TranscriptView::new(&feed, AgentFilter::Main, window, cx))
+            })
+            .map(|(window, _)| window)
+        })
+        .unwrap();
+    app.capture(window).unwrap()
+}
+
+#[test]
+fn transcript_command_waits_light() {
+    goldens().assert(
+        "transcript-command-waits-light",
+        &command_waits_window(ThemeMode::Light),
+    );
+}
+
+#[test]
+fn transcript_command_waits_dark() {
+    goldens().assert(
+        "transcript-command-waits-dark",
+        &command_waits_window(ThemeMode::Dark),
+    );
 }
 
 /// The design's session ([`feed::design`]) at `step` in `view`, alone in a

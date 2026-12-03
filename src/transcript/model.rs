@@ -582,24 +582,22 @@ impl Model {
         (item.kind == Kind::Thinking && self.is_streaming(ix)).then_some(item.id)
     }
 
-    /// The call of the agent shown that runs, in its latest turn.
-    pub fn running_call(&self) -> Option<u64> {
-        for entry in self.entries.iter().rev() {
-            let item = &entry.item;
-            if !self.filter.owns(item) || is_aside(item) {
-                continue;
-            }
-            match item.kind {
-                Kind::Call if item.status == Some(CallStatus::Running) => return Some(item.id),
-                Kind::User | Kind::Turn | Kind::Conversation => return None,
-                _ => {}
-            }
-        }
-        None
+    /// The calls of the agent shown that run, the latest first.
+    fn running_calls(&self) -> impl Iterator<Item = u64> + '_ {
+        self.entries
+            .iter()
+            .rev()
+            .map(|entry| &entry.item)
+            .filter(|item| {
+                self.filter.owns(item)
+                    && item.kind == Kind::Call
+                    && item.status == Some(CallStatus::Running)
+            })
+            .map(|item| item.id)
     }
 
-    /// Whether the agent shown waits on the model with no row saying it's
-    /// busy, by its latest output.
+    /// What the agent shown is under way with while it works (the model or
+    /// a call of its that runs), by its latest output.
     pub fn waiting(&self) -> Waiting {
         let busy = match &self.filter {
             AgentFilter::Main => self.activity.working && self.activity.question.is_none(),
@@ -611,34 +609,43 @@ impl Model {
             return Waiting::No;
         }
         // What went beside the agent's output, and what Arko said of it (a
-        // retry, a change of model), leave it waiting.
-        let latest = self
-            .entries
-            .iter()
-            .rev()
-            .map(|entry| &entry.item)
-            .find(|item| {
-                self.filter.owns(item)
-                    && !is_aside(item)
-                    && !matches!(item.kind, Kind::Notice | Kind::Result)
-            });
-        let Some(latest) = latest else {
-            return Waiting::Yes(0);
-        };
-        let after = latest.id;
-        match latest.kind {
-            // A cache refresh's quiet row stands for its short turn.
-            Kind::User if is_refresh(latest) => Waiting::No,
-            // (A question no longer asked, as the agent goes on without its
-            // answer.)
-            Kind::User | Kind::Turn | Kind::Conversation | Kind::Question => Waiting::Yes(after),
-            Kind::Call if latest.status == Some(CallStatus::Running) => Waiting::No,
-            Kind::Call => Waiting::Yes(after),
-            // Its row says "Thinking…", where the view shows it.
-            Kind::Thinking => Waiting::Yes(after),
-            Kind::Text | Kind::Message => Waiting::AfterText(after),
-            _ => Waiting::No,
+        // retry, a change of model), leave it waiting. The calls of one
+        // response may run side by side, so one that ended doesn't mean the
+        // others did.
+        let mut after_call = None;
+        for item in self.entries.iter().rev().map(|entry| &entry.item) {
+            if !self.filter.owns(item)
+                || is_aside(item)
+                || matches!(item.kind, Kind::Notice | Kind::Result)
+            {
+                continue;
+            }
+            if item.kind == Kind::Call {
+                if item.status == Some(CallStatus::Running) {
+                    return Waiting::Call(item.id);
+                }
+                after_call.get_or_insert(item.id);
+                continue;
+            }
+            if let Some(call) = after_call {
+                return Waiting::Yes(call);
+            }
+            let after = item.id;
+            return match item.kind {
+                // A cache refresh's quiet row stands for its short turn.
+                Kind::User if is_refresh(item) => Waiting::No,
+                // (A question no longer asked, as the agent goes on without
+                // its answer.)
+                Kind::User | Kind::Turn | Kind::Conversation | Kind::Question => {
+                    Waiting::Yes(after)
+                }
+                // Its row says "Thinking…", where the view shows it.
+                Kind::Thinking => Waiting::Yes(after),
+                Kind::Text | Kind::Message => Waiting::AfterText(after),
+                _ => Waiting::No,
+            };
         }
+        Waiting::Yes(after_call.unwrap_or(0))
     }
 }
 
@@ -646,9 +653,11 @@ impl Model {
 /// entries (0 before any).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Waiting {
-    /// Nothing, or a row says it's busy: a call that runs, a question for
-    /// the user.
+    /// Nothing, or the user's answer to a question.
     No,
+    /// A call of its that runs, the latest. The call's row says so where
+    /// it's the last row, and else the line at the end does ([`rows`]).
+    Call(u64),
     /// The model, after the user's message, a call's result or thinking
     /// (whose row, where the view shows it, says so itself).
     Yes(u64),
@@ -1470,17 +1479,21 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
         if !thinking {
             rows.push(RowKey::Working(after), Class::Work);
         }
-    } else if view == View::Messages
-        && let Some(running) = model.running_call()
-        && !rows.out.iter().any(|row| row.key == RowKey::Call(running))
-        && !rows
-            .quiet
-            .values()
-            .any(|row| row.members.contains(&running))
-    {
-        // Messages counts the call that runs, so the live line at the end
-        // says what it does, unless an open count shows its row.
-        rows.push(RowKey::Working(running), Class::Work);
+    } else if let Waiting::Call(latest) = model.waiting() {
+        // A call that runs on the last row is the live line, also while a
+        // call beside it waits to join it. The line at the end stands for a
+        // call no row shows, as one that Messages counts or a long call that
+        // waits to join the Quiet row before it ([`quiet::STAND`]). It also
+        // stands where rows came after the row of the call that runs (a
+        // notice, a lead's message, a note waiting). It says what the latest
+        // call does, by its key.
+        let shown = model
+            .running_calls()
+            .find_map(|id| holder(&rows.out, &rows.quiet, id))
+            .is_some_and(|at| !came_after(&rows.out, at));
+        if !shown {
+            rows.push(RowKey::Working(latest), Class::Work);
+        }
     }
     Laid {
         rows: rows.out,
@@ -1489,6 +1502,35 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
         seen_quiet,
         thought_lines: rows.thought_lines,
     }
+}
+
+/// Where among `rows` the row of the call `id` is, the call's own or the
+/// Quiet row that holds it (`quiet`). What an open Quiet row holds on its
+/// rail is that row's.
+fn holder(rows: &[Row], quiet: &HashMap<u64, QuietRow>, id: u64) -> Option<usize> {
+    rows.iter().rposition(|row| {
+        row.rail == Rail::No
+            && match row.key {
+                RowKey::Call(call) => call == id,
+                RowKey::Group(first) => quiet
+                    .get(&first)
+                    .is_some_and(|row| row.members.contains(&id)),
+                _ => false,
+            }
+    })
+}
+
+/// Whether rows came after the row at `at`, besides the agent's other
+/// calls side by side with its call and what an open Quiet row holds on
+/// its rail.
+fn came_after(rows: &[Row], at: usize) -> bool {
+    rows[at + 1..].iter().any(|row| {
+        row.rail == Rail::No
+            && !matches!(
+                row.key,
+                RowKey::Call(_) | RowKey::Group(_) | RowKey::Count(_)
+            )
+    })
 }
 
 /// Whether `rows` show "Working…", which is last when it shows.
@@ -2239,7 +2281,8 @@ mod tests {
             start_call(7, "r1", CallStatus::Ok, Some("r2")),
             worker_card(8, "r1", "r2"),
         ];
-        let main = model(items.clone());
+        let mut main = model(items.clone());
+        working(&mut main);
         assert_eq!(
             keys(&main, View::Quiet),
             [
@@ -2795,9 +2838,16 @@ mod tests {
         let mut call = item(2, Kind::Call, "main", "cargo build");
         call.status = Some(CallStatus::Running);
         model.apply(Update::Item(call.clone()), &mut changes);
-        assert_eq!(model.waiting(), Waiting::No);
+        assert_eq!(model.waiting(), Waiting::Call(2));
+        // One that ends beside it leaves it running.
+        let mut beside = item(3, Kind::Call, "main", "cargo doc");
+        beside.status = Some(CallStatus::Ok);
+        model.apply(Update::Item(beside), &mut changes);
+        assert_eq!(model.waiting(), Waiting::Call(2));
         call.status = Some(CallStatus::Ok);
         model.apply(Update::Change(call), &mut changes);
+        assert_eq!(model.waiting(), Waiting::Yes(3));
+        model.apply(Update::Remove { id: 3 }, &mut changes);
         assert_eq!(model.waiting(), Waiting::Yes(2));
 
         // A note, a worker's call and a notice leave it waiting.
@@ -2919,6 +2969,161 @@ mod tests {
                 RowKey::Call(2),
                 RowKey::User(3),
                 RowKey::Working(2)
+            ]
+        );
+    }
+
+    /// A command of turn 1 as the feed has it, `stood` once it stands on a
+    /// Quiet row of its own.
+    fn command(id: u64, line: &str, status: CallStatus, stood: bool) -> Item {
+        let mut call = item(id, Kind::Call, "main", &format!("$ {line}"));
+        call.status = Some(status);
+        call.turn = Some(1);
+        call.stood = stood;
+        call.act = Some(arko::remote::Act {
+            kind: arko::remote::ActKind::Command,
+            target: line.into(),
+            ..arko::remote::Act::default()
+        });
+        call
+    }
+
+    /// A command that the Quiet row before it would take shows nowhere
+    /// while it runs, so the line at the end stands for it, as it does in
+    /// Messages, which counts it. Full shows it on its own row, the live
+    /// line, and so does Quiet once it stands.
+    #[test]
+    fn a_call_waiting_to_join_the_row_before_it_leaves_working_at_the_end() {
+        let mut model = model(vec![
+            item(1, Kind::User, "main", "go"),
+            command(2, "ls src", CallStatus::Ok, false),
+            command(3, "rg parse", CallStatus::Running, false),
+        ]);
+        working(&mut model);
+        assert_eq!(
+            keys(&model, View::Quiet),
+            [RowKey::User(1), RowKey::Group(2), RowKey::Working(3)]
+        );
+        assert_eq!(
+            keys(&model, View::Full),
+            [RowKey::User(1), RowKey::Call(2), RowKey::Call(3)]
+        );
+        assert_eq!(
+            keys(&model, View::Messages),
+            [RowKey::User(1), RowKey::Count(2), RowKey::Working(3)]
+        );
+        let mut changes = Changes::default();
+        model.apply(
+            Update::Change(command(3, "rg parse", CallStatus::Running, true)),
+            &mut changes,
+        );
+        assert_eq!(
+            keys(&model, View::Quiet),
+            [RowKey::User(1), RowKey::Group(2), RowKey::Group(3)]
+        );
+    }
+
+    /// Rows that come after the row of a call that runs (a notice, a note
+    /// waiting) leave it above the end, so the line at the end stands for
+    /// the call.
+    #[test]
+    fn rows_after_a_running_call_put_the_line_at_the_end() {
+        let mut model = model(vec![
+            item(1, Kind::User, "main", "go"),
+            command(2, "cargo build", CallStatus::Running, true),
+        ]);
+        working(&mut model);
+        assert_eq!(keys(&model, View::Full), [RowKey::User(1), RowKey::Call(2)]);
+        let mut changes = Changes::default();
+        let notice = item(3, Kind::Notice, "main", "Retrying.").level(Level::Warn);
+        model.apply(Update::Item(notice), &mut changes);
+        assert_eq!(
+            keys(&model, View::Full),
+            [
+                RowKey::User(1),
+                RowKey::Call(2),
+                RowKey::Notice(3),
+                RowKey::Working(2)
+            ]
+        );
+        assert_eq!(
+            keys(&model, View::Quiet),
+            [
+                RowKey::User(1),
+                RowKey::Group(2),
+                RowKey::Notice(3),
+                RowKey::Working(2)
+            ]
+        );
+        model.apply(Update::Remove { id: 3 }, &mut changes);
+        let mut note = item(4, Kind::User, "main", "Use release mode.");
+        note.delivery = Some(Delivery::Note);
+        note.pending = true;
+        model.apply(Update::Item(note), &mut changes);
+        assert_eq!(
+            keys(&model, View::Full),
+            [
+                RowKey::User(1),
+                RowKey::Call(2),
+                RowKey::User(4),
+                RowKey::Working(2)
+            ]
+        );
+    }
+
+    /// What an open Quiet row holds on its rail is that row's, so a thought
+    /// there before a call that waits to join the row leaves the row, whose
+    /// first call runs, the live line.
+    #[test]
+    fn what_an_open_row_holds_comes_after_none_of_its_calls() {
+        let mut model = model(vec![
+            item(1, Kind::User, "main", "go"),
+            command(2, "ls src", CallStatus::Running, true),
+            command(3, "wc -l src/main.rs", CallStatus::Ok, false),
+            thought(4, "Now the parser."),
+            command(5, "rg parse", CallStatus::Running, false),
+        ]);
+        working(&mut model);
+        let open = Layout {
+            group_open: &|first| (first == 2).then_some(true),
+            ..layout(View::Quiet)
+        };
+        let laid = rows(&model, &open);
+        assert_eq!(laid.quiet[&2].members, [2, 3, 4]);
+        assert_eq!(
+            laid.rows.iter().map(|row| row.key).collect::<Vec<_>>(),
+            [
+                RowKey::User(1),
+                RowKey::Group(2),
+                RowKey::Call(2),
+                RowKey::Call(3),
+                RowKey::Thinking(4)
+            ]
+        );
+    }
+
+    /// Below a note waiting after the row of a command that stood, the line
+    /// at the end stands for the latest call, which waits beside that
+    /// command to join its row, so it says only "Working…".
+    #[test]
+    fn the_line_below_rows_after_a_call_stands_for_the_latest_call() {
+        let mut note = item(2, Kind::User, "main", "Use release mode.");
+        note.delivery = Some(Delivery::Note);
+        note.pending = true;
+        let mut model = model(vec![
+            item(1, Kind::User, "main", "go"),
+            note,
+            command(3, "ls src", CallStatus::Running, true),
+            command(4, "rg parse", CallStatus::Running, false),
+        ]);
+        working(&mut model);
+        assert_eq!(
+            keys(&model, View::Quiet),
+            [
+                RowKey::User(1),
+                RowKey::Group(3),
+                RowKey::User(2),
+                RowKey::Working(4)
             ]
         );
     }

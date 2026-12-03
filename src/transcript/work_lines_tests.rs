@@ -1,7 +1,9 @@
 //! What a line of work says and opens to, what the find reads of it, and
 //! how an open thought, an open count and Messages' live line behave.
 
-use arko::remote::{Delivery, Feed, Kind, Source};
+use std::collections::HashMap;
+
+use arko::remote::{CallStatus, Delivery, Feed, Kind, Level, Source};
 use arko_agents::AgentEvent;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
@@ -505,6 +507,187 @@ fn messages_says_at_its_end_what_a_running_call_does(cx: &mut TestAppContext) {
     let words = cx.read(|cx| view.read(cx).working_words(build));
     assert_eq!(words, "Running cargo build --release…");
     assert!(drawn(cx, window, ("working-spinner", build)));
+}
+
+/// A transcript that follows a feed, drawn after each change of it.
+struct Frames {
+    feed: Feed,
+    window: AnyWindowHandle,
+    view: Entity<TranscriptView>,
+    /// The row each call showed in first, by the call's id.
+    placed: HashMap<u64, RowKey>,
+}
+
+impl Frames {
+    /// Draws, and checks that each call shows only in the row it first
+    /// showed in, and that one line at the end says the agent works (the
+    /// row of a call that runs, or "Working…").
+    fn frame(&mut self, cx: &mut TestAppContext, what: &str) -> Vec<RowKey> {
+        settle(cx, self.window);
+        let (rows, calls, running) = cx.read(|cx| {
+            let view = self.view.read(cx);
+            let rows: Vec<RowKey> = view.rows.iter().map(|row| row.key).collect();
+            let mut calls = Vec::new();
+            for key in &rows {
+                match key {
+                    RowKey::Call(id) => calls.push((*id, *key)),
+                    RowKey::Group(first) => {
+                        for member in &view.quiet[first].members {
+                            calls.push((*member, *key));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let calls: Vec<(u64, RowKey)> = calls
+                .into_iter()
+                .filter(|(id, _)| {
+                    view.model
+                        .entry(*id)
+                        .is_some_and(|entry| entry.item.kind == Kind::Call)
+                })
+                .collect();
+            let running = |key: &RowKey| {
+                calls.iter().any(|(id, row)| {
+                    row == key
+                        && view
+                            .model
+                            .entry(*id)
+                            .is_some_and(|entry| entry.item.status == Some(CallStatus::Running))
+                })
+            };
+            let running = rows.last().is_some_and(running);
+            (rows, calls, running)
+        });
+        for (id, key) in calls {
+            let first = *self.placed.entry(id).or_insert(key);
+            assert_eq!(first, key, "{what}: call {id} moved in {rows:?}");
+        }
+        for (id, key) in &self.placed {
+            assert!(rows.contains(key), "{what}: call {id} went from {rows:?}");
+        }
+        let working = matches!(rows.last(), Some(RowKey::Working(_)));
+        assert!(
+            working != running,
+            "{what}: one live line at the end {rows:?}"
+        );
+        rows
+    }
+
+    fn command(&mut self, cx: &mut TestAppContext, line: &str) -> uuid::Uuid {
+        let id = call(&self.feed, "main", "shell", &[("command", line.into())]);
+        self.frame(cx, line);
+        id
+    }
+
+    fn ended(&mut self, cx: &mut TestAppContext, id: uuid::Uuid, what: &str) {
+        result(&self.feed, "main", id, "shell", "exit code 0, 0.1 s\nok");
+        self.frame(cx, what);
+    }
+
+    /// What the line at the end says, if it shows.
+    fn says(&self, cx: &mut TestAppContext) -> Option<String> {
+        cx.read(|cx| {
+            let view = self.view.read(cx);
+            match view.rows.last()?.key {
+                RowKey::Working(id) => Some(view.working_words(id)),
+                _ => None,
+            }
+        })
+    }
+}
+
+/// Played call by call, as a session feeds them, each call shows only in
+/// the row it stays in. One that waits to join the Quiet row before it
+/// shows nowhere first, alone or beside another call of its kind, and one
+/// line at the end says the agent works meanwhile.
+#[gpui_kit::test]
+fn a_call_shows_only_in_the_row_it_stays_in(cx: &mut TestAppContext) {
+    start(cx);
+    set_view(cx, View::Quiet);
+    let feed = Feed::new("main");
+    feed.user("Find it", Source::App, Delivery::Turn);
+    feed.turn_started();
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+    let mut frames = Frames {
+        feed,
+        window,
+        view,
+        placed: HashMap::new(),
+    };
+    frames.frame(cx, "turn");
+    let ls = frames.command(cx, "ls src");
+    frames.ended(cx, ls, "ls ends");
+    let rg = frames.command(cx, "rg -n parse src");
+    assert_eq!(frames.says(cx).as_deref(), Some("Working…"));
+    frames.ended(cx, rg, "rg ends");
+    // Two side by side, the later one ending first.
+    let sed = frames.command(cx, "sed -n 1,9p src/main.rs");
+    let wc = frames.command(cx, "wc -l src/main.rs");
+    frames.ended(cx, wc, "wc ends");
+    frames.ended(cx, sed, "sed ends");
+    let rows = frames.frame(cx, "all ended");
+    let RowKey::Group(first) = rows[rows.len() - 2] else {
+        panic!("{rows:?}")
+    };
+    let words = cx.read(|cx| frames.view.read(cx).quiet[&first].words.text.clone());
+    assert_eq!(words, "Ran 4 commands (ls, rg, sed and 1 more)");
+}
+
+/// The line at the end says what a call does where its row doesn't, in
+/// Messages, which counts it, and below rows that came after the call's
+/// row. While a long call may still join the Quiet row before it, it says
+/// only that the agent works, as before the call came.
+#[gpui_kit::test]
+fn the_line_at_the_end_says_what_a_call_does_once_its_row_is_known(cx: &mut TestAppContext) {
+    start(cx);
+    set_view(cx, View::Quiet);
+    let feed = Feed::new("main");
+    feed.user("Build it", Source::App, Delivery::Turn);
+    feed.turn_started();
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+    let mut frames = Frames {
+        feed: feed.clone(),
+        window,
+        view,
+        placed: HashMap::new(),
+    };
+    let check = frames.command(cx, "cargo check");
+    frames.ended(cx, check, "check ends");
+    let build = frames.command(cx, "cargo build");
+    assert_eq!(frames.says(cx).as_deref(), Some("Working…"));
+    set_view(cx, View::Messages);
+    settle(cx, window);
+    assert_eq!(frames.says(cx).as_deref(), Some("Running cargo build…"));
+    set_view(cx, View::Quiet);
+    // A notice comes after it, so it stands on a row of its own.
+    feed.notice(Level::Warn, "The model's reply was cut short. Retrying.");
+    frames.frame(cx, "notice");
+    assert_eq!(frames.says(cx).as_deref(), Some("Running cargo build…"));
+    frames.ended(cx, build, "build ends");
+    assert_eq!(frames.says(cx).as_deref(), Some("Working…"));
+}
+
+/// While two calls run side by side, the one that ends first leaves the
+/// other's row the one live line, with no "Working…" below it.
+#[gpui_kit::test]
+fn a_call_that_ends_beside_one_that_runs_leaves_one_live_line(cx: &mut TestAppContext) {
+    start(cx);
+    set_view(cx, View::Full);
+    let feed = Feed::new("main");
+    feed.user("Build it", Source::App, Delivery::Turn);
+    feed.turn_started();
+    call(&feed, "main", "shell", &[("command", "cargo build".into())]);
+    let doc = call(&feed, "main", "shell", &[("command", "cargo doc".into())]);
+    result(&feed, "main", doc, "shell", "exit code 0, 0.1 s\nok");
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+    let [build, doc] = ids_of(&feed, Kind::Call)[..] else {
+        panic!("two calls")
+    };
+    assert_eq!(keys(&view, cx).last(), Some(&RowKey::Call(doc)));
+    set_view(cx, View::Quiet);
+    settle(cx, window);
+    assert_eq!(keys(&view, cx).last(), Some(&RowKey::Group(build)));
 }
 
 /// Text that streams into a paragraph leaves the rows as they are, so a
