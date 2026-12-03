@@ -391,7 +391,7 @@ fn a_reply_arko_refused_comes_back_replying_to_its_questions(cx: &mut TestAppCon
             session.answer_sends(|_| {
                 arko::Verdict::refused(
                     arko::RefusalKind::Reporting,
-                    "The report is being written. Stopping skips it.",
+                    "Writing the report. Stopping skips it.",
                 )
             })
         });

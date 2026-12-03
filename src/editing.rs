@@ -43,8 +43,8 @@ pub fn title(change: Change) -> &'static str {
 pub fn description(change: Change, after: usize, agent: bool) -> String {
     let mut text = match (change, after) {
         (Change::Edit, 0) => "It is sent again as you changed it.".to_string(),
-        (Change::Edit, 1) => "The message after it will be removed.".to_string(),
-        (Change::Edit, after) => format!("The {after} messages after it will be removed."),
+        (Change::Edit, 1) => "The message after it is removed.".to_string(),
+        (Change::Edit, after) => format!("The {after} messages after it are removed."),
         (Change::Regenerate, 0 | 1) => {
             "Your last message is sent again, and the reply to it removed.".to_string()
         }
@@ -163,11 +163,11 @@ mod tests {
         assert_eq!(title(Change::Edit), "Edit this message?");
         assert_eq!(
             description(Change::Edit, 3, false),
-            "The 3 messages after it will be removed."
+            "The 3 messages after it are removed."
         );
         assert_eq!(
             description(Change::Edit, 1, true),
-            "The message after it will be removed. Files the agent changed after this message stay as they are."
+            "The message after it is removed. Files the agent changed after this message stay as they are."
         );
         assert_eq!(
             description(Change::Regenerate, 1, false),
