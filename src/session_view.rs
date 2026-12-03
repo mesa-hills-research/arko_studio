@@ -4422,7 +4422,7 @@ impl SessionView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child("The report is being written. Stopping skips it."),
+                        .child("Writing the report. Stopping skips it."),
                 )
                 .into_any_element(),
         )

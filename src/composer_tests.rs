@@ -2063,7 +2063,7 @@ fn a_message_arko_refuses_while_the_report_is_written_comes_back(cx: &mut TestAp
     refuse(
         &session,
         arko::RefusalKind::Reporting,
-        "The report is being written. Stopping skips it.",
+        "Writing the report. Stopping skips it.",
         window,
         cx,
     );
