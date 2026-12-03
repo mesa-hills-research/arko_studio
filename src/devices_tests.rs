@@ -130,6 +130,9 @@ fn a_waiting_device_is_let_in_from_its_card(cx: &mut TestAppContext) {
     assert_eq!(standing(address, &phone), "204");
     status(cx);
     assert!(shows(cx, "device-card"), "the laptop waits");
+    // It shows for its own half second, though it came with the phone.
+    click(cx, "device-deny");
+    assert_eq!(standing(address, &laptop), "202");
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     click(cx, "device-deny");
@@ -147,4 +150,54 @@ impl arko::remote::Meter for Still {
     fn read(&self) -> Reading {
         Reading::default()
     }
+}
+
+/// With the status bar's Web page popover open, the device that waits shows
+/// there, in the QR code's place, and the card above the message box gives
+/// way, so it shows once.
+#[gpui_kit::test]
+fn the_web_page_popover_shows_the_device_in_the_cards_place(cx: &mut TestAppContext) {
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
+    let (window, workspace) = open(cx, 1300.);
+    let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
+    act(cx, window, |window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.show_session(session.clone(), window, cx)
+        })
+    });
+    let addr = "192.168.1.20:8765".parse().unwrap();
+    let reading = Reading {
+        page: Some(arko::remote::Page {
+            addr,
+            links: arko::remote::links(addr, "code").0,
+            note: None,
+        }),
+        devices: vec![arko::remote::DeviceRequest {
+            id: 1,
+            device: "Safari on iPhone".into(),
+            from: "192.168.1.23".into(),
+        }],
+        ..Reading::default()
+    };
+    session.update(cx, |session, cx| {
+        session.set_status(reading, Default::default(), cx)
+    });
+    let shows = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .unwrap()
+    };
+    let in_panel =
+        gpui_kit::ElementId::NamedInteger("web-page-device".into(), session.entity_id().as_u64());
+    assert!(shows(cx, "device-card".into()));
+    assert!(!shows(cx, in_panel.clone()));
+    act(cx, window, |window, cx| {
+        let bar = workspace.read(cx).status_bar().clone();
+        bar.update(cx, |bar, cx| bar.share_web_page(None, window, cx));
+    });
+    assert!(shows(cx, in_panel));
+    assert!(!shows(cx, "device-card".into()));
 }

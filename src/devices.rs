@@ -46,8 +46,30 @@ impl DeviceCard {
     }
 }
 
+impl DeviceCard {
+    /// The card's element and its buttons' names, of their own in a panel,
+    /// where several sessions' cards may show at once (Settings › Web page).
+    fn ids(&self) -> [ElementId; 3] {
+        if !self.bare {
+            return [
+                "device-card".into(),
+                "device-deny".into(),
+                "device-allow".into(),
+            ];
+        }
+        let session = self.session.entity_id().as_u64();
+        [
+            "web-page-device",
+            "web-page-device-deny",
+            "web-page-device-allow",
+        ]
+        .map(|name| ElementId::NamedInteger(name.into(), session))
+    }
+}
+
 impl RenderOnce for DeviceCard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let [card_id, deny_id, allow_id] = self.ids();
         let live = self.session.read(cx);
         let devices = live.devices();
         let count = devices.len();
@@ -68,7 +90,7 @@ impl RenderOnce for DeviceCard {
             }
         };
         v_flex()
-            .id("device-card")
+            .id(card_id)
             .test_support()
             .role(Role::Group)
             .aria_label(asks.clone())
@@ -103,7 +125,7 @@ impl RenderOnce for DeviceCard {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("device-deny")
+                        Button::new(deny_id)
                             .outline()
                             .small()
                             .label(DENY_DEVICE)
@@ -111,7 +133,7 @@ impl RenderOnce for DeviceCard {
                             .on_click(answer(false)),
                     )
                     .child(
-                        Button::new("device-allow")
+                        Button::new(allow_id)
                             .primary()
                             .small()
                             .label(ALLOW_DEVICE)
