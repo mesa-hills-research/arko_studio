@@ -16,8 +16,15 @@ use crate::web_page::WebPagePanel;
 pub use crate::web_page::WHAT_IT_ALLOWS;
 
 /// A session sharing its web page, as the page lists it: the session, its
-/// title and its page.
-type Shared = (Entity<LiveSession>, SharedString, arko::remote::Page);
+/// title, its page, and the devices that wait to be let in, with whether the
+/// one shown can be answered yet.
+type Shared = (
+    Entity<LiveSession>,
+    SharedString,
+    arko::remote::Page,
+    Vec<arko::remote::DeviceRequest>,
+    bool,
+);
 
 /// The page's state: the address and port typed in, and the open sessions
 /// it hears from (their pages start and stop).
@@ -42,7 +49,11 @@ fn shared_now(cx: &App) -> Vec<Shared> {
             let live = session.read(cx);
             let page = live.reading().page.clone()?;
             let title = live.title().clone();
-            Some((session, title, page))
+            let devices: Vec<_> = live.devices().into_iter().cloned().collect();
+            let ready = devices
+                .first()
+                .is_some_and(|request| live.device_ready(request.id, cx));
+            Some((session, title, page, devices, ready))
         })
         .collect()
 }
@@ -117,8 +128,9 @@ impl WebPageSettings {
             .collect();
     }
 
-    /// Draws again when a session's page started or stopped, or changed:
-    /// not on the sessions' other changes (a reply streaming in).
+    /// Draws again when a session's page started or stopped, or changed, or
+    /// a device that waits came, could be answered, or was: not on the
+    /// sessions' other changes (a reply streaming in).
     fn sync_shared(&mut self, cx: &mut Context<Self>) {
         let shared = shared_now(cx);
         if shared != self.shared {
@@ -159,7 +171,7 @@ impl WebPageSettings {
                 .iter()
                 .cloned()
                 .enumerate()
-                .map(|(ix, (session, title, page))| {
+                .map(|(ix, (session, title, page, _, _))| {
                     SettingItem::render(move |_, _, cx| {
                         v_flex()
                             .id(("shared-session", ix))
@@ -244,7 +256,63 @@ pub fn parse_port(text: &str) -> Result<Option<u16>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_address, parse_port};
+    use super::{WebPageSettings, parse_address, parse_port};
+    use crate::live::{LiveSession, LiveSessions};
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    /// The page draws again as a device that waits comes, once it can be
+    /// answered, and once it's answered, so its card's Allow and Deny work
+    /// here too.
+    #[gpui_kit::test]
+    fn the_page_follows_the_devices_that_wait(cx: &mut TestAppContext) {
+        let backend = std::sync::Arc::new(crate::backend::FakeBackend::sample(
+            "/arko",
+            std::time::SystemTime::now(),
+        ));
+        cx.update(|cx| crate::init(crate::Startup::for_tests(backend), cx));
+        let (window, _) = crate::tests::open(cx, 1300.);
+        let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
+        cx.update(|cx| LiveSessions::add_for_tests(session.clone(), cx));
+        let settings = cx
+            .update_window(window, |_, window, cx| {
+                cx.new(|cx| WebPageSettings::new(window, cx))
+            })
+            .unwrap();
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _counting = cx.update(|cx| {
+            let drawn = drawn.clone();
+            cx.observe(&settings, move |_, _| drawn.set(drawn.get() + 1))
+        });
+        let addr = "192.168.1.20:8765".parse().unwrap();
+        let reading = |devices| arko::remote::Reading {
+            page: Some(arko::remote::Page {
+                addr,
+                links: arko::remote::links(addr, "code").0,
+                note: None,
+            }),
+            devices,
+            ..arko::remote::Reading::default()
+        };
+        let phone = arko::remote::DeviceRequest {
+            id: 1,
+            device: "Safari on iPhone".into(),
+            from: "192.168.1.23".into(),
+        };
+        session.update(cx, |session, cx| {
+            session.set_status(reading(vec![phone.clone()]), Default::default(), cx)
+        });
+        cx.run_until_parked();
+        let came = drawn.get();
+        assert!(came > 0, "the device came");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let ready = drawn.get();
+        assert!(ready > came, "it can be answered");
+        session.update(cx, |session, cx| session.answer_device(1, true, cx));
+        cx.run_until_parked();
+        assert!(drawn.get() > ready, "it was answered");
+    }
 
     #[test]
     fn addresses_are_ip_addresses() {

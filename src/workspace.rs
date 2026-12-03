@@ -160,6 +160,13 @@ impl Workspace {
         let panel_width = prefs::get(cx).workers_panel.width;
 
         let subscriptions = vec![
+            // The Web page popover shows a device that waits in place of the
+            // session view's card.
+            cx.observe(&status_bar, |this, bar, cx| {
+                let open = bar.read(cx).is_web_page_open();
+                this.session_view
+                    .update(cx, |view, cx| view.set_web_page_open(open, cx));
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 appearance::set_system_appearance(window.appearance(), cx);
             }),

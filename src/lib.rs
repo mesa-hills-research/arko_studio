@@ -17,6 +17,7 @@ pub mod chrome;
 pub mod commands;
 pub mod composer;
 pub mod context_ring;
+pub mod devices;
 pub mod dictation;
 pub mod drafts;
 pub mod editing;
@@ -61,6 +62,8 @@ pub mod writing;
 mod approvals_tests;
 #[cfg(test)]
 mod composer_tests;
+#[cfg(test)]
+mod devices_tests;
 #[cfg(test)]
 mod dictation_tests;
 #[cfg(test)]

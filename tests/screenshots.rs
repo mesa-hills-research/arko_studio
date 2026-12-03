@@ -6051,6 +6051,179 @@ fn approvals_window_of(
     app.capture(window).unwrap()
 }
 
+/// A sample session with the devices `count` of a phone and a laptop
+/// waiting to be let in to the web page, in a card above the message box,
+/// once it has shown long enough for Allow and Deny to take a click.
+fn devices_window(mode: ThemeMode, count: usize) -> Screenshot {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    settings.appearance.motion = Motion::Off;
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
+    let mut opened = None;
+    let window = app
+        .open_window_with(size(px(900.), px(800.)), 1., |options, cx| {
+            workspace::open_window(options, cx).map(|(window, workspace)| {
+                opened = Some(workspace);
+                window
+            })
+        })
+        .unwrap();
+    let workspace = opened.unwrap();
+    app.update_window(window, |_, window, cx| {
+        let id = SessionId("20261016-091200-a1b2".into());
+        workspace.update(cx, |workspace, cx| workspace.open_session(id, window, cx));
+    })
+    .unwrap();
+    app.run_until_parked();
+    let requests = [
+        ("Safari on iPhone", "192.168.1.23"),
+        ("Firefox on Linux", "this computer"),
+    ]
+    .iter()
+    .take(count)
+    .enumerate()
+    .map(|(n, (device, from))| arko::remote::DeviceRequest {
+        id: n as u64 + 1,
+        device: device.to_string(),
+        from: from.to_string(),
+    })
+    .collect();
+    app.update_window(window, |_, _, cx| {
+        let session = workspace.read(cx).live_session().unwrap().clone();
+        session.update(cx, |session, cx| session.show_devices(requests, cx));
+    })
+    .unwrap();
+    app.run_until_parked();
+    app.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    app.advance_clock(std::time::Duration::from_secs(1));
+    app.run_until_parked();
+    app.capture(window).unwrap()
+}
+
+/// The Web page panel of a session whose link a phone opened: the phone's
+/// request in the QR code's place.
+struct PanelWithDevice {
+    session: gpui_kit::Entity<arko_studio::live::LiveSession>,
+}
+
+impl gpui_kit::Render for PanelWithDevice {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use arko_studio::web_page::WebPagePanel;
+        use gpui_kit::component::ActiveTheme as _;
+        use gpui_kit::{ParentElement as _, Styled as _, div};
+
+        let theme = cx.theme();
+        div()
+            .size_full()
+            .p_4()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .font_family(theme.font_family.clone())
+            .child(
+                div()
+                    .p_3()
+                    .bg(theme.popover)
+                    .text_color(theme.popover_foreground)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(theme.radius_lg)
+                    .child(
+                        WebPagePanel::new(&status::page())
+                            .explained()
+                            .session(&self.session),
+                    ),
+            )
+    }
+}
+
+fn web_page_device(mode: ThemeMode) -> Screenshot {
+    use gpui_kit::AppContext as _;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    settings.appearance.motion = Motion::Off;
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
+    let mut opened = None;
+    let window = app
+        .open_window_with(size(px(900.), px(800.)), 1., |options, cx| {
+            workspace::open_window(options, cx).map(|(window, workspace)| {
+                opened = Some(workspace);
+                window
+            })
+        })
+        .unwrap();
+    let workspace = opened.unwrap();
+    app.update_window(window, |_, window, cx| {
+        let id = SessionId("20261016-091200-a1b2".into());
+        workspace.update(cx, |workspace, cx| workspace.open_session(id, window, cx));
+    })
+    .unwrap();
+    app.run_until_parked();
+    let session = app
+        .update_window(window, |_, _, cx| {
+            let session = workspace.read(cx).live_session().unwrap().clone();
+            let phone = arko::remote::DeviceRequest {
+                id: 1,
+                device: "Safari on iPhone".into(),
+                from: "192.168.1.23".into(),
+            };
+            session.update(cx, |session, cx| session.show_devices(vec![phone], cx));
+            session
+        })
+        .unwrap();
+    let panel = app
+        .open_window_with(size(px(420.), px(520.)), 1., |options, cx| {
+            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| PanelWithDevice { session }))
+                .map(|(window, _)| window)
+        })
+        .unwrap();
+    app.advance_clock(std::time::Duration::from_secs(1));
+    app.run_until_parked();
+    app.capture(panel).unwrap()
+}
+
+#[test]
+fn web_page_device_light() {
+    goldens().assert("web-page-device-light", &web_page_device(ThemeMode::Light));
+}
+
+#[test]
+fn web_page_device_dark() {
+    goldens().assert("web-page-device-dark", &web_page_device(ThemeMode::Dark));
+}
+
+#[test]
+fn devices_one_light() {
+    goldens().assert("devices-one-light", &devices_window(ThemeMode::Light, 1));
+}
+
+#[test]
+fn devices_one_dark() {
+    goldens().assert("devices-one-dark", &devices_window(ThemeMode::Dark, 1));
+}
+
+#[test]
+fn devices_two_dark() {
+    goldens().assert("devices-two-dark", &devices_window(ThemeMode::Dark, 2));
+}
+
 /// One request: one row, with Reject and Approve and their shortcuts.
 fn approvals_one(mode: ThemeMode) -> Screenshot {
     approvals_window(mode, &["a1"], &[])

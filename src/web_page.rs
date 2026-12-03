@@ -1,6 +1,8 @@
 //! Arko serves a session's web page so a phone or another computer can
 //! follow the session and take part in it. This module asks the engine to
-//! share it and shows its links, the best of them as a QR code.
+//! share it and shows its links, the best of them as a QR code. A device
+//! that opens one waits until the user lets it in, which the panel asks in
+//! place of the QR code ([`crate::devices`]).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use crate::live::LiveSession;
 
 /// What a session's web page lets others do, wherever the app offers it
 /// (the status bar's popover, Settings › Web page).
-pub const WHAT_IT_ALLOWS: &str = "Anyone with a session’s link can follow the session and act in it, sending messages and commands, answering questions and stopping turns. Each link holds the session’s key, and New key ends the old links. The page isn’t encrypted, so share it only on networks you trust.";
+pub const WHAT_IT_ALLOWS: &str = "A device that opens a link waits until you allow it. Then it can follow the session and act in it, sending messages and commands, answering questions and stopping turns. A link works once, for 10 minutes, and New key ends the links and every device’s session. The page isn’t encrypted, so share it only on networks you trust.";
 
 /// Serves the page on an explicit address, or the network by default.
 pub fn share(
@@ -42,7 +44,8 @@ pub fn stop(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     notify_error(answer, window, cx);
 }
 
-/// Gives the session a new key, which ends the page's open sessions.
+/// Ends the page's links and every device's session, and serves it on with
+/// a new link.
 pub fn new_key(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     let answer = session
         .read(cx)
@@ -237,7 +240,17 @@ impl WebPagePanel {
 
 impl RenderOnce for WebPagePanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let qr = qr_link(&self.page).map(|link| (link.url.clone(), link_label(link)));
+        // A device that opened the link and waits, in the QR code's place,
+        // where the user who scanned it looks.
+        let device = self
+            .session
+            .as_ref()
+            .filter(|session| crate::devices::DeviceCard::shows(session, cx))
+            .map(|session| crate::devices::DeviceCard::new(session).bare());
+        let others = qr_link(&self.page).is_some();
+        let qr = qr_link(&self.page)
+            .filter(|_| device.is_none())
+            .map(|link| (link.url.clone(), link_label(link)));
         let room = window.rem_size() * 9.;
         let qr = qr.and_then(|(url, label)| Some((qr_image(&url, room, window, cx)?, label)));
         let theme = cx.theme();
@@ -260,6 +273,7 @@ impl RenderOnce for WebPagePanel {
             .min_h_0()
             .overflow_y_scroll()
             .gap_3()
+            .when_some(device, |this, device| this.child(device))
             .child(v_flex().id("web-page-links").gap_1().children(
                 self.page.links.iter().enumerate().map(|(ix, link)| {
                     h_flex()
@@ -287,7 +301,7 @@ impl RenderOnce for WebPagePanel {
                         )
                 }),
             ))
-            .when(qr.is_none() && !self.page.links.is_empty(), |this| {
+            .when(!others && !self.page.links.is_empty(), |this| {
                 this.child(
                     v_flex()
                         .id("web-page-this-computer")
@@ -376,7 +390,7 @@ impl RenderOnce for WebPagePanel {
                             .ghost()
                             .small()
                             .label("New key")
-                            .tooltip("A new key ends these links")
+                            .tooltip("Ends these links and every device’s session")
                             .disabled(self.session.is_none())
                             .on_click(act(new_key)),
                     )

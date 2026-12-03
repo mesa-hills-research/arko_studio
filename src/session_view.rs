@@ -184,6 +184,9 @@ pub struct SessionView {
     composer: Entity<Composer>,
     composer_empty: bool,
     width: WidthClass,
+    /// The status bar's Web page popover shows, with the device that waits
+    /// in it, so the card above the message box gives way.
+    web_page_open: bool,
     /// Each session's answer panel, while it has open questions: what is
     /// filled in waits there while the window shows another session.
     panels: Vec<KeptPanel>,
@@ -549,6 +552,7 @@ impl SessionView {
             synced: None,
             held: None,
             width: WidthClass::Wide,
+            web_page_open: false,
             panels: Vec::new(),
             trays: Vec::new(),
             presented: true,
@@ -1172,6 +1176,15 @@ impl SessionView {
     pub fn set_width(&mut self, width: WidthClass, cx: &mut Context<Self>) {
         if self.width != width {
             self.width = width;
+            cx.notify();
+        }
+    }
+
+    /// Says whether the status bar's Web page popover shows, which shows a
+    /// device that waits in place of the card above the message box.
+    pub fn set_web_page_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.web_page_open != open {
+            self.web_page_open = open;
             cx.notify();
         }
     }
@@ -4652,9 +4665,23 @@ impl SessionView {
                 crate::approvals::MAX_HEIGHT
             };
         let tray = tray.map(|tray| v_flex().w_full().max_h(tallest).mb_2().child(tray));
+        // A device that waits to be let in to the web page, above the tray,
+        // unless the Web page popover shows it.
+        let device = self
+            .session
+            .as_ref()
+            .filter(|_| !self.web_page_open)
+            .filter(|session| crate::devices::DeviceCard::shows(session, cx))
+            .map(|session| {
+                div()
+                    .w_full()
+                    .mb_2()
+                    .child(crate::devices::DeviceCard::new(session))
+            });
         v_flex()
             .relative()
             .w_full()
+            .children(device)
             .children(tray)
             .children(above_tray)
             .child(composer)
