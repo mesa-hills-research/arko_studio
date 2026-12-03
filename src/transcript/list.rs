@@ -353,6 +353,12 @@ impl RowList {
         self.state.viewport_bounds().size.height
     }
 
+    /// The screen's bounds in the window, as last laid out (tests).
+    #[cfg(test)]
+    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.state.viewport_bounds()
+    }
+
     /// The rows on screen, wholly or in part, top to bottom, as last laid
     /// out.
     pub fn on_screen(&self) -> Vec<usize> {

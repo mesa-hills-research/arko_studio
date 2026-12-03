@@ -5972,6 +5972,43 @@ fn questions_chosen_dark() {
     );
 }
 
+/// The answer panel above the approval tray, both in the column over the
+/// composer, which take their room from the transcript.
+fn questions_over_tray_window(mode: ThemeMode) -> Screenshot {
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    asking_window_with(settings, questions_sample(), None, false, |app, window| {
+        let requests: Vec<_> = approval_requests()
+            .into_iter()
+            .filter(|request| ["a1", "a2"].contains(&request.id.as_str()))
+            .collect();
+        let _ = window;
+        app.update(|cx| {
+            let session = arko_studio::live::LiveSessions::all(cx)
+                .into_iter()
+                .next()
+                .unwrap();
+            session.update(cx, |session, cx| session.show_approvals(requests, cx));
+        });
+    })
+}
+
+#[test]
+fn questions_over_tray_light() {
+    goldens().assert(
+        "questions-over-tray-light",
+        &questions_over_tray_window(ThemeMode::Light),
+    );
+}
+
+#[test]
+fn questions_over_tray_dark() {
+    goldens().assert(
+        "questions-over-tray-dark",
+        &questions_over_tray_window(ThemeMode::Dark),
+    );
+}
+
 #[test]
 fn questions_panel_light() {
     goldens().assert(

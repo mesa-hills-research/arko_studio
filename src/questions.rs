@@ -29,6 +29,11 @@ pub const PANEL_CONTEXT: &str = "AnswerPanel";
 /// its questions scroll.
 const MAX_HEIGHT: f32 = 0.6;
 
+/// The least the panel gives way to in a short window, in rem: its heading,
+/// the start of its first question and its buttons. A panel with one
+/// question is taller.
+const LEAST: f32 = 9.;
+
 gpui_kit::actions!(
     questions,
     [
@@ -579,7 +584,9 @@ impl Render for AnswerPanel {
             // A click on its empty space or its words takes the keyboard
             // out of a field to the panel.
             .track_focus(&self.focus)
-            .occlude()
+            // Clicks stop here, and the wheel scrolls the column it stands
+            // in with the approval tray, in a short window.
+            .block_mouse_except_scroll()
             .on_action(
                 cx.listener(|_, _: &AnswerInChat, _, cx| cx.emit(AnswerPanelEvent::AnswerInChat)),
             )
@@ -587,6 +594,11 @@ impl Render for AnswerPanel {
             .on_action(
                 cx.listener(|_, _: &input::Escape, _, cx| cx.emit(AnswerPanelEvent::AnswerInChat)),
             )
+            // The session view sets how tall it grows, at most this. It
+            // scrolls its questions, down to its heading, the start of its
+            // first question and its buttons.
+            .flex_shrink(1.)
+            .min_h(rems(LEAST))
             .max_h(tallest)
             .w_full()
             .p_3()

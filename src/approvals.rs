@@ -53,9 +53,21 @@ pub const CONTEXT: &str = "ApprovalTray";
 /// its rows scroll.
 pub const MAX_HEIGHT: f32 = 0.6;
 
-/// The tallest it grows while the answer panel floats above it, which then
-/// has room too.
+/// The tallest it grows under the answer panel, which then has room too.
 pub const MAX_HEIGHT_UNDER_PANEL: f32 = 0.3;
+
+/// The least the tray gives way to in a short window, in rem: its heading,
+/// its first row and its buttons. A tray with one request is taller.
+pub const LEAST: f32 = 7.75;
+
+/// The narrowest window, in rem, whose tray buttons print their shortcuts.
+const KEYS_FIT: f32 = 30.;
+
+/// Whether `window` is wide enough for the tray buttons' shortcuts, which
+/// keeps their line whole.
+fn keys_fit(window: &Window) -> bool {
+    window.viewport_size().width >= window.rem_size() * KEYS_FIT
+}
 
 gpui_kit::actions!(
     approvals,
@@ -187,8 +199,10 @@ fn set(set: &mut HashSet<String>, id: &str, on: bool) {
     }
 }
 
-/// Where each row's line was drawn, by request, as the rows draw.
-type DrawnLines = Rc<RefCell<Vec<(String, Bounds<Pixels>)>>>;
+/// Where each row's line was drawn, by request, as the rows draw, with
+/// what of the window it could be seen in then (the clips of the tray's
+/// list and of everything around the tray).
+type DrawnLines = Rc<RefCell<Vec<(String, Bounds<Pixels>, Bounds<Pixels>)>>>;
 
 /// The requests in the tray, with what the user set for each.
 pub struct ApprovalTray {
@@ -388,22 +402,23 @@ impl ApprovalTray {
         self.ready_timer = None;
     }
 
-    /// The rows whose line the last frame drew in sight of the tray's list,
-    /// while the tray can be seen in the active window. A request out of
-    /// sight before it could be read waits again.
+    /// The rows whose line the last frame drew whole in sight, within the
+    /// tray's list and whatever clips the tray (the column it scrolls in
+    /// with the answer panel in a short window), while the tray can be
+    /// seen in the active window. A request out of sight before it could be
+    /// read waits again.
     fn rows_drawn(&mut self, window: &Window, cx: &mut Context<Self>) {
         let lines = std::mem::take(&mut *self.lines.borrow_mut());
         let exposed = self.exposed && window.is_window_active();
-        let list = self.scroll.bounds();
         let in_sight: HashSet<String> = lines
             .into_iter()
-            .filter(|(_, line)| {
+            .filter(|(_, line, seen)| {
                 exposed
                     && line.size.height > px(0.)
-                    && line.top() >= list.top() - px(1.)
-                    && line.bottom() <= list.bottom() + px(1.)
+                    && line.top() >= seen.top() - px(1.)
+                    && line.bottom() <= seen.bottom() + px(1.)
             })
-            .map(|(id, _)| id)
+            .map(|(id, _, _)| id)
             .collect();
         let now = self.now_ms(cx);
         self.shown.visible(&in_sight, now);
@@ -419,6 +434,18 @@ impl ApprovalTray {
             });
             self.ready_timer = Some((ready_at, timer));
         }
+    }
+
+    /// The least the tray gives way to ([`LEAST`]), and more in a narrow
+    /// window, where its buttons wrap to a line of their own below the
+    /// message switch, and Reject below Approve.
+    pub fn least(&self, window: &Window) -> Pixels {
+        let lines = match (keys_fit(window), self.message.has_text()) {
+            (true, _) => 0.,
+            (false, false) => 1.,
+            (false, true) => 2.,
+        };
+        window.rem_size() * (LEAST + lines * 2.25)
     }
 
     /// Gives the tray the keyboard, on the row it was last on (Alt+A).
@@ -664,9 +691,10 @@ impl ApprovalTray {
         v_flex()
             .w_full()
             // Where its line is drawn, which says whether it's in sight.
-            .on_children_prepainted(move |bounds, _, _| {
+            .on_children_prepainted(move |bounds, window, _| {
                 if let Some(line) = bounds.first() {
-                    lines.borrow_mut().push((id.clone(), *line));
+                    let seen = window.content_mask().bounds;
+                    lines.borrow_mut().push((id.clone(), *line, seen));
                 }
             })
             .child(h_flex().w_full().gap_1().children(check).child(line))
@@ -1033,6 +1061,7 @@ impl Render for ApprovalTray {
             .map(|request| self.render_row(request, focused, warning, cx))
             .collect();
         let count = self.requests.len();
+        let (several, open) = (count > 1, self.open.is_some());
         let heading = approvals_heading(count);
         let ready = self.ready(cx);
         let checked = ready
@@ -1048,12 +1077,18 @@ impl Render for ApprovalTray {
         // A grey cap would sit like a sticker on Approve's fill, so its cap
         // takes the button's text color.
         let on_fill = theme.button_primary_foreground;
-        let approve_key = Kbd::global_binding_for_action(&ApproveSelected, window).map(|kbd| {
-            kbd.bg(on_fill.opacity(0.15))
-                .border_color(on_fill.opacity(0.35))
-                .text_color(on_fill.opacity(0.85))
-        });
-        let reject_key = Kbd::global_binding_for_action(&RejectAll, window);
+        // The printed shortcuts only where the buttons have room for them
+        // (their tooltips and the menus say them anyway).
+        let keys_fit = keys_fit(window);
+        let least = self.least(window);
+        let approve_key = Kbd::global_binding_for_action(&ApproveSelected, window)
+            .filter(|_| keys_fit)
+            .map(|kbd| {
+                kbd.bg(on_fill.opacity(0.15))
+                    .border_color(on_fill.opacity(0.35))
+                    .text_color(on_fill.opacity(0.85))
+            });
+        let reject_key = Kbd::global_binding_for_action(&RejectAll, window).filter(|_| keys_fit);
         v_flex()
             .id("approval-tray")
             .test_support()
@@ -1073,9 +1108,11 @@ impl Render for ApprovalTray {
             .on_action(
                 cx.listener(|this, _: &SelectNext, window, cx| this.move_cursor(true, window, cx)),
             )
-            // The session view sets how tall it grows.
+            // The session view sets how tall it grows. It scrolls its rows,
+            // down to its heading, its first row and its buttons. (One
+            // request, closed, is as tall as that already.)
             .flex_shrink(1.)
-            .min_h_0()
+            .when(several || open, |this| this.min_h(least))
             .w_full()
             .p_3()
             .gap_2()
@@ -1122,6 +1159,7 @@ impl Render for ApprovalTray {
             .child(
                 h_flex()
                     .flex_none()
+                    .flex_wrap()
                     .gap_2()
                     .justify_end()
                     .when(has_text, |this| {

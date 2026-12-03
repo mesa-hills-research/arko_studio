@@ -201,8 +201,8 @@ pub struct SessionView {
     panel_return: Option<FocusHandle>,
     /// When the user last changed the composer's text.
     last_key: Option<std::time::Instant>,
-    /// The composer's rows while expanded.
-    expanded_rows: Option<usize>,
+    /// The least and the most lines the composer shows ([`Self::sync_expanded`]).
+    composer_rows: (usize, usize),
     /// The worker the composer writes to (`/message r1 …`), chosen in the
     /// workers panel.
     target: Option<SharedString>,
@@ -555,7 +555,7 @@ impl SessionView {
             panel_open: false,
             panel_return: None,
             last_key: None,
-            expanded_rows: None,
+            composer_rows: (1, crate::composer::MAX_ROWS),
             target: None,
             editing: None,
             find: None,
@@ -1502,6 +1502,8 @@ impl SessionView {
             tray.set_requests(requests, &waiting, &message, engine, cx)
         });
         self.sync_exposure(window, cx);
+        // (An expanded composer gives the tray room.)
+        self.sync_expanded(window, cx);
         if had_focus {
             self.focus_composer(window, cx);
         }
@@ -1729,6 +1731,8 @@ impl SessionView {
         };
         let agent = self.mode(cx) == Mode::Agent;
         let cancellable = self.target.is_some() || self.editing.is_some() || self.panel_open;
+        // (An expanded composer gives the answer panel room.)
+        self.sync_expanded(window, cx);
         let session = self.session.as_ref().map(Entity::downgrade);
         self.composer.update(cx, |composer, cx| {
             composer.set_placeholder(&placeholder, window, cx);
@@ -1756,16 +1760,46 @@ impl SessionView {
             .update(cx, |composer, _| composer.set_mention_folder(folder));
     }
 
+    /// What the transcript keeps of its height ([`TRANSCRIPT_LEAST`]), but
+    /// less in a window too short for it beside the composer's least and
+    /// the room the answer panel and the approval tray need to bring a
+    /// whole row or button into sight, so those stay within reach.
+    fn transcript_least(&self, window: &Window, cx: &App) -> Pixels {
+        let rem = window.rem_size();
+        let least = rem * TRANSCRIPT_LEAST;
+        if self.answer_panel().is_none() && self.approval_tray(cx).is_none() {
+            return least;
+        }
+        stack_room(window).clamp(px(0.), least)
+    }
+
     /// The composer's height follows the Expand setting: about 45% of the
-    /// window, or growing with its text.
+    /// window, or growing with its text. While the answer panel or the
+    /// approval tray shows above it, it takes at most a quarter, and no more
+    /// than leaves the transcript what it keeps and the panel and the tray
+    /// room to show a whole row and its buttons, down to one line.
     fn sync_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = prefs::get(cx).input.composer_expanded.then(|| {
-            let line = f32::from(window.rem_size()) * 1.5;
-            let tall = f32::from(window.viewport_size().height) * 0.45;
-            ((tall / line).floor() as usize).max(3)
-        });
-        if rows != self.expanded_rows {
-            self.expanded_rows = rows;
+        let stacked = self.answer_panel().is_some() || self.approval_tray(cx).is_some();
+        let rem = f32::from(window.rem_size());
+        let line = rem * 1.5;
+        let height = f32::from(window.viewport_size().height);
+        let room = height - rem * (TRANSCRIPT_LEAST + STACKED_LEAST + AROUND_THE_TEXT);
+        let fits = |tall: f32| (tall / line).floor().max(1.) as usize;
+        let expanded = prefs::get(cx).input.composer_expanded;
+        let rows = match (expanded, stacked) {
+            (true, false) => {
+                let rows = fits(height * 0.45).max(3);
+                (rows, rows)
+            }
+            (true, true) => {
+                let rows = fits((height * 0.25).min(room));
+                (rows, rows)
+            }
+            (false, false) => (1, crate::composer::MAX_ROWS),
+            (false, true) => (1, fits(room).min(crate::composer::MAX_ROWS)),
+        };
+        if rows != self.composer_rows {
+            self.composer_rows = rows;
             self.composer
                 .update(cx, |composer, cx| composer.set_rows(rows, cx));
             cx.notify();
@@ -4524,23 +4558,12 @@ impl SessionView {
             .as_ref()
             .is_some_and(|session| session.read(cx).is_working());
         let tray = self.approval_tray(cx).cloned();
-        let panel = self.answer_panel().cloned().map(|panel| {
-            // Above the composer and the approval tray, over the
-            // transcript's end.
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(relative(1.))
-                .mb_2()
-                .child(panel)
-        });
-        // With the tray, the panel floats above it.
-        let (above_tray, panel) = if tray.is_some() {
-            (panel, None)
-        } else {
-            (None, panel)
-        };
+        // Above the approval tray and the composer, in the column, so the
+        // transcript above gets shorter and its end stays in sight.
+        let panel = self
+            .answer_panel()
+            .cloned()
+            .map(|panel| v_flex().w_full().flex_shrink(1.).mb_2().child(panel));
         let expanded = prefs::get(cx).input.composer_expanded;
         let send_key = prefs::get(cx).input.send_key;
         let send_chord = Keystroke::parse(crate::composer::send_chord(send_key)).ok();
@@ -4556,7 +4579,6 @@ impl SessionView {
             .rounded(theme.radius_lg)
             .bg(theme.background)
             .shadow_sm()
-            .children(panel)
             .child(
                 h_flex()
                     .items_start()
@@ -4643,20 +4665,63 @@ impl SessionView {
                     }),
             );
         // The approval tray right above the message box, whose words go
-        // with its answer. It grows less while the answer panel floats
-        // above it.
-        let tallest = window.viewport_size().height
-            * if above_tray.is_some() {
+        // with its answer. It grows less under the answer panel.
+        // (Never less than it gives way to, so the column it scrolls in
+        // measures all of it.)
+        let tallest = (window.viewport_size().height
+            * if panel.is_some() {
                 crate::approvals::MAX_HEIGHT_UNDER_PANEL
             } else {
                 crate::approvals::MAX_HEIGHT
-            };
-        let tray = tray.map(|tray| v_flex().w_full().max_h(tallest).mb_2().child(tray));
+            })
+        .max(
+            tray.as_ref()
+                .map_or(px(0.), |tray| tray.read(cx).least(window)),
+        );
+        let tray = tray.map(|tray| {
+            v_flex()
+                .w_full()
+                .flex_shrink(1.)
+                .max_h(tallest)
+                .mb_2()
+                .child(tray)
+        });
+        // In a short window the panel and the tray give way, down to what
+        // the transcript keeps (TRANSCRIPT_LEAST) and the composer. Each
+        // scrolls what it holds down to its heading and its buttons, and
+        // below that the two scroll together, so their buttons stay within
+        // reach and the composer in sight.
+        let stacked = panel.is_some() || tray.is_some();
+        let scroll = || {
+            // (Room for the shadows, which the scroll would cut, that the
+            // margins take back so nothing moves.)
+            let room = px(SHADOW_ROOM);
+            v_flex()
+                .id("composer-above")
+                .test_support()
+                .min_h_0()
+                .flex_shrink(1.)
+                .overflow_y_scroll()
+                .p(room)
+                .m(-room)
+                .children(panel)
+                .children(tray)
+        };
+        // Where the window has no room for the composer and a whole row or
+        // button above it even with the transcript gone, the composer
+        // scrolls with them, so all of it can be brought into sight.
+        if stacked && stack_room(window) < px(0.) {
+            return v_flex()
+                .relative()
+                .w_full()
+                .min_h_0()
+                .child(scroll().child(composer));
+        }
         v_flex()
             .relative()
             .w_full()
-            .children(tray)
-            .children(above_tray)
+            .min_h_0()
+            .when(stacked, |this| this.child(scroll()))
             .child(composer)
     }
 }
@@ -4804,6 +4869,35 @@ pub fn not_yet(what: &str, window: &mut Window, cx: &mut App) {
     window.push_notification(format!("{what} comes with a later version."), cx);
 }
 
+/// The least the transcript keeps of its height, in rem, so its newest
+/// lines stay in sight while the answer panel, the approval tray and a tall
+/// composer share a short window. The panel and the tray give way first.
+const TRANSCRIPT_LEAST: f32 = 4.;
+
+/// The least room, in rem, the composer leaves the answer panel and the
+/// approval tray in a short window, where they scroll together: a whole
+/// row or a line of buttons, with some of what is around it.
+const STACKED_LEAST: f32 = 4.;
+
+/// How far the answer panel's and the approval tray's shadows reach past
+/// them, in pixels, which the scroll they share keeps room for.
+const SHADOW_ROOM: f32 = 12.;
+
+/// The window's height besides the transcript, the panel, the tray and the
+/// composer's lines, in rem: the title bar and the status bar, and the
+/// composer's frame, its buttons and the space around it.
+const AROUND_THE_TEXT: f32 = 8.5;
+
+/// The window's height left for the transcript once the composer has one
+/// line and the answer panel and the approval tray the room they need to
+/// show a whole row or button ([`STACKED_LEAST`]), below zero where even
+/// that doesn't fit.
+fn stack_room(window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    // (One line of the composer's text.)
+    window.viewport_size().height - rem * (STACKED_LEAST + AROUND_THE_TEXT + 1.5)
+}
+
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
@@ -4818,6 +4912,7 @@ impl Render for SessionView {
         // when it changes.
         let transcript = self.transcript(cx).map(TranscriptView::cached);
         let state = transcript.is_none().then(|| self.render_state(window, cx));
+        let least = self.transcript_least(window, cx);
         let theme = cx.theme();
         v_flex()
             .id("session-view")
@@ -4832,7 +4927,7 @@ impl Render for SessionView {
                     .test_support()
                     .relative()
                     .flex_1()
-                    .min_h_0()
+                    .min_h(least)
                     .w_full()
                     .children(transcript)
                     .when_some(state, |this, state| {
@@ -4859,6 +4954,7 @@ impl Render for SessionView {
                 // width on narrow windows.
                 v_flex()
                     .w_full()
+                    .min_h_0()
                     .when(!narrow, |this| this.max_w(rems(46.)))
                     .px_4()
                     .pb_3()
