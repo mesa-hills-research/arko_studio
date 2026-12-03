@@ -1583,3 +1583,37 @@ fn the_view_history_steps_back_and_forward() {
     assert_eq!(history.step(worker("r3"), false), Some(worker("r1")));
     assert_eq!(history.step(worker("r1"), true), Some(worker("r3")));
 }
+
+/// The close button stays where it is when a worker's view opens from the
+/// list and goes back, at every zoom.
+#[gpui_kit::test]
+fn the_close_button_stays_put_between_the_list_and_a_worker(cx: &mut TestAppContext) {
+    let panel = open(cx);
+    for zoom in [1., 1.5, 2.] {
+        cx.update(|cx| crate::prefs::update(cx, |prefs| prefs.appearance.zoom = zoom));
+        panel.draw(cx);
+        let close = |cx: &mut TestAppContext| {
+            cx.update_window(panel.window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("close-workers").bounds()
+            })
+            .unwrap()
+        };
+        let list = close(cx);
+        cx.update_window(panel.window, |_, window, cx| {
+            panel
+                .panel
+                .update(cx, |panel, cx| panel.show_worker("r1".into(), window, cx))
+        })
+        .unwrap();
+        panel.draw(cx);
+        assert_eq!(close(cx), list, "at {zoom}×");
+        cx.update_window(panel.window, |_, window, cx| {
+            panel
+                .panel
+                .update(cx, |panel, cx| panel.show_list(window, cx))
+        })
+        .unwrap();
+        panel.draw(cx);
+    }
+}

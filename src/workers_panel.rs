@@ -1323,8 +1323,9 @@ fn by_ink(button: Button, icon: Icon, window: &Window, cx: &mut App) -> Div {
 /// The padding at the right of a worker's view that leaves the close
 /// button's box where the list's header has it, measured to its X.
 fn close_inset(window: &Window, cx: &mut App) -> Pixels {
-    // The list's header pads it by 4 px.
-    px(4.) + icon_button_ink(Icon::new(IconName::Close), window, cx).right
+    // The list's header pads it by a quarter of a rem (`pr_1`).
+    rems(0.25).to_pixels(window.rem_size())
+        + icon_button_ink(Icon::new(IconName::Close), window, cx).right
 }
 
 /// The close button of the panel's headers.
