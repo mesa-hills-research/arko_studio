@@ -259,6 +259,9 @@ pub struct SessionInfo {
     errors: std::collections::HashMap<Field, SharedString>,
     fields: Vec<(Field, Entity<InputState>)>,
     _load: Option<Task<()>>,
+    /// Reads the session's own facts again while the info shows
+    /// ([`Self::follow_session_facts`]).
+    _follow: Option<Task<()>>,
     _session: Option<Subscription>,
     _fields: Vec<Subscription>,
 }
@@ -316,6 +319,7 @@ impl SessionInfo {
             errors: std::collections::HashMap::new(),
             fields,
             _load: None,
+            _follow: None,
             _session: None,
             _fields: subscriptions,
         }
@@ -367,7 +371,45 @@ impl SessionInfo {
         self.open = open;
         if open {
             self.load(cx);
+            self.follow_session_facts(cx);
+        } else {
+            self._follow = None;
         }
+    }
+
+    /// While the info shows, reads the session's own facts again every
+    /// [`DETAILS_EVERY`](crate::live::DETAILS_EVERY), as a command can change
+    /// them (a handover size for a model) without the status saying so. Its
+    /// servers, skills, indexes and notes stay as read when it opened.
+    fn follow_session_facts(&mut self, cx: &mut Context<Self>) {
+        self._follow = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(crate::live::DETAILS_EVERY)
+                    .await;
+                let Ok(details) = this.update(cx, |this, cx| {
+                    let session = this.session.as_ref()?.read(cx);
+                    Some(session.link()?.details.clone())
+                }) else {
+                    break;
+                };
+                let Some(details) = details else {
+                    continue;
+                };
+                let read = cx.background_spawn(async move { details.session() }).await;
+                let updated = this.update(cx, |this, cx| {
+                    if let Some(facts) = this.facts.as_mut()
+                        && facts.session != read
+                    {
+                        facts.session = read;
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     /// While the info shows, reads the facts of an opening of the session

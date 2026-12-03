@@ -859,6 +859,63 @@ fn a_slash_command_is_completed_from_the_menu_and_runs(cx: &mut TestAppContext) 
     app.close_all(cx);
 }
 
+/// A handover size set for the workers' model while the session info shows
+/// appears beside the workers' size, with no need to open the info again.
+#[gpui_kit::test]
+fn a_size_set_for_the_workers_model_shows_in_the_open_info(cx: &mut TestAppContext) {
+    let mock = Mock::start(|_, _| answer("Checked.", Duration::ZERO));
+    let configure = mock.configure();
+    let app = start_with(cx, &mock, move |backend| {
+        backend.with_configure(Arc::new(move |options| {
+            configure(options);
+            options.workers = Some(2);
+            options.worker_model = Some("luna".into());
+            options.workers_handover_at = Some(200_000);
+        }))
+    });
+    app.send(cx, "Check it.");
+    app.wait_for_text(cx, "Checked.");
+    let session = app.shown(cx).unwrap();
+    wait_until(cx, "the turn to end", |cx| {
+        cx.read(|cx| !session.read(cx).is_working())
+    });
+    let title = cx.read(|cx| app.workspace.read(cx).title_bar().clone());
+    let info = cx.read(|cx| title.read(cx).info().clone());
+    title.update(cx, |title, cx| title.toggle_info(cx));
+    wait_until(cx, "the info's facts", |cx| {
+        cx.read(|cx| info.read(cx).facts().is_some())
+    });
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("workers-model-size").is_some()
+        })
+        .unwrap()
+    };
+    assert!(!shown(cx), "no size is set for the model yet");
+    session
+        .update(cx, |session, cx| {
+            session.send(arko::Input::Line("/handover-at luna 90k".into()), cx)
+        })
+        .unwrap();
+    app.wait_for_text(cx, "Workers on luna hand over at 90k");
+    wait_until(cx, "the size for the model", &shown);
+    // The workers' size set to the model's leaves nothing to say, and
+    // another brings it back.
+    for (line, shows) in [
+        ("/handover-at workers 90k", false),
+        ("/handover-at workers 150k", true),
+    ] {
+        session
+            .update(cx, |session, cx| {
+                session.send(arko::Input::Line(line.into()), cx)
+            })
+            .unwrap();
+        wait_until(cx, line, |cx| shown(cx) == shows);
+    }
+    app.close_all(cx);
+}
+
 /// The switches for what agents add, changed in Settings while a session is
 /// open, reach its status, which its web page shows, with nothing in its
 /// transcript. Its project's .arko folder follows the git switch.

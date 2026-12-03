@@ -29,6 +29,11 @@ use crate::backend::{Launch, Mode, NewSession, SessionEntry, SessionId, SharedBa
 /// once a frame.
 pub const FRAME: Duration = Duration::from_millis(16);
 
+/// How often a view reads the session's details again while it shows
+/// them. A command can change them (a handover size for a model or a
+/// worker) without the status or the feed saying so.
+pub const DETAILS_EVERY: Duration = Duration::from_secs(1);
+
 /// What a session's indicators in the sidebar show: only what is unusual.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Indicator {
