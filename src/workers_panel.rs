@@ -21,6 +21,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    ink::{between, ink_box, ink_text, snap_ink_insets},
     menu::{DropdownMenu as _, PopupMenuItem},
     nested_radius,
     tooltip::{ManagedTooltipExt as _, Tooltip},
@@ -1122,7 +1123,12 @@ impl WorkersPanel {
         })
     }
 
-    fn render_worker(&self, id: SharedString, cx: &mut Context<Self>) -> AnyElement {
+    fn render_worker(
+        &self,
+        id: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let now = self.now();
         let worker = self.worker(&id).cloned();
@@ -1161,46 +1167,58 @@ impl WorkersPanel {
             .flex_1()
             .min_h_0()
             .child(
-                h_flex()
-                    .flex_none()
-                    .h_10()
-                    .pl_1()
-                    .pr_1()
-                    .gap_1()
-                    .border_b_1()
-                    .border_color(theme.sidebar_border)
-                    .child(
-                        Button::new("workers-back")
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .icon(Icon::new(Lucide::ChevronLeft))
-                            .tooltip_with_action("All workers", &Back, Some(WORKER_CONTEXT))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.show_list(window, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_sm()
-                            .child(id.clone()),
-                    )
-                    .child(
-                        div()
-                            .id("worker-title")
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_medium()
-                            .managed_tooltip(move |window, cx| {
-                                Tooltip::new(full_title.clone()).build(window, cx)
-                            })
-                            .child(title),
-                    )
-                    .child(close_button()),
+                // The title stands midway between the worker's ID and the
+                // close button's X, measured from what each draws.
+                between(
+                    h_flex()
+                        .gap_2()
+                        .child(by_ink(
+                            Button::new("workers-back")
+                                .ghost()
+                                .xsmall()
+                                .compact()
+                                .icon(Icon::new(Lucide::ChevronLeft))
+                                .tooltip_with_action("All workers", &Back, Some(WORKER_CONTEXT))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.show_list(window, cx)),
+                                ),
+                            Icon::new(Lucide::ChevronLeft),
+                            window,
+                            cx,
+                        ))
+                        .child(
+                            ink_text(id.clone())
+                                .font_family(theme.mono_font_family.clone())
+                                .text_sm(),
+                        ),
+                    div()
+                        .id("worker-title")
+                        .flex()
+                        .min_w_0()
+                        // Room to point at, above and below the capitals.
+                        .py_1()
+                        .managed_tooltip(move |window, cx| {
+                            Tooltip::new(full_title.clone()).build(window, cx)
+                        })
+                        .child(
+                            ink_text(title)
+                                .min_w_0()
+                                .truncate()
+                                // What a cut title leaves of its line splits
+                                // either side of it, so it stays centred.
+                                .text_center()
+                                .text_sm()
+                                .font_medium(),
+                        ),
+                    by_ink(close_button(), Icon::new(IconName::Close), window, cx),
+                )
+                .flex_none()
+                .h_10()
+                .pl_3()
+                .pr(close_inset(window, cx))
+                .gap_2()
+                .border_b_1()
+                .border_color(theme.sidebar_border),
             )
             .child(
                 v_flex()
@@ -1275,6 +1293,38 @@ impl WorkersPanel {
             )
             .into_any_element()
     }
+}
+
+/// The side of an `xsmall` icon button, and of its icon, in rems.
+const ICON_BUTTON: f32 = 1.25;
+const BUTTON_ICON: f32 = 0.75;
+
+/// The box of an `xsmall` icon button.
+fn icon_button_size(window: &Window) -> Size<Pixels> {
+    let side = rems(ICON_BUTTON).to_pixels(window.rem_size());
+    size(side, side)
+}
+
+/// How far `icon`'s strokes sit inside an `xsmall` icon button's box.
+fn icon_button_ink(icon: Icon, window: &Window, cx: &mut App) -> Edges<Pixels> {
+    let margin = rems((ICON_BUTTON - BUTTON_ICON) / 2.).to_pixels(window.rem_size());
+    let insets = icon.xsmall().ink(window, cx).unwrap_or_default();
+    let insets = insets.map(|inset| *inset + margin);
+    snap_ink_insets(insets, icon_button_size(window), window.scale_factor())
+}
+
+/// An `xsmall` icon `button` laid out by its icon's strokes. It still paints
+/// and takes clicks over its whole box.
+fn by_ink(button: Button, icon: Icon, window: &Window, cx: &mut App) -> Div {
+    let insets = icon_button_ink(icon, window, cx);
+    ink_box(button, icon_button_size(window), insets, window)
+}
+
+/// The padding at the right of a worker's view that leaves the close
+/// button's box where the list's header has it, measured to its X.
+fn close_inset(window: &Window, cx: &mut App) -> Pixels {
+    // The list's header pads it by 4 px.
+    px(4.) + icon_button_ink(Icon::new(IconName::Close), window, cx).right
 }
 
 /// The close button of the panel's headers.
@@ -1765,7 +1815,7 @@ impl Render for WorkersPanel {
             self.open = None;
         }
         let body = match self.open.clone() {
-            Some(id) => self.render_worker(id, cx),
+            Some(id) => self.render_worker(id, window, cx),
             None => v_flex()
                 .id("workers-list-view")
                 .key_context(LIST_CONTEXT)
