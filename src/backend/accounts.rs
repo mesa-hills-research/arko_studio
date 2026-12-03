@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub use arko::accounts::{
     ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState, KeyringNote, LoginSource,
-    LoginState, Problem, Ready, key_states_in, keyring_note_in, outdated_text,
+    LoginState, Problem, Ready, keys_in, outdated_text,
 };
 
 /// The variable that turns the long prompt cache on for the sessions arko
@@ -19,8 +19,7 @@ pub struct Accounts {
     /// OpenAI, Gemini, OpenRouter, Voyage.
     pub keys: Vec<KeyState>,
     /// Why keys can't be saved in the keyring or read from it, when they
-    /// can't (none is reachable, so keys go in the environment, or it
-    /// couldn't be read).
+    /// can't (none is reachable, or it stayed locked).
     pub keyring: Option<KeyringNote>,
     /// The ChatGPT logins in the order Arko uses them, which is one, Codex's
     /// own, while none is set.
@@ -33,14 +32,14 @@ pub struct Accounts {
 
 impl Accounts {
     /// As arko finds them now: the keys in the keyring for Arko's folder
-    /// `root` and in the app's environment, the ChatGPT login, Claude Code.
-    /// It runs `claude` and may wait for the keyring: call it off the UI
-    /// thread.
+    /// `root` and in the app's environment, from one read of the keyring
+    /// (so a locked one asks once), the ChatGPT login, Claude Code. It runs
+    /// `claude` and may wait for the keyring: call it off the UI thread.
     pub fn read(root: &Path) -> Self {
-        let keys = key_states_in(root);
+        let keys = keys_in(root);
         Self {
-            keys,
-            keyring: keyring_note_in(root),
+            keys: keys.states,
+            keyring: keys.keyring,
             chatgpt: arko::accounts::chatgpt_logins_in(root),
             claude_code: arko::accounts::claude_code(),
             cache_1h: arko::Env::for_folder_in(None, true, Some(root))
@@ -254,7 +253,8 @@ mod tests {
         }
         let root = tempfile::tempdir().unwrap();
         let set = |root: &Path| {
-            key_states_in(root)
+            keys_in(root)
+                .states
                 .into_iter()
                 .any(|state| state.key.id == "openrouter" && state.masked.is_some())
         };

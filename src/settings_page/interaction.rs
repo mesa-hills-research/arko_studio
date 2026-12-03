@@ -254,7 +254,7 @@ fn api_keys_are_added_and_removed_through_the_backend(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| {
         assert!(!window.has_active_dialog(cx));
         assert_eq!(window.notifications(cx).len(), 1);
-        // Saved in Arko's folder now: it can be removed.
+        // Saved in the keyring now, so it can be removed.
         assert!(window.try_find("remove-openrouter").is_some());
     });
     act(cx, window, |window, cx| {
