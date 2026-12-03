@@ -4652,9 +4652,21 @@ impl SessionView {
                 crate::approvals::MAX_HEIGHT
             };
         let tray = tray.map(|tray| v_flex().w_full().max_h(tallest).mb_2().child(tray));
+        // A device that waits to be let in to the web page, above the tray.
+        let device = self
+            .session
+            .as_ref()
+            .filter(|session| crate::devices::DeviceCard::shows(session, cx))
+            .map(|session| {
+                div()
+                    .w_full()
+                    .mb_2()
+                    .child(crate::devices::DeviceCard::new(session))
+            });
         v_flex()
             .relative()
             .w_full()
+            .children(device)
             .children(tray)
             .children(above_tray)
             .child(composer)

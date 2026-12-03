@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use arko::approvals::{ApprovalRequest, MessageSwitch};
 use arko::questions::AgentQuestion;
-use arko::remote::{Activity, Feed, Question, Reading, Update, WorkerState, WorkerSummary};
+use arko::remote::{
+    Activity, DeviceRequest, Feed, Question, Reading, Update, WorkerState, WorkerSummary,
+};
 use async_trait::async_trait;
 use gpui_kit::*;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -434,6 +436,24 @@ impl Questions {
     }
 }
 
+/// The devices that wait to be let in to the session's web page, beside
+/// what the engine's status says of them.
+#[derive(Default)]
+struct Devices {
+    /// The engine's pairing, which lets them in.
+    pairing: Option<Arc<arko::remote::Pairing>>,
+    /// When each request that waits came, by its number.
+    came: Vec<(u64, std::time::Instant)>,
+    /// The requests answered here, until the status drops them.
+    answered: Vec<u64>,
+    /// Draws again once the newest request has shown long enough to answer.
+    ready: Option<Task<()>>,
+}
+
+/// How long a device's request shows before Allow and Deny take a click, so
+/// a click meant for something else can't answer it.
+const DEVICE_READ: Duration = Duration::from_millis(arko::approvals::ShownApprovals::READ_MS);
+
 /// What the user did with the requests in the approval tray in this app,
 /// beside what the engine's status says of them.
 #[derive(Default)]
@@ -510,6 +530,9 @@ pub struct LiveSession {
     /// What the user did with the approval tray's requests in this app,
     /// for as long as one engine runs the session.
     approvals: Approvals,
+    /// The devices that wait to be let in to the session's web page, as
+    /// this app answers them, for as long as one engine runs the session.
+    devices: Devices,
     /// Whether an approval answer takes the message box's text (arko's
     /// rules). It describes the session's draft, which outlives an engine
     /// (a switch between Chat and Agent keeps it), and follows the
@@ -581,6 +604,7 @@ impl LiveSession {
             quit_agreed: None,
             questions: Questions::default(),
             approvals: Approvals::default(),
+            devices: Devices::default(),
             message: MessageSwitch::default(),
             touched_at: crate::figures::now_ms(),
             input_epoch: std::cell::Cell::new(0),
@@ -762,8 +786,10 @@ impl LiveSession {
             quit_asks,
             images,
             banner,
+            pairing,
             ..
         } = seam;
+        self.devices.pairing = Some(pairing);
         self.prompt = None;
         self.id = Some(SessionId(session.id.clone()));
         if self.mode == Mode::Agent {
@@ -905,6 +931,7 @@ impl LiveSession {
             if new {
                 cx.emit(LiveEvent::ApprovalRequested);
             }
+            self.devices_read(cx);
         }
         if let Some(activity) = drained.activity {
             let was = std::mem::replace(&mut self.activity, activity);
@@ -1023,6 +1050,7 @@ impl LiveSession {
             quit_agreed,
             questions,
             approvals,
+            devices,
             // It describes the draft, which outlives the engine.
             message: _,
             pending,
@@ -1046,6 +1074,9 @@ impl LiveSession {
         questions.reopened();
         *approvals = Approvals::default();
         Arc::make_mut(reading).approvals.clear();
+        // Its devices wait for that engine, which lets them in.
+        *devices = Devices::default();
+        Arc::make_mut(reading).devices.clear();
         pending.clear();
         // What that engine asked about quitting, and what the user agreed
         // to stop, name its jobs and workers.
@@ -1498,6 +1529,72 @@ impl LiveSession {
         cx.notify();
     }
 
+    /// Notes when each device's request came, and draws again once the
+    /// newest has shown long enough to answer.
+    fn devices_read(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let waiting: Vec<u64> = self
+            .reading
+            .devices
+            .iter()
+            .map(|request| request.id)
+            .collect();
+        let devices = &mut self.devices;
+        devices.came.retain(|(id, _)| waiting.contains(id));
+        devices.answered.retain(|id| waiting.contains(id));
+        for id in waiting {
+            if !devices.came.iter().any(|(came, _)| *came == id) {
+                devices.came.push((id, now));
+            }
+        }
+        let ready_at = devices.came.iter().map(|(_, at)| *at + DEVICE_READ).max();
+        devices.ready = ready_at.filter(|at| *at > now).map(|at| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(at - now).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+        });
+    }
+
+    /// The devices that wait to be let in to the session's web page, oldest
+    /// first, without those the user answered here.
+    pub fn devices(&self) -> Vec<&DeviceRequest> {
+        self.reading
+            .devices
+            .iter()
+            .filter(|request| !self.devices.answered.contains(&request.id))
+            .collect()
+    }
+
+    /// Whether the device of request `id` has shown long enough to answer.
+    pub fn device_ready(&self, id: u64, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        self.devices
+            .came
+            .iter()
+            .any(|(came, at)| *came == id && now >= *at + DEVICE_READ)
+    }
+
+    /// Lets in the device of request `id` when `allow`, else turns it away,
+    /// once it has shown long enough to answer.
+    pub fn answer_device(&mut self, id: u64, allow: bool, cx: &mut Context<Self>) {
+        if !self.device_ready(id, cx) || self.devices.answered.contains(&id) {
+            return;
+        }
+        if let Some(pairing) = &self.devices.pairing {
+            pairing.answer(id, allow);
+        }
+        self.devices.answered.push(id);
+        cx.notify();
+    }
+
+    /// Lets in the devices with `pairing`, as an engine's seam gives it
+    /// (tests).
+    #[cfg(test)]
+    pub fn set_pairing(&mut self, pairing: Arc<arko::remote::Pairing>) {
+        self.devices.pairing = Some(pairing);
+    }
+
     /// The requests waiting in the approval tray, in the order they came,
     /// without those the user answered here.
     pub fn approvals(&self) -> Vec<&ApprovalRequest> {
@@ -1512,6 +1609,15 @@ impl LiveSession {
                         .any(|pending| pending.approvals.contains(&request.id))
             })
             .collect()
+    }
+
+    /// Shows `requests` as the devices that wait to be let in to the web
+    /// page (previews and screenshots, where no session runs).
+    #[doc(hidden)]
+    pub fn show_devices(&mut self, requests: Vec<DeviceRequest>, cx: &mut Context<Self>) {
+        Arc::make_mut(&mut self.reading).devices = requests;
+        self.devices_read(cx);
+        cx.notify();
     }
 
     /// Shows `requests` in the approval tray (previews and screenshots,
