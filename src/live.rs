@@ -485,17 +485,9 @@ impl Questions {
 struct Devices {
     /// The engine's pairing, which lets them in.
     pairing: Option<Arc<arko::remote::Pairing>>,
-    /// The request shown, the first that waits, and since when.
-    shown: Option<(u64, std::time::Instant)>,
     /// The requests answered here, until the status drops them.
     answered: Vec<u64>,
-    /// Draws again once the request shown can be answered.
-    ready: Option<Task<()>>,
 }
-
-/// How long a device's request shows before Allow and Deny take a click, so
-/// a click meant for something else can't answer it.
-const DEVICE_READ: Duration = Duration::from_millis(arko::approvals::ShownApprovals::READ_MS);
 
 /// What the user did with the requests in the approval tray in this app,
 /// beside what the engine's status says of them.
@@ -977,7 +969,7 @@ impl LiveSession {
             if new {
                 cx.emit(LiveEvent::ApprovalRequested);
             }
-            self.devices_read(cx);
+            self.devices_read();
         }
         if let Some(activity) = drained.activity {
             let was = std::mem::replace(&mut self.activity, activity);
@@ -1575,9 +1567,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Forgets the answers to requests that no longer wait, then notes the
-    /// request shown.
-    fn devices_read(&mut self, cx: &mut Context<Self>) {
+    /// Forgets the answers to requests that no longer wait.
+    fn devices_read(&mut self) {
         let waiting: Vec<u64> = self
             .reading
             .devices
@@ -1585,25 +1576,6 @@ impl LiveSession {
             .map(|request| request.id)
             .collect();
         self.devices.answered.retain(|id| waiting.contains(id));
-        self.device_shown(cx);
-    }
-
-    /// Notes when the request shown, the first that waits, came into
-    /// sight, and draws again once it can be answered. Each request shows
-    /// for its own half second, also one that waited behind another.
-    fn device_shown(&mut self, cx: &mut Context<Self>) {
-        let first = self.devices().first().map(|request| request.id);
-        if self.devices.shown.map(|(id, _)| id) == first {
-            return;
-        }
-        let now = cx.background_executor().now();
-        self.devices.shown = first.map(|id| (id, now));
-        self.devices.ready = first.map(|_| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(DEVICE_READ).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-        });
     }
 
     /// The devices that wait to be let in to the session's web page, oldest
@@ -1616,27 +1588,17 @@ impl LiveSession {
             .collect()
     }
 
-    /// Whether the device of request `id` is the one shown, and has shown
-    /// long enough to answer.
-    pub fn device_ready(&self, id: u64, cx: &App) -> bool {
-        let now = cx.background_executor().now();
-        self.devices
-            .shown
-            .is_some_and(|(shown, at)| shown == id && now >= at + DEVICE_READ)
-    }
-
-    /// Lets in the device of request `id` when `allow`, else turns it away,
-    /// once it has shown long enough to answer.
+    /// Lets in the device of request `id` when `allow`, else turns it away.
+    /// The card that asks takes the click only once the user could read the
+    /// request ([`crate::devices`]).
     pub fn answer_device(&mut self, id: u64, allow: bool, cx: &mut Context<Self>) {
-        if !self.device_ready(id, cx) || self.devices.answered.contains(&id) {
+        if self.devices.answered.contains(&id) {
             return;
         }
         if let Some(pairing) = &self.devices.pairing {
             pairing.answer(id, allow);
         }
         self.devices.answered.push(id);
-        // The next shows from now.
-        self.device_shown(cx);
         cx.notify();
     }
 
@@ -1668,7 +1630,7 @@ impl LiveSession {
     #[doc(hidden)]
     pub fn show_devices(&mut self, requests: Vec<DeviceRequest>, cx: &mut Context<Self>) {
         Arc::make_mut(&mut self.reading).devices = requests;
-        self.devices_read(cx);
+        self.devices_read();
         cx.notify();
     }
 
