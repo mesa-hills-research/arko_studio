@@ -79,6 +79,8 @@ mod status_tests;
 mod testing;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_tests;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

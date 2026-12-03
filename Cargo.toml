@@ -68,8 +68,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 # drive a feed the way a session does.
 arko_agents = "0.10.0"
 arko_workflows = "0.11.0"
-# A session's saved conversation, for tests that reopen its transcript.
+# A session's saved conversation, for tests that reopen its transcript, and the
+# HTTP client sessions use, for the test that its TLS is post-quantum.
 arko_ai = "0.4.0"
+# A TLS server for that test, with the provider arko_ai uses.
+rustls = { version = "0.23.27", default-features = false, features = ["aws_lc_rs", "std"] }
 # The time zone database built in, so tests of times in a named zone pass on any machine.
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 
