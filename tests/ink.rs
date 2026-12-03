@@ -21,8 +21,14 @@ use gpui_screenshot::{Screenshot, ScreenshotApp};
 
 const NOW: i64 = 1_760_000_000_000;
 
-/// Half a device pixel, and a little for the measurement.
-const HALF: f32 = 0.55;
+/// Half a device pixel: how far ink that should line up may be apart.
+const HALF: f32 = 0.5;
+
+/// How far the side edges of two texts' ink, or of a text's and an icon's,
+/// may be apart at 1×. GPUI places text on whole pixels, so each text's ink
+/// lands up to half a pixel from its box's edge, and two of them up to a
+/// pixel apart. At 2× they keep to [`HALF`].
+const TEXT_EDGES_AT_1X: f32 = 1.;
 
 /// The elements whose places the checks start from.
 const ELEMENTS: [&str; 6] = [
@@ -266,10 +272,10 @@ fn near(what: &str, scale: f32, value: f32, expected: f32, tolerance: f32) {
     );
 }
 
-/// How far two inks may be apart at `scale`: half a device pixel, or at 1×
-/// a pixel, where each ink rounds to its box's edge on its own.
-fn pair(scale: f32) -> f32 {
-    if scale < 2. { 1. } else { HALF }
+/// How far the side edges of two inks, one of them a text's, may be apart
+/// at `scale`.
+fn text_edges(scale: f32) -> f32 {
+    if scale < 2. { TEXT_EDGES_AT_1X } else { HALF }
 }
 
 /// The header's title stands midway between the worker's ID and the close
@@ -329,7 +335,7 @@ fn the_title_centres_between_the_id_and_the_x() {
                 scale,
                 id.left - back.right,
                 8.,
-                pair(scale),
+                text_edges(scale),
             );
         }
     }
@@ -407,9 +413,9 @@ fn the_facts_strip_spaces_its_text_by_ink() {
             scale,
             stop.left - message.right,
             8.,
-            pair(scale),
+            text_edges(scale),
         );
-        near("Stop's end", scale, stop.right, x.right, pair(scale));
+        near("Stop's end", scale, stop.right, x.right, text_edges(scale));
         near(
             "the second line's capitals",
             scale,
