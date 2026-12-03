@@ -568,7 +568,7 @@ impl AccountsPage {
                     ),
                 )
                 .description(format!(
-                    "Claude models keep their prompt cache an hour instead of 5 minutes, and OpenAI models with an API key 12 hours instead of 30. Other models keep their own. A long cache costs 2× the input price to write on Claude and 2.5× on OpenAI, instead of 1.25×. Until it’s set here, {CACHE_1H_VARIABLE} decides."
+                    "Claude models keep their prompt cache an hour instead of 5 minutes, and OpenAI models with an API key 12 hours instead of 30 minutes. Other models keep their own. A long cache costs 2× the input price to write on Claude and 2.5× on OpenAI, instead of 1.25×. Until it’s set here, {CACHE_1H_VARIABLE} decides."
                 ))
                 .keywords([
                     "prompt cache",

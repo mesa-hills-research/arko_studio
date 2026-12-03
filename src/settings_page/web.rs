@@ -206,7 +206,7 @@ impl WebPageSettings {
                     self.address
                         .item("Address", "web-page-address")
                         .description(format!(
-                            "Left empty, the page is served on every network this computer is on ({DEFAULT_WEB_PAGE_ADDRESS}), so a phone or another computer on the same network, a VPN or Tailscale too, can open a session’s page from its link. {THIS_COMPUTER_ONLY} keeps it to this computer.",
+                            "Left empty, the page is served on every network this computer is on ({DEFAULT_WEB_PAGE_ADDRESS}), so a phone or another computer on the same network, a VPN, or Tailscale can open a session’s page from its link. {THIS_COMPUTER_ONLY} keeps it to this computer.",
                         ))
                         .keywords(["bind", "ip", "network", "remote"]),
                     self.port
