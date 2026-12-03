@@ -1188,6 +1188,7 @@ impl WorkersPanel {
                         ))
                         .child(
                             ink_text(id.clone())
+                                .whitespace_nowrap()
                                 .font_family(theme.mono_font_family.clone())
                                 .text_sm(),
                         ),
