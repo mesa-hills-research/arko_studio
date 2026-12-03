@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use super::openrouter::OpenRouterPart;
 use crate::backend::account_words::{
-    CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KeySource, KeyState, LoginSource,
+    CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState, LoginSource,
     LoginState, Problem, outdated_text, source_words, tilde,
 };
 use crate::backend::{Accounts, ModelChoices, SharedBackend, last_model};
@@ -296,6 +296,10 @@ impl AccountsPage {
         else {
             return;
         };
+        // (Without a keyring, the API keys group says to use the environment.)
+        if !this.read(cx).can_save_keys() {
+            return;
+        }
         let replacing = state.masked.is_some();
         let form = cx.new(|cx| KeyForm::new(this.clone(), state.clone(), window, cx));
         let field = form.read(cx).key.clone();
@@ -346,17 +350,16 @@ impl AccountsPage {
         else {
             return;
         };
-        let file = match &state.source {
-            Some(KeySource::Arko(path)) => tilde(path, this.read(cx).home.as_deref()),
-            _ => return,
-        };
+        if state.source != Some(KeySource::Keyring) {
+            return;
+        }
         let this = this.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let this = this.clone();
             alert
                 .title(format!("Remove the {} key?", state.key.provider))
                 .description(format!(
-                    "Arko takes {} out of {file}. Sessions open now stop using it, and use another one if they find it in the environment or a .env file.",
+                    "Arko takes {} out of {KEYRING}. Sessions open now stop using it, and use the environment’s if it sets one.",
                     state.variable
                 ))
                 .confirm()
@@ -611,12 +614,30 @@ impl AccountsPage {
                 .map(|state| self.key_row(this, state))
                 .collect(),
         };
+        let about = match self
+            .accounts
+            .as_ref()
+            .and_then(|accounts| accounts.keyring.as_ref())
+        {
+            Some(note) => note.text.clone(),
+            None => format!(
+                "Keys added here are saved in {KEYRING}, and Arko uses them before the ones the environment sets."
+            ),
+        };
         SettingGroup::new()
             .title("API keys")
-            .description(
-                "Arko looks in the environment, then a .env file in the session’s folder or a parent, one beside the program, and Arko’s folder. Keys added here are saved in Arko’s folder, readable only by you. A key in a project’s .env reaches only that project’s sessions, so it isn’t shown here.",
-            )
+            .description(about)
             .items(rows)
+    }
+
+    /// Whether a key can be saved, which it can't where no keyring is
+    /// reachable.
+    fn can_save_keys(&self) -> bool {
+        !self
+            .accounts
+            .as_ref()
+            .and_then(|accounts| accounts.keyring.as_ref())
+            .is_some_and(|note| note.unreachable)
     }
 
     fn key_row(&self, this: &Entity<Self>, state: &KeyState) -> SettingItem {
@@ -629,15 +650,20 @@ impl AccountsPage {
                 } else {
                     String::new()
                 };
+                let unused = state
+                    .unused
+                    .map(|unused| format!(" {unused} in the environment isn’t used."))
+                    .unwrap_or_default();
                 format!(
-                    "{masked}, {}{variable}.",
+                    "{masked}, {}{variable}.{unused}",
                     source_words(source, self.home.as_deref())
                 )
             }
             _ => format!("{} Get one at {}.", key.purpose, key.from),
         };
         let set = state.masked.is_some();
-        let removable = matches!(state.source, Some(KeySource::Arko(_)));
+        let removable = state.source == Some(KeySource::Keyring);
+        let can_save = self.can_save_keys();
         let (add, remove, page) = (this.clone(), this.clone(), this.clone());
         SettingItem::new(
             key.provider,
@@ -660,15 +686,17 @@ impl AccountsPage {
                                 }),
                         )
                     })
-                    .child(
-                        Button::new(SharedString::from(format!("key-{provider}")))
-                            .outline()
-                            .small()
-                            .label(if set { "Replace…" } else { "Add…" })
-                            .on_click(move |_, window, cx| {
-                                AccountsPage::ask_for_key(&add, provider, window, cx)
-                            }),
-                    )
+                    .when(can_save, |this| {
+                        this.child(
+                            Button::new(SharedString::from(format!("key-{provider}")))
+                                .outline()
+                                .small()
+                                .label(if set { "Replace…" } else { "Add…" })
+                                .on_click(move |_, window, cx| {
+                                    AccountsPage::ask_for_key(&add, provider, window, cx)
+                                }),
+                        )
+                    })
                     .into_any_element();
                 page.read(cx)
                     .row_field(provider, controls, primary, window, cx)
@@ -1121,19 +1149,16 @@ impl KeyForm {
     }
 }
 
-/// What a key saved in Arko's folder does to the key in use, `state`, if
-/// there is one. A key from the environment or another `.env` file comes
-/// before Arko's folder's when Arko starts, so the new one wins only until
-/// the app quits.
-pub fn replacing_words(state: &KeyState, home: Option<&std::path::Path>) -> Option<String> {
+/// What a key Arko saves does to the key in use, `state`, if there is one.
+/// A key saved in the keyring comes before the environment's.
+pub fn replacing_words(state: &KeyState, _home: Option<&std::path::Path>) -> Option<String> {
     match (&state.masked, &state.source) {
-        (Some(masked), Some(KeySource::Arko(_))) => {
-            Some(format!("It replaces {masked} in Arko’s folder."))
+        (Some(masked), Some(KeySource::Keyring)) => {
+            Some(format!("It replaces {masked} in {KEYRING}."))
         }
-        (Some(masked), Some(source)) => Some(format!(
-            "Arko uses it in place of {masked} until Arko Studio quits. After that, {} {} comes first again, so change it there to replace it for good.",
-            state.variable,
-            source_words(source, home)
+        (Some(masked), Some(KeySource::Environment)) => Some(format!(
+            "Arko uses it in place of {masked}, {} in the environment.",
+            state.variable
         )),
         _ => None,
     }
@@ -1153,7 +1178,7 @@ impl Render for KeyForm {
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(format!(
-                        "{} Get one at {}. It’s saved in Arko’s folder, readable only by you, and open sessions use it at once.",
+                        "{} Get one at {}. It’s saved in {KEYRING}, and open sessions use it at once.",
                         key.purpose, key.from
                     )),
             )
@@ -1205,7 +1230,7 @@ mod tests {
     // shadow Rust's.
     use super::{claude_code_words, effort_options, login_words, replacing_words};
     use crate::backend::account_words::{
-        ChatGptLogin, ClaudeCodeStatus, LoginSource, LoginState, Problem, Ready,
+        ChatGptLogin, ClaudeCodeStatus, KEYRING, LoginSource, LoginState, Problem, Ready,
     };
     use std::path::{Path, PathBuf};
 
@@ -1308,8 +1333,8 @@ mod tests {
         );
     }
 
-    /// A key saved in Arko's folder replaces one saved there for good, and
-    /// one from the environment or another `.env` only until the app quits.
+    /// A key Arko saves replaces one it saved, and one the environment sets,
+    /// which comes after the keyring.
     #[test]
     fn a_replaced_key_says_for_how_long() {
         let home = Path::new("/home/ada");
@@ -1317,18 +1342,15 @@ mod tests {
         let words = |id: &str| replacing_words(sample.key(id).unwrap(), Some(home));
         assert_eq!(
             words("anthropic").as_deref(),
-            Some("It replaces sk-ant-…3f9a in Arko’s folder.")
+            Some(format!("It replaces sk-ant-…3f9a in {KEYRING}.").as_str())
         );
         assert_eq!(
             words("openai").as_deref(),
-            Some(
-                "Arko uses it in place of sk-…b20c until Arko Studio quits. After that, OPENAI_API_KEY from the environment comes first again, so change it there to replace it for good."
-            )
+            Some("Arko uses it in place of sk-…b20c, OPENAI_API_KEY in the environment.")
         );
-        assert!(
-            words("gemini")
-                .unwrap()
-                .contains("GEMINI_API_KEY from /opt/arko-studio/.env comes first again")
+        assert_eq!(
+            words("gemini").as_deref(),
+            Some("Arko uses it in place of AIza…k1Qe, GOOGLE_API_KEY in the environment.")
         );
         assert_eq!(words("voyage"), None);
     }

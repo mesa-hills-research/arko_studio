@@ -13,7 +13,7 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, ClipboardItem, Entity, TestAppC
 
 use crate::backend::FakeBackend;
 use crate::composer::ComposerEvent;
-use crate::live::{PromptAnswer, PromptKind};
+use crate::live::{Credentials, KeyEntry, PromptAnswer, PromptKind};
 use crate::prefs::{self, SendKey};
 use crate::tests::{act, open, open_title, row_of};
 use crate::workspace::Workspace;
@@ -542,9 +542,12 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
     open_row(window, &workspace, "Split the engine out of main.rs", cx);
     let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
     let need = || {
-        PromptKind::Credentials(arko::Need::AnthropicKey {
-            model: "claude-opus-5-5".into(),
-        })
+        PromptKind::Credentials(Credentials::asked(
+            arko::Need::AnthropicKey {
+                model: "claude-opus-5-5".into(),
+            },
+            &*backend,
+        ))
     };
     let mut answer = cx.update(|cx| session.update(cx, |session, cx| session.ask(need(), cx)));
     act(cx, window, |window, cx| {
@@ -589,6 +592,134 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
     });
 }
 
+/// No keyring reachable, as the session found it when it started.
+fn no_keyring(backend: &FakeBackend) {
+    backend.set_keyring(Some(arko::accounts::KeyringNote {
+        text: "No keyring is reachable here, so Arko can't save keys. Set them in the environment instead.".into(),
+        unreachable: true,
+    }));
+}
+
+/// The controls of the dialog open in `window` on the frame drawn now, before
+/// anything else runs: the key's field, Save, and Check again.
+fn first_frame(window: AnyWindowHandle, cx: &mut TestAppContext) -> (bool, bool, bool) {
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.has_active_dialog(cx));
+        window.render_frame(cx);
+        assert!(window.try_find("credentials-form").is_some());
+        (
+            window.try_find("credentials-key").is_some(),
+            window.try_find("credentials-save").is_some(),
+            window.try_find("credentials-again").is_some(),
+        )
+    })
+    .unwrap()
+}
+
+/// The dialog for a key comes with what the keyring allows, so its first
+/// frame offers the field and Save, and never changes its controls after.
+#[gpui_kit::test]
+fn the_key_dialog_is_whole_from_its_first_frame(cx: &mut TestAppContext) {
+    let (backend, window, workspace) = start(cx);
+    open_row(window, &workspace, "Split the engine out of main.rs", cx);
+    let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
+    let need = arko::Need::AnthropicKey {
+        model: "claude-opus-5-5".into(),
+    };
+    let asked = Credentials::asked(need, &*backend);
+    assert_eq!(asked.key, Some(KeyEntry::Dialog));
+    let _answer = cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.ask(PromptKind::Credentials(asked), cx)
+        })
+    });
+    assert_eq!(first_frame(window, cx), (true, true, false));
+    cx.run_until_parked();
+    assert_eq!(first_frame(window, cx), (true, true, false));
+}
+
+/// With no keyring reachable, the dialog for a key offers no field and no
+/// save, which could only fail, from its first frame. It says to set the key
+/// in the environment and restart, which checking again can't stand in for,
+/// so only Cancel answers it.
+#[gpui_kit::test]
+fn without_a_keyring_the_key_dialog_points_to_the_environment(cx: &mut TestAppContext) {
+    let (backend, window, workspace) = start(cx);
+    no_keyring(&backend);
+    open_row(window, &workspace, "Split the engine out of main.rs", cx);
+    let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
+    let need = arko::Need::AnthropicKey {
+        model: "claude-opus-5-5".into(),
+    };
+    let asked = Credentials::asked(need, &*backend);
+    assert_eq!(asked.key, Some(KeyEntry::Environment));
+    let mut answer = cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.ask(PromptKind::Credentials(asked), cx)
+        })
+    });
+    assert_eq!(first_frame(window, cx), (false, false, false));
+    cx.run_until_parked();
+    assert_eq!(first_frame(window, cx), (false, false, false));
+    act(cx, window, |window, cx| {
+        window.click("credentials-cancel", cx)
+    });
+    assert_eq!(answer.try_recv(), Ok(PromptAnswer::Cancel));
+    assert!(backend.added_keys().is_empty());
+}
+
+/// A need any key or sign-in meets, with no keyring reachable, offers no
+/// field, and checks again for a sign-in.
+#[gpui_kit::test]
+fn without_a_keyring_any_credentials_are_checked_again(cx: &mut TestAppContext) {
+    let (backend, window, workspace) = start(cx);
+    no_keyring(&backend);
+    open_row(window, &workspace, "Split the engine out of main.rs", cx);
+    let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
+    let asked = Credentials::asked(arko::Need::Any, &*backend);
+    assert_eq!(asked.key, Some(KeyEntry::Environment));
+    let mut answer = cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.ask(PromptKind::Credentials(asked), cx)
+        })
+    });
+    assert_eq!(first_frame(window, cx), (false, false, true));
+    act(cx, window, |window, cx| {
+        assert!(window.try_find("provider-anthropic").is_none());
+        window.click("credentials-again", cx)
+    });
+    assert_eq!(answer.try_recv(), Ok(PromptAnswer::Again));
+}
+
+/// A sign-in the session needs doesn't read the keyring, whose state can't
+/// change what it asks: with none reachable, signed-out Claude Code is
+/// checked again, as ever.
+#[gpui_kit::test]
+fn a_sign_in_is_asked_for_as_ever_without_a_keyring(cx: &mut TestAppContext) {
+    let (backend, window, workspace) = start(cx);
+    no_keyring(&backend);
+    open_row(window, &workspace, "Split the engine out of main.rs", cx);
+    let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
+    let read = backend.keyring_read();
+    let need = arko::Need::ClaudeCode {
+        model: "cc:claude-opus-5-5".into(),
+        problem: arko::accounts::Problem::SignedOut("/home/ada/.local/bin/claude".into()),
+    };
+    let asked = Credentials::asked(need, &*backend);
+    assert_eq!(asked.key, None);
+    assert_eq!(backend.keyring_read(), read, "the keyring wasn't read");
+    let mut answer = cx.update(|cx| {
+        session.update(cx, |session, cx| {
+            session.ask(PromptKind::Credentials(asked), cx)
+        })
+    });
+    assert_eq!(first_frame(window, cx), (false, false, true));
+    act(cx, window, |window, cx| {
+        window.click("credentials-again", cx)
+    });
+    assert_eq!(answer.try_recv(), Ok(PromptAnswer::Again));
+}
+
 /// Enter pressed twice before the key is saved saves it once, answers the
 /// session once and closes the one dialog.
 #[gpui_kit::test]
@@ -596,9 +727,12 @@ fn enter_twice_in_the_key_dialog_saves_the_key_once(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
     open_row(window, &workspace, "Split the engine out of main.rs", cx);
     let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
-    let need = PromptKind::Credentials(arko::Need::AnthropicKey {
-        model: "claude-opus-5-5".into(),
-    });
+    let need = PromptKind::Credentials(Credentials::asked(
+        arko::Need::AnthropicKey {
+            model: "claude-opus-5-5".into(),
+        },
+        &*backend,
+    ));
     let mut answer = cx.update(|cx| session.update(cx, |session, cx| session.ask(need, cx)));
     // Saving with nothing typed puts the keyboard in the key's field.
     act(cx, window, |window, cx| {
@@ -621,16 +755,17 @@ fn enter_twice_in_the_key_dialog_saves_the_key_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn claude_code_is_checked_again_from_its_dialog(cx: &mut TestAppContext) {
-    let (_, window, workspace) = start(cx);
+    let (backend, window, workspace) = start(cx);
     open_row(window, &workspace, "Split the engine out of main.rs", cx);
     let session = cx.read(|cx| workspace.read(cx).live_session().cloned().unwrap());
+    let need = arko::Need::ClaudeCode {
+        model: "cc:claude-opus-5-5".into(),
+        problem: arko::accounts::Problem::Missing,
+    };
     let mut answer = cx.update(|cx| {
         session.update(cx, |session, cx| {
             session.ask(
-                PromptKind::Credentials(arko::Need::ClaudeCode {
-                    model: "cc:claude-opus-5-5".into(),
-                    problem: arko::accounts::Problem::Missing,
-                }),
+                PromptKind::Credentials(Credentials::asked(need, &*backend)),
                 cx,
             )
         })

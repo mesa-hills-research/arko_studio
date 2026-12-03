@@ -37,10 +37,14 @@ pub use writes::{Read, SaveState, begin_read, observe_saves, save_state, write_l
 /// Reading accounts in words, for Settings.
 pub mod account_words {
     pub use super::accounts::{
-        CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KeySource, KeyState, LoginSource,
-        LoginState, Problem, Ready, outdated_text, source_words, switch_value, tilde,
+        CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState,
+        KeyringNote, LoginSource, LoginState, Problem, Ready, outdated_text, source_words,
+        switch_value, tilde,
     };
 }
+
+/// Where the user adds API keys in the app, as Arko names it to them.
+pub const KEYS_PLACE: &str = "Settings › Models & accounts";
 
 /// A session's id: the name of its folder in `<arko>/sessions`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -505,9 +509,14 @@ pub trait Backend: Send + Sync + 'static {
     fn closed(&self, _id: &SessionId) {}
 
     /// Saves an API key (`provider` as `/keys add` names it: `anthropic`)
-    /// in Arko's folder, where every open session finds it. `Ok` says what
+    /// in the keyring, where every open session finds it. `Ok` says what
     /// was done, `Err` why not.
     fn add_key(&self, provider: &str, value: &str) -> Result<String, String>;
+
+    /// Why keys can't be saved in the keyring, when they can't, as it was
+    /// last read (as the session started). It may wait for the keyring the
+    /// first time: call it off the UI thread.
+    fn keyring(&self) -> Option<account_words::KeyringNote>;
 
     /// Uses the Codex auth file at `path` as the only ChatGPT login. `Ok`
     /// says for how long, `Err` why not.
@@ -547,7 +556,7 @@ pub trait Backend: Send + Sync + 'static {
     fn set_session_names(&self, ways: &[Way]) -> Result<(), String>;
 
     /// Removes the key of `provider` (as `/keys remove` names it) that
-    /// Arko saved in its folder, from there and from every open session.
+    /// Arko saved in the keyring, from there and from every open session.
     /// `Ok` says what was done, `Err` why not.
     fn remove_key(&self, provider: &str) -> Result<String, String>;
 
@@ -745,6 +754,7 @@ fn prepare(
         root: Some(root.to_path_buf()),
         app: "arko-studio",
         app_name: "Arko Studio",
+        keys_place: Some(KEYS_PLACE),
         shows_page_links: true,
         ..arko::Options::default()
     };
@@ -950,6 +960,10 @@ impl Backend for ArkoBackend {
         Accounts::read(&self.root)
     }
 
+    fn keyring(&self) -> Option<account_words::KeyringNote> {
+        arko::accounts::keyring_note_in(&self.root)
+    }
+
     fn session_names(&self) -> SessionNames {
         SessionNames::read(&self.root)
     }
@@ -1060,6 +1074,14 @@ struct FakeState {
     /// The keys added, by provider.
     keys: Vec<(String, String)>,
     accounts: Accounts,
+    /// The keys the environment sets, as the accounts first read, which a
+    /// key saved comes before and which come back when it's removed, as in
+    /// Arko.
+    environment: Vec<account_words::KeyState>,
+    /// Why keys can't be saved in the keyring, when they can't.
+    keyring: Option<account_words::KeyringNote>,
+    /// How many times the keyring was read on its own.
+    keyring_read: usize,
     /// How many times the accounts were read.
     accounts_read: usize,
     /// OpenRouter's models, and how many times they were fetched again.
@@ -1093,6 +1115,16 @@ struct FakeState {
     billing_from_env: BillingFromEnv,
 }
 
+/// The keys the environment sets in `accounts`.
+fn from_environment(accounts: &Accounts) -> Vec<account_words::KeyState> {
+    accounts
+        .keys
+        .iter()
+        .filter(|row| row.source == Some(account_words::KeySource::Environment))
+        .cloned()
+        .collect()
+}
+
 impl FakeBackend {
     pub fn new(root: impl Into<PathBuf>, sessions: Vec<SessionEntry>) -> Self {
         let root = root.into();
@@ -1107,7 +1139,10 @@ impl FakeBackend {
                 open: Vec::new(),
                 created: 0,
                 keys: Vec::new(),
+                environment: from_environment(&Accounts::sample(Path::new("/home/ada"), &root)),
+                keyring: None,
                 accounts: Accounts::sample(Path::new("/home/ada"), &root),
+                keyring_read: 0,
                 accounts_read: 0,
                 catalog: Catalog::default(),
                 catalog_fetches: 0,
@@ -1611,16 +1646,24 @@ impl Backend for FakeBackend {
             return Err("That doesn’t look like a key.".into());
         }
         let key = key_named(provider).ok_or_else(|| format!("Arko takes no {provider} key."))?;
-        let dotenv = self.root.join(".env");
         self.with_state(|state| {
             state.keys.push((provider.into(), value.into()));
+            let unused = state
+                .environment
+                .iter()
+                .find(|row| row.key == key)
+                .map(|row| row.variable);
             if let Some(row) = state.accounts.keys.iter_mut().find(|row| row.key == key) {
                 row.masked = Some(accounts::masked(value, key.prefix));
                 row.variable = key.name;
-                row.source = Some(account_words::KeySource::Arko(dotenv));
+                row.source = Some(account_words::KeySource::Keyring);
+                row.unused = unused;
             }
         });
-        Ok(format!("Arko saved the {provider} key."))
+        Ok(format!(
+            "Arko saved the {provider} key in {}.",
+            account_words::KEYRING
+        ))
     }
 
     fn set_chatgpt_login(&self, path: &Path) -> Result<String, String> {
@@ -1700,6 +1743,13 @@ impl Backend for FakeBackend {
         })
     }
 
+    fn keyring(&self) -> Option<account_words::KeyringNote> {
+        self.with_state(|state| {
+            state.keyring_read += 1;
+            state.keyring.clone()
+        })
+    }
+
     fn session_names(&self) -> SessionNames {
         self.with_state(|state| state.names.clone())
     }
@@ -1727,13 +1777,28 @@ impl Backend for FakeBackend {
                 .iter_mut()
                 .find(|row| row.key.id == provider)
                 .ok_or_else(|| format!("Arko takes no {provider} key."))?;
-            if !matches!(row.source, Some(account_words::KeySource::Arko(_))) {
-                return Err("Arko didn’t save this key, so it can’t remove it.".into());
-            }
-            row.masked = None;
-            row.source = None;
+            let from = match &row.source {
+                Some(account_words::KeySource::Keyring) => account_words::KEYRING,
+                _ => return Err("Arko didn’t save this key, so it can’t remove it.".into()),
+            };
             state.keys.retain(|(id, _)| id != provider);
-            Ok(format!("Arko removed the {provider} key from its .env."))
+            // The environment's comes back, as in Arko.
+            match state.environment.iter().find(|env| env.key.id == provider) {
+                Some(env) => {
+                    *row = env.clone();
+                    Ok(format!(
+                        "Arko removed the {provider} key from {from}, and now uses {} in Arko’s environment.",
+                        env.variable
+                    ))
+                }
+                None => {
+                    row.masked = None;
+                    row.source = None;
+                    row.variable = row.key.name;
+                    row.unused = None;
+                    Ok(format!("Arko removed the {provider} key from {from}."))
+                }
+            }
         })
     }
 
@@ -1927,6 +1992,21 @@ impl FakeBackend {
         self.with_state(|state| state.keys.clone())
     }
 
+    /// Sets why keys can't be saved in the keyring, as the accounts and
+    /// the session's prompts read it.
+    pub fn set_keyring(&self, keyring: Option<account_words::KeyringNote>) {
+        self.with_state(|state| {
+            state.accounts.keyring = keyring.clone();
+            state.keyring = keyring;
+        });
+    }
+
+    /// How many times the keyring was read on its own, as a session's
+    /// question for credentials reads it.
+    pub fn keyring_read(&self) -> usize {
+        self.with_state(|state| state.keyring_read)
+    }
+
     /// How many times the accounts were read (Check again reads them).
     pub fn accounts_read(&self) -> usize {
         self.with_state(|state| state.accounts_read)
@@ -1934,7 +2014,11 @@ impl FakeBackend {
 
     /// Sets what the accounts read as.
     pub fn set_accounts(&self, accounts: Accounts) {
-        self.with_state(|state| state.accounts = accounts);
+        self.with_state(|state| {
+            state.environment = from_environment(&accounts);
+            state.keyring = accounts.keyring.clone();
+            state.accounts = accounts;
+        });
     }
 }
 
@@ -2339,6 +2423,49 @@ mod tests {
     }
 
     /// The engine reads every configured MCP file and reports problems.
+    /// A session Studio starts names Settings › Models & accounts as where
+    /// keys are added, which Arko says of keys it no longer reads.
+    #[test]
+    fn sessions_say_keys_are_added_in_settings() {
+        let defaults = SessionDefaults::from_prefs(&crate::prefs::Prefs::default());
+        let resume = Start::Resume(SessionId("s1".into()));
+        let options = prepare(Path::new("/arko"), None, &defaults, resume);
+        assert_eq!(options.keys_place, Some("Settings › Models & accounts"));
+    }
+
+    /// The fake's keys follow Arko's order. A key saved comes before the one
+    /// the environment sets, which isn't used then, and comes back when the
+    /// saved one is removed, under its own name (GOOGLE_API_KEY for a
+    /// Gemini key).
+    #[test]
+    fn the_fakes_keys_follow_arkos_order() {
+        let backend = FakeBackend::sample("/arko", std::time::SystemTime::now());
+        let gemini = || backend.accounts().key("gemini").cloned().unwrap();
+        let before = gemini();
+        assert_eq!(before.variable, "GOOGLE_API_KEY");
+        assert_eq!(before.source, Some(account_words::KeySource::Environment));
+        backend.add_key("gemini", "AIza-saved-0123456789").unwrap();
+        let saved = gemini();
+        assert_eq!(
+            (saved.variable, saved.source.clone(), saved.unused),
+            (
+                "GEMINI_API_KEY",
+                Some(account_words::KeySource::Keyring),
+                Some("GOOGLE_API_KEY")
+            )
+        );
+        let said = backend.remove_key("gemini").unwrap();
+        assert!(
+            said.ends_with("now uses GOOGLE_API_KEY in Arko’s environment."),
+            "{said}"
+        );
+        assert_eq!(gemini(), before);
+        // A key the environment doesn't set is gone once removed.
+        backend.add_key("voyage", "pa-saved-0123456789").unwrap();
+        backend.remove_key("voyage").unwrap();
+        assert_eq!(backend.accounts().key("voyage").unwrap().source, None);
+    }
+
     #[test]
     fn mcp_config_files_are_optional_and_left_for_the_engine_to_read() {
         let temp = tempfile::tempdir().unwrap();

@@ -1786,7 +1786,7 @@ fn a_window_with_nothing_new_leaves_another_windows_edit(cx: &mut TestAppContext
 /// answers nothing, and the engine's next question waits for its own answer.
 #[gpui_kit::test]
 fn a_login_chosen_for_an_answered_question_leaves_the_next_one_waiting(cx: &mut TestAppContext) {
-    use crate::live::{McpRequest, PromptAnswer, PromptKind};
+    use crate::live::{Credentials, McpRequest, PromptAnswer, PromptKind};
 
     let (one, _, session) = session_in_workspace(cx, 1300.);
     let (two, second) = open(cx, 1300.);
@@ -1795,9 +1795,12 @@ fn a_login_chosen_for_an_answered_question_leaves_the_next_one_waiting(cx: &mut 
             workspace.show_session(session.clone(), window, cx)
         })
     });
-    let login = PromptKind::Credentials(arko::Need::ChatGptLogin {
-        model: "gpt-5.5".into(),
-        problem: "No login".into(),
+    let login = PromptKind::Credentials(Credentials {
+        need: arko::Need::ChatGptLogin {
+            model: "gpt-5.5".into(),
+            problem: "No login".into(),
+        },
+        key: None,
     });
     let mut first = session.update(cx, |session, cx| session.ask(login, cx));
     act(cx, one, |window, cx| window.click("credentials-login", cx));
@@ -1826,15 +1829,18 @@ fn a_login_chosen_for_an_answered_question_leaves_the_next_one_waiting(cx: &mut 
 /// opened is answered for them, without a dialog, so it doesn't open.
 #[gpui_kit::test]
 fn a_question_after_a_close_is_answered_cancel(cx: &mut TestAppContext) {
-    use crate::live::{PromptAnswer, PromptKind};
+    use crate::live::{Credentials, KeyEntry, PromptAnswer, PromptKind};
 
     let (window, _, session) = session_in_workspace(cx, 1300.);
     session.update(cx, |session, cx| {
         let agreed = session.running_work();
         session.close(agreed, cx)
     });
-    let need = PromptKind::Credentials(arko::Need::AnthropicKey {
-        model: "claude-opus-5-5".into(),
+    let need = PromptKind::Credentials(Credentials {
+        need: arko::Need::AnthropicKey {
+            model: "claude-opus-5-5".into(),
+        },
+        key: Some(KeyEntry::Dialog),
     });
     let mut answer = session.update(cx, |session, cx| session.ask(need, cx));
     act(cx, window, |window, cx| {

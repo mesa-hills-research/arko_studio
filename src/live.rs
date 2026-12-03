@@ -262,9 +262,46 @@ impl WorkerEnd {
 /// What a session asks as it opens.
 pub enum PromptKind {
     /// The credentials it can't open without.
-    Credentials(arko::Need),
+    Credentials(Credentials),
     /// Whether to start the project's MCP servers.
     Mcp(McpRequest),
+}
+
+/// The credentials a session can't open without, and for a key, where the
+/// user can give it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Credentials {
+    pub need: arko::Need,
+    /// Where a key that meets the need goes, or None when no key does (a
+    /// login or a CLI).
+    pub key: Option<KeyEntry>,
+}
+
+/// Where the user gives a key a session asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEntry {
+    /// In the dialog, which saves it in the keyring.
+    Dialog,
+    /// In the environment Arko Studio starts in, since no keyring is
+    /// reachable to save it in.
+    Environment,
+}
+
+impl Credentials {
+    /// What the dialog for `need` offers. For a need a key meets, it reads
+    /// whether the keyring can save one, as the session found it when it
+    /// started, and for any other it doesn't read the keyring. It may wait
+    /// for the keyring: call it off the UI thread.
+    pub fn asked(need: arko::Need, backend: &dyn crate::backend::Backend) -> Self {
+        let key = crate::prompts::takes_key(&need).then(|| {
+            if backend.keyring().is_some_and(|note| note.unreachable) {
+                KeyEntry::Environment
+            } else {
+                KeyEntry::Dialog
+            }
+        });
+        Self { need, key }
+    }
 }
 
 /// A project's MCP servers waiting for the user's approval.
@@ -311,6 +348,7 @@ enum Asked {
 /// side of the prompts, on its threads.
 struct AppPrompter {
     asked: mpsc::UnboundedSender<Asked>,
+    backend: SharedBackend,
 }
 
 /// What a cancelled prompt makes the open fail with, so the window says
@@ -322,7 +360,7 @@ impl arko::Prompter for AppPrompter {
     async fn need_credentials(&self, need: &arko::Need) -> Result<(), String> {
         let (reply, answer) = oneshot::channel();
         let prompt = Prompt {
-            kind: PromptKind::Credentials(need.clone()),
+            kind: PromptKind::Credentials(Credentials::asked(need.clone(), &*self.backend)),
             reply,
         };
         if self.asked.send(Asked::Prompt(prompt)).is_err() {
@@ -692,8 +730,11 @@ impl LiveSession {
     fn launch(&mut self, start: Start, cx: &mut Context<Self>) {
         self.attempt += 1;
         let (asked, mut asks) = mpsc::unbounded_channel();
-        let prompter = Arc::new(AppPrompter { asked });
         let backend = cx.global::<SharedBackend>().clone();
+        let prompter = Arc::new(AppPrompter {
+            asked,
+            backend: backend.clone(),
+        });
         match backend.start(start, prompter) {
             Launch::Engine(running) => {
                 self.phase = Phase::Opening;

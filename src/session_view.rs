@@ -4385,7 +4385,7 @@ impl SessionView {
     fn render_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.session.as_ref()?.read(cx);
         let text = match session.prompt()? {
-            PromptKind::Credentials(need) => crate::prompts::need_title(need),
+            PromptKind::Credentials(credentials) => crate::prompts::need_title(&credentials.need),
             PromptKind::Mcp(_) => "The project’s MCP servers wait for your approval.".to_string(),
         };
         let theme = cx.theme();

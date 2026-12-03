@@ -17,7 +17,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::backend::SharedBackend;
-use crate::live::{LiveSession, McpRequest, PromptAnswer, PromptId, PromptKind};
+use crate::live::{
+    Credentials, KeyEntry, LiveSession, McpRequest, PromptAnswer, PromptId, PromptKind,
+};
 use crate::prefs;
 use crate::workers;
 
@@ -74,9 +76,9 @@ pub fn show(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
         return;
     };
     match kind {
-        PromptKind::Credentials(need) => {
-            let need = need.clone();
-            show_credentials(session.clone(), id, need, window, cx)
+        PromptKind::Credentials(credentials) => {
+            let credentials = credentials.clone();
+            show_credentials(session.clone(), id, credentials, window, cx)
         }
         PromptKind::Mcp(request) => {
             let request = request.clone();
@@ -85,12 +87,21 @@ pub fn show(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Whether a key meets `need`, entered in the dialog or set in the
+/// environment: a need for any credentials, or for one provider's key.
+pub(crate) fn takes_key(need: &arko::Need) -> bool {
+    matches!(need, arko::Need::Any) || key_provider(need).is_some()
+}
+
 /// The form in the credentials dialog.
 pub struct CredentialsForm {
     session: Entity<LiveSession>,
     /// The prompt it answers, and no other.
     prompt: PromptId,
     need: arko::Need,
+    /// Where a key that meets the need goes, if one does, as the prompt
+    /// came with it.
+    key_entry: Option<KeyEntry>,
     /// The provider whose key is entered.
     provider: &'static str,
     key: Entity<InputState>,
@@ -103,7 +114,7 @@ impl CredentialsForm {
     fn new(
         session: Entity<LiveSession>,
         prompt: PromptId,
-        need: arko::Need,
+        credentials: Credentials,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -112,12 +123,19 @@ impl CredentialsForm {
                 .masked(true)
                 .placeholder("Paste the key")
         });
-        key.update(cx, |key, cx| key.focus(window, cx));
+        let Credentials {
+            need,
+            key: key_entry,
+        } = credentials;
+        if key_entry == Some(KeyEntry::Dialog) {
+            key.update(cx, |key, cx| key.focus(window, cx));
+        }
         Self {
             provider: key_provider(&need).unwrap_or("anthropic"),
             session,
             prompt,
             need,
+            key_entry,
             key,
             error: None,
             busy: false,
@@ -146,8 +164,8 @@ impl CredentialsForm {
         }
     }
 
-    /// Saves the key in Arko's folder, then lets the session check again.
-    /// It saves once while a save runs (Enter pressed twice).
+    /// Saves the key in the keyring, then lets the session check again. It
+    /// saves once while a save runs (Enter pressed twice).
     fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -223,10 +241,28 @@ impl CredentialsForm {
         })
         .detach();
     }
+}
 
-    fn description(&self) -> String {
-        match &self.need {
-            arko::Need::Any => "Add an API key, or sign in to ChatGPT (`codex login`) or Claude Code, then check again. Keys are saved in Arko’s folder, readable only by you.".to_string(),
+/// What the credentials dialog says for `need`, given where a key that
+/// meets it goes. Only a key's words change without a keyring: sign-ins and
+/// installs are done as ever. A key set in the environment reaches Arko
+/// Studio only as it starts again.
+fn credentials_text(need: &arko::Need, key_entry: Option<KeyEntry>) -> String {
+    if key_entry == Some(KeyEntry::Environment) {
+        if matches!(need, arko::Need::Any) {
+            return "Sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save an API key: set one in the environment Arko Studio starts in, then restart Arko Studio.".to_string();
+        }
+        if let Some(key) =
+            key_provider(need).and_then(|id| arko::accounts::KEYS.iter().find(|key| key.id == id))
+        {
+            return format!(
+                "No keyring is reachable here, so Arko can’t save the key. Set {} in the environment Arko Studio starts in, then restart Arko Studio.",
+                key.name
+            );
+        }
+    }
+    match need {
+            arko::Need::Any => "Add an API key, or sign in to ChatGPT (`codex login`) or Claude Code, then check again.".to_string(),
             arko::Need::ChatGptLogin { problem, .. } => format!(
                 "Arko couldn’t use your ChatGPT login ({problem}). Sign in with `codex login`, or choose Codex’s auth.json file."
             ),
@@ -246,27 +282,26 @@ impl CredentialsForm {
                 ..
             } => arko::accounts::outdated_text(version),
             // (Arko's own words: install, sign in or update the CLI.)
-            arko::Need::Antigravity { .. } => self.need.message(),
-            _ => "The key is saved in Arko’s folder, readable only by you, and the session uses it at once.".to_string(),
+            arko::Need::Antigravity { .. } => need.message(),
+            _ => "The session uses the key at once.".to_string(),
         }
-    }
-
-    fn takes_key(&self) -> bool {
-        matches!(self.need, arko::Need::Any) || key_provider(&self.need).is_some()
-    }
 }
 
 impl Render for CredentialsForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let takes_key = self.takes_key();
+        let enters_key = self.key_entry == Some(KeyEntry::Dialog);
+        // A key set in the environment needs a restart, so checking again
+        // helps only a sign-in.
+        let checks_again =
+            !enters_key && (self.key_entry.is_none() || matches!(self.need, arko::Need::Any));
         let chatgpt = matches!(self.need, arko::Need::ChatGptLogin { .. });
         v_flex()
             .id("credentials-form")
             .test_support()
             // Enter in the key's field saves it, as the button does (the
             // dialog would close unanswered).
-            .when(takes_key, |this| {
+            .when(enters_key, |this| {
                 this.on_action(cx.listener(
                     |this, _: &gpui_kit::base::actions::Confirm, window, cx| {
                         this.save_key(window, cx)
@@ -278,9 +313,9 @@ impl Render for CredentialsForm {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(self.description()),
+                    .child(credentials_text(&self.need, self.key_entry)),
             )
-            .when(matches!(self.need, arko::Need::Any), |this| {
+            .when(enters_key && matches!(self.need, arko::Need::Any), |this| {
                 this.child(
                     h_flex()
                         .gap_1()
@@ -298,7 +333,14 @@ impl Render for CredentialsForm {
                         })),
                 )
             })
-            .when(takes_key, |this| this.child(Input::new(&self.key).small()))
+            .when(enters_key, |this| {
+                this.child(
+                    div()
+                        .id("credentials-key")
+                        .test_support()
+                        .child(Input::new(&self.key).small()),
+                )
+            })
             .when_some(self.error.clone(), |this, error| {
                 this.child(
                     div()
@@ -349,7 +391,7 @@ impl Render for CredentialsForm {
                         )
                     })
                     .map(|this| {
-                        if takes_key {
+                        if enters_key {
                             this.child(
                                 Button::new("credentials-save")
                                     .primary()
@@ -362,7 +404,7 @@ impl Render for CredentialsForm {
                                         }),
                                     ),
                             )
-                        } else {
+                        } else if checks_again {
                             this.child(
                                 Button::new("credentials-again")
                                     .primary()
@@ -372,6 +414,8 @@ impl Render for CredentialsForm {
                                         this.answer(PromptAnswer::Again, window, cx)
                                     })),
                             )
+                        } else {
+                            this
                         }
                     }),
             )
@@ -381,12 +425,12 @@ impl Render for CredentialsForm {
 fn show_credentials(
     session: Entity<LiveSession>,
     prompt: PromptId,
-    need: arko::Need,
+    credentials: Credentials,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title = need_title(&need);
-    let form = cx.new(|cx| CredentialsForm::new(session, prompt, need, window, cx));
+    let title = need_title(&credentials.need);
+    let form = cx.new(|cx| CredentialsForm::new(session, prompt, credentials, window, cx));
     window.open_dialog(cx, move |dialog, _, _| {
         let form = form.clone();
         dialog
@@ -954,7 +998,59 @@ pub fn confirm_stop(
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelSwitch, continue_text, model_switch_text, short_tokens, switch_cost_text};
+    use super::{
+        KeyEntry, ModelSwitch, continue_text, credentials_text, model_switch_text, short_tokens,
+        switch_cost_text,
+    };
+
+    /// Without a keyring, a key's dialog says where to set it and that
+    /// Arko Studio reads it as it starts, since checking again can't.
+    #[test]
+    fn without_a_keyring_a_key_is_set_in_the_environment() {
+        let need = arko::Need::AnthropicKey {
+            model: "claude-opus-5-5".into(),
+        };
+        assert_eq!(
+            credentials_text(&need, Some(KeyEntry::Environment)),
+            "No keyring is reachable here, so Arko can’t save the key. Set ANTHROPIC_API_KEY in the environment Arko Studio starts in, then restart Arko Studio."
+        );
+        assert_eq!(
+            credentials_text(&need, Some(KeyEntry::Dialog)),
+            "The session uses the key at once."
+        );
+        assert_eq!(
+            credentials_text(&arko::Need::Any, Some(KeyEntry::Environment)),
+            "Sign in to ChatGPT (`codex login`) or Claude Code, then check again. No keyring is reachable here, so Arko can’t save an API key: set one in the environment Arko Studio starts in, then restart Arko Studio."
+        );
+    }
+
+    /// The keyring changes only the words of a need a key meets: a sign-in
+    /// or an install reads as ever, whatever the dialog is given.
+    #[test]
+    fn a_sign_in_reads_as_ever_without_a_keyring() {
+        let signed_out = arko::Need::ClaudeCode {
+            model: "cc:claude-opus-5-5".into(),
+            problem: arko::accounts::Problem::SignedOut("/home/ada/.local/bin/claude".into()),
+        };
+        let missing = arko::Need::ClaudeCode {
+            model: "cc:claude-opus-5-5".into(),
+            problem: arko::accounts::Problem::Missing,
+        };
+        let login = arko::Need::ChatGptLogin {
+            model: "gpt-5.5".into(),
+            problem: "No login".into(),
+        };
+        for need in [&signed_out, &missing, &login] {
+            assert_eq!(
+                credentials_text(need, Some(KeyEntry::Environment)),
+                credentials_text(need, None)
+            );
+        }
+        assert_eq!(
+            credentials_text(&signed_out, None),
+            "Claude Code (/home/ada/.local/bin/claude) isn’t signed in. Run `claude auth login` in a terminal, then check again."
+        );
+    }
 
     /// The question names the worker, and says in Arko's words, with the
     /// app's apostrophes, how long ago its cache expired and what
