@@ -599,3 +599,217 @@ fn a_line_of_work_centres_its_marks_on_its_words() {
         );
     }
 }
+
+/// The main transcript with a worker's finished read, the main agent's
+/// read that runs, and a thought that streams, at `scale`: the picture and
+/// where the worker's badge and the rows are. With motion off, the
+/// spinners are still icons.
+fn main_transcript(scale: f32) -> (Screenshot, HashMap<&'static str, Bounds<Pixels>>) {
+    use arko::remote::{Delivery, Feed, Kind, Source, WorkerChange};
+    use arko_agents::AgentEvent;
+    use arko_studio::transcript::{AgentFilter, TranscriptView};
+    use gpui_kit::AppContext as _;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = ThemeMode::Light;
+    settings.appearance.motion = Motion::Off;
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
+    let feed = Feed::new("main");
+    let event = |agent: &str, event: AgentEvent| {
+        feed.event(
+            &arko_workflows::WorkflowEvent {
+                timestamp: chrono::Utc::now(),
+                workflow_run_id: uuid::Uuid::nil(),
+                agent_name: agent.into(),
+                agent_run_id: uuid::Uuid::nil(),
+                event,
+            },
+            (agent != "main").then_some(agent),
+        )
+    };
+    let read = |path: &str| AgentEvent::ToolCallFormatted {
+        tool_call_id: uuid::Uuid::new_v4(),
+        tool_name: "read_file".into(),
+        parameters: [("path".to_string(), path.into())].into(),
+    };
+    feed.user("Write the release notes.", Source::App, Delivery::Turn);
+    feed.turn_started();
+    feed.worker("r1", "Write the release notes", WorkerChange::Started);
+    let worker_read = read("CHANGELOG.md");
+    let AgentEvent::ToolCallFormatted { tool_call_id, .. } = &worker_read else {
+        unreachable!()
+    };
+    let worker_read_id = *tool_call_id;
+    event("r1", worker_read);
+    event(
+        "r1",
+        AgentEvent::ToolResult {
+            tool_call_id: worker_read_id,
+            tool_name: "read_file".into(),
+            output: "1 | # Changelog\n".into(),
+            receipt: None,
+        },
+    );
+    event("main", read("README.md"));
+    event(
+        "main",
+        AgentEvent::ReasoningChunk("Checking the notes".into()),
+    );
+    let items = feed.subscribe().0.items;
+    let calls: Vec<u64> = items
+        .iter()
+        .filter(|item| item.kind == Kind::Call)
+        .map(|item| item.id)
+        .collect();
+    let thought = items
+        .iter()
+        .find(|item| item.kind == Kind::Thinking)
+        .unwrap()
+        .id;
+    let now = chrono::Utc::now().timestamp_millis() + 12_000;
+    let window = app
+        .open_window_with(size(px(700.), px(320.)), scale, |options, cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut view = TranscriptView::new(&feed, AgentFilter::Main, window, cx);
+                    view.set_clock(move || now, cx);
+                    view
+                })
+            })
+            .map(|(window, _)| window)
+        })
+        .unwrap();
+    let shot = app.capture(window).unwrap();
+    let places = app
+        .update_window(window, |_, window, _| {
+            [
+                ("badge", window.find(("call-who", calls[0])).bounds()),
+                ("worker read", window.find(("call-row", calls[0])).bounds()),
+                ("main read", window.find(("call-row", calls[1])).bounds()),
+                ("thought", window.find(("thinking-row", thought)).bounds()),
+            ]
+            .into_iter()
+            .collect()
+        })
+        .unwrap();
+    (shot, places)
+}
+
+/// A worker's badge pads its ID 4 px from the ID's ink on every side and
+/// centres on the call's capitals, and the spinners of a call that runs
+/// and of a thought that streams centre on their lines' capitals.
+#[test]
+fn a_badge_and_the_spinners_centre_on_their_lines() {
+    for scale in [1., 2.] {
+        let (shot, at) = main_transcript(scale);
+        let edges = |b: Bounds<Pixels>| {
+            (
+                f32::from(b.left()),
+                f32::from(b.top()),
+                f32::from(b.right()),
+                f32::from(b.bottom()),
+            )
+        };
+        let (left, top, right, bottom) = edges(at["badge"]);
+        // Inside the fill's rounded corners, which would read as ink.
+        let id = ink(
+            &shot,
+            scale,
+            (left + 1.5, top + 1.5, right - 1.5, bottom - 1.5),
+        );
+        near("the badge's padding above", scale, id.top - top, 4., HALF);
+        near(
+            "the badge's padding below",
+            scale,
+            bottom - id.bottom,
+            4.,
+            HALF,
+        );
+        near(
+            "the badge's padding left",
+            scale,
+            id.left - left,
+            4.,
+            text_edges(scale),
+        );
+        near(
+            "the badge's padding right",
+            scale,
+            right - id.right,
+            4.,
+            text_edges(scale),
+        );
+        // The capitals of a line: the first glyph of its second word.
+        let caps = |row: Bounds<Pixels>, from: f32| {
+            let (_, top, right, bottom) = edges(row);
+            let parts = runs(&shot, scale, (from, top, right, bottom), 4.);
+            ink(
+                &shot,
+                scale,
+                (parts[1].0 - 0.5, top, parts[1].0 + 6.5, bottom),
+            )
+        };
+        let worker_caps = caps(at["worker read"], right + 1.);
+        near(
+            "the badge",
+            scale,
+            (top + bottom) / 2.,
+            worker_caps.center_y(),
+            HALF,
+        );
+        let main_read = edges(at["main read"]);
+        let parts = runs(
+            &shot,
+            scale,
+            (main_read.0 + 12., main_read.1, main_read.2, main_read.3),
+            4.,
+        );
+        let main_caps = ink(
+            &shot,
+            scale,
+            (parts[1].0 - 0.5, main_read.1, parts[1].0 + 6.5, main_read.3),
+        );
+        let last = parts[parts.len() - 1];
+        let running = ink(
+            &shot,
+            scale,
+            (last.0 - 0.5, main_read.1, last.1 + 0.5, main_read.3),
+        );
+        near(
+            "the running read's spinner",
+            scale,
+            running.center_y(),
+            main_caps.center_y(),
+            HALF,
+        );
+        let thought = edges(at["thought"]);
+        let parts = runs(
+            &shot,
+            scale,
+            (thought.0, thought.1, thought.2, thought.3),
+            4.,
+        );
+        let spinner = ink(
+            &shot,
+            scale,
+            (parts[0].0 - 0.5, thought.1, parts[0].1 + 0.5, thought.3),
+        );
+        let thought_caps = ink(
+            &shot,
+            scale,
+            (parts[1].0 - 0.5, thought.1, parts[1].0 + 9., thought.3),
+        );
+        near(
+            "the thought's spinner",
+            scale,
+            spinner.center_y(),
+            thought_caps.center_y(),
+            HALF,
+        );
+    }
+}
