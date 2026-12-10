@@ -223,6 +223,15 @@ struct Pending {
     stops: Vec<String>,
 }
 
+/// A worker the user stopped from here, whose end is to come.
+struct Stop {
+    id: String,
+    /// When they asked (Unix milliseconds).
+    at: i64,
+    /// To close the session, which they may still take back.
+    closing: bool,
+}
+
 /// How a worker's run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -606,13 +615,9 @@ pub struct LiveSession {
     attempt: u64,
     /// What the sends whose verdicts are to come settle here.
     pending: Vec<Pending>,
-    /// The workers running that the user stopped from here, by ID, with
-    /// when they asked, until each one's end comes. A stop after that is
-    /// no news.
-    stops: Vec<(String, i64)>,
-    /// When the user closed it, which stops its workers, unless they
-    /// changed their mind.
-    closing_since: Option<i64>,
+    /// The workers running that the user stopped from here, until each
+    /// one's end comes. A stop after they asked is no news.
+    stops: Vec<Stop>,
     /// Counts the sends, which [`Pending`] tells apart.
     sends: u64,
     /// The cache is kept warm with a short message: the next turn (or the
@@ -672,7 +677,6 @@ impl LiveSession {
             attempt: 0,
             pending: Vec::new(),
             stops: Vec::new(),
-            closing_since: None,
             sends: 0,
             refresh_coming: false,
             refresh_running: false,
@@ -1039,17 +1043,14 @@ impl LiveSession {
                 summary.or_else(|| self.workers.iter().find(|worker| worker.id == id).cloned());
             let end = summary.as_ref().and_then(WorkerEnd::of);
             // A stop after the user asked for it here, with /stop-workers or
-            // by closing the session, is no news. One before is the engine's
-            // own, such as an error's, which the app hadn't drawn yet.
-            let marked = self
+            // by agreeing to stop it to close the session, is no news. One
+            // before is the engine's own, such as an error's, which the app
+            // hadn't drawn yet.
+            let asked = self
                 .stops
                 .iter()
-                .position(|(stopped, _)| *stopped == id)
-                .map(|at| self.stops.remove(at).1);
-            let asked = [marked, self.closing_since]
-                .into_iter()
-                .flatten()
-                .min()
+                .position(|stop| stop.id == id)
+                .map(|at| self.stops.remove(at).at)
                 .zip(summary.as_ref().and_then(|summary| summary.ended_at))
                 .is_some_and(|(asked, ended)| ended >= asked);
             if let Some(end) = end
@@ -1149,7 +1150,6 @@ impl LiveSession {
             pending,
             // That engine's workers.
             stops,
-            closing_since,
             refresh_coming,
             refresh_running,
             refreshed_last,
@@ -1175,7 +1175,6 @@ impl LiveSession {
         Arc::make_mut(reading).devices.clear();
         pending.clear();
         stops.clear();
-        *closing_since = None;
         // What that engine asked about quitting, and what the user agreed
         // to stop, name its jobs and workers.
         *quit_ask = None;
@@ -1860,12 +1859,7 @@ impl LiveSession {
         let questions = Questions::settled_by(&input);
         let approvals = Approvals::answered_by(&input);
         let stops = self.stopped_by(&input);
-        let now = crate::figures::now_ms();
-        for id in &stops {
-            if !self.stops.iter().any(|(stopped, _)| stopped == id) {
-                self.stops.push((id.clone(), now));
-            }
-        }
+        self.stopping(&stops, false);
         self.questions
             .attached
             .retain(|attached| !questions.contains(attached));
@@ -1895,6 +1889,21 @@ impl LiveSession {
             attempt: self.attempt,
             verdict: heard,
         })
+    }
+
+    /// Takes the workers `ids` for ones the user stops now, to close the
+    /// session when `closing`. A worker taken already keeps when it was.
+    fn stopping(&mut self, ids: &[String], closing: bool) {
+        let at = crate::figures::now_ms();
+        for id in ids {
+            if !self.stops.iter().any(|stop| stop.id == *id) {
+                self.stops.push(Stop {
+                    id: id.clone(),
+                    at,
+                    closing,
+                });
+            }
+        }
     }
 
     /// The workers running that `input` stops, when it is the terminal's
@@ -1952,7 +1961,7 @@ impl LiveSession {
             ..
         } = self.pending.remove(at);
         if matches!(verdict, Some(arko::Verdict::Refused(_))) {
-            self.stops.retain(|(stopped, _)| !stops.contains(stopped));
+            self.stops.retain(|stop| !stops.contains(&stop.id));
         }
         let (questions, approvals) = match (verdict, self.feed()) {
             (Some(arko::Verdict::Accepted { .. }), _) | (None, None) => (questions, approvals),
@@ -2248,6 +2257,10 @@ impl LiveSession {
     pub fn close(&mut self, agreed: arko::QuitAsk, cx: &mut Context<Self>) {
         self.sharing_epoch
             .set(self.sharing_epoch.get().wrapping_add(1));
+        if matches!(self.phase, Phase::Opening | Phase::Open | Phase::Closing) {
+            let workers: Vec<String> = agreed.workers.iter().map(|(id, _)| id.clone()).collect();
+            self.stopping(&workers, true);
+        }
         match &self.phase {
             Phase::Opening => {
                 // It hasn't opened: it closes as soon as it does, without
@@ -2260,7 +2273,6 @@ impl LiveSession {
                     .push(quit(arko::Input::Quit(Some(Vec::new()))));
                 self.quit_agreed = Some(agreed);
                 self.phase = Phase::Closing;
-                self.closing_since.get_or_insert(crate::figures::now_ms());
                 if let Some((_, prompt)) = self.prompt.take() {
                     let _ = prompt.reply.send(PromptAnswer::Cancel);
                 }
@@ -2269,7 +2281,6 @@ impl LiveSession {
                 let jobs = agreed.jobs.iter().map(|job| job.job_id).collect();
                 self.quit_agreed = Some(agreed);
                 self.phase = Phase::Closing;
-                self.closing_since.get_or_insert(crate::figures::now_ms());
                 if let Some(link) = &self.link {
                     let _ = link.requests.send(quit(arko::Input::Quit(Some(jobs))));
                 }
@@ -2290,7 +2301,7 @@ impl LiveSession {
         if self.phase == Phase::Closing {
             self.phase = Phase::Open;
         }
-        self.closing_since = None;
+        self.stops.retain(|stop| !stop.closing);
         self.quit_ask = None;
         self.quit_agreed = None;
         cx.notify();
@@ -2974,6 +2985,19 @@ mod tests {
             &["r6", "r8"],
         );
         assert_eq!(*heard.borrow(), ["r3", "r1", "r5", "r7", "r8"]);
+        // A worker the agreement didn't name, which Arko asks about, isn't
+        // the user's to stop until they agree.
+        workers(cx, vec![running("r9", None)], &[]);
+        session.update(cx, |session, cx| {
+            let ask = arko::QuitAsk {
+                jobs: Vec::new(),
+                workers: vec![("r9".into(), None)],
+            };
+            session.quit_asked(ask, cx)
+        });
+        assert!(cx.read(|cx| session.read(cx).quit_ask().is_some()));
+        workers(cx, vec![stopped("r9", None, ERROR)], &["r9"]);
+        assert_eq!(*heard.borrow(), ["r3", "r1", "r5", "r7", "r8", "r9"]);
     }
 
     #[test]
