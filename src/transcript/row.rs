@@ -1087,8 +1087,10 @@ impl TranscriptView {
         }
         let rem = m.rem;
         let item = &entry.item;
+        // As GPUI wraps the monospaced lines, so the rows come out the same.
         let mono = |text: &str, width: f32| {
-            m.mono.text_lines(&super::height::hard_lines(text), width) * m.line_mono
+            let columns = ((width + 0.01) / m.mono.advance()).floor().max(1.) as usize;
+            super::height::mono_rows(text, columns) as f32 * m.line_mono
         };
         let door = |text: &str| preview(text).1.then_some(1.25 * rem);
         let given = shown_given(item);
@@ -1179,10 +1181,8 @@ impl TranscriptView {
         let advance = m.mono.advance();
         let gap = AFTER * m.rem;
         let wrapped = |text: &str, width: f32| {
-            m.mono
-                .text_lines(&super::height::hard_lines(text), width)
-                .max(1.)
-                * m.line_mono
+            let columns = ((width + 0.01) / advance).floor().max(1.) as usize;
+            super::height::mono_rows(text, columns) as f32 * m.line_mono
         };
         if full {
             // As [`Self::run_calls`] fits them, a line Find landed in whole

@@ -87,8 +87,13 @@ fn code_run(feed: &Feed, words: &str) {
     let map = |value: serde_json::Value| -> HashMap<String, serde_json::Value> {
         value.as_object().unwrap().clone().into_iter().collect()
     };
+    // Lines of long words, which wrap a word sooner than characters would.
+    let long = "word".repeat(8);
+    let comments: String = (0..12)
+        .map(|_| format!("// {long} {long} {long}\n"))
+        .collect();
     let code = format!(
-        "// {words}\nconst text = await tools.read_file({{ path: \"src/a.rs\" }});\nawait tools.read_file({{ path: \"src/{}.rs\" }});\nreturn text.length;",
+        "// {words}\n{comments}const text = await tools.read_file({{ path: \"src/a.rs\" }});\nawait tools.read_file({{ path: \"src/{}.rs\" }});\nreturn text.length;",
         "missing".repeat(6)
     );
     let send = |agent_event| feed.event(&event("main", agent_event), None);
@@ -512,7 +517,7 @@ fn rows_are_estimated_at_the_height_they_measure_in_the_apps_fonts() {
     let mut cx = real::app();
     let feed = Feed::new("main");
     every_kind(&feed);
-    for width in [800., 500., 1200.] {
+    for width in [800., 500., 600., 1200.] {
         let (window, view) = real::open(&mut cx, &feed, (width, 600.), true);
         cx.update(|cx| open_calls(&feed, &view, cx));
         real::settle(&mut cx, window);

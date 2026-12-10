@@ -235,6 +235,74 @@ impl Metrics {
     }
 }
 
+/// The rows a text in a monospaced font takes, `columns` characters wide,
+/// each of its hard lines wrapped as GPUI wraps text: at the start of a word
+/// after a space, or before a character that isn't part of a word, and in
+/// a word only where no such place came since the row began.
+pub(super) fn mono_rows(text: &str, columns: usize) -> usize {
+    text.split('\n')
+        .map(|line| wrapped_rows(line.trim_end_matches('\r'), columns.max(1)))
+        .sum()
+}
+
+/// The rows one line takes ([`mono_rows`]), as
+/// `LineLayout::compute_wrap_boundaries` breaks it.
+fn wrapped_rows(line: &str, columns: usize) -> usize {
+    let mut rows = 1;
+    // The column the row starts at, and where it may break, in characters.
+    let mut start = 0;
+    let mut candidate = None;
+    let mut seen_text = false;
+    let mut prev = '\0';
+    for (at, c) in line.chars().enumerate() {
+        if word_char(c) {
+            if prev == ' ' && c != ' ' && seen_text {
+                candidate = Some(at);
+            }
+        } else if c != ' ' && seen_text {
+            candidate = Some(at);
+        }
+        if c != ' ' {
+            seen_text = true;
+        }
+        if at + 1 - start > columns && at > start {
+            start = candidate.take().unwrap_or(at);
+            rows += 1;
+        }
+        prev = c;
+    }
+    rows
+}
+
+/// Whether GPUI keeps `c` with the word it's in when it wraps
+/// (`LineWrapper::is_word_char`).
+fn word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}')
+        || matches!(c, '\u{1E00}'..='\u{1EFF}' | '\u{0300}'..='\u{036F}')
+        || matches!(c, '\u{0980}'..='\u{09FF}')
+        || matches!(
+            c,
+            '-' | '_'
+                | '.'
+                | '\''
+                | '’'
+                | '‘'
+                | '$'
+                | '%'
+                | '@'
+                | '#'
+                | '^'
+                | '~'
+                | ','
+                | '='
+                | ':'
+                | ';'
+        )
+        || matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…' | '⋯')
+        || matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
+}
+
 /// The characters of each hard line of `text` (its lines between
 /// newlines).
 pub(super) fn hard_lines(text: &str) -> Vec<u32> {
