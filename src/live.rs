@@ -606,9 +606,13 @@ pub struct LiveSession {
     attempt: u64,
     /// What the sends whose verdicts are to come settle here.
     pending: Vec<Pending>,
-    /// The workers running that the user stopped from here, by ID, until
-    /// their end comes. That stop is no news.
-    stops: Vec<String>,
+    /// The workers running that the user stopped from here, by ID, with
+    /// when they asked, until each one's end comes. A stop after that is
+    /// no news.
+    stops: Vec<(String, i64)>,
+    /// When the user closed it, which stops its workers, unless they
+    /// changed their mind.
+    closing_since: Option<i64>,
     /// Counts the sends, which [`Pending`] tells apart.
     sends: u64,
     /// The cache is kept warm with a short message: the next turn (or the
@@ -668,6 +672,7 @@ impl LiveSession {
             attempt: 0,
             pending: Vec::new(),
             stops: Vec::new(),
+            closing_since: None,
             sends: 0,
             refresh_coming: false,
             refresh_running: false,
@@ -1030,19 +1035,23 @@ impl LiveSession {
         // workers that had ended when the session opened. The summary it
         // ended with says how, since the worker may go on in the same batch.
         for (id, summary) in drained.ended {
-            let end = summary
-                .as_ref()
-                .or_else(|| self.workers.iter().find(|worker| worker.id == id))
-                .and_then(WorkerEnd::of);
-            // A stop the user asked for here, or by closing the session, is
-            // no news.
-            let asked = match self.stops.iter().position(|stopped| *stopped == id) {
-                Some(at) => {
-                    self.stops.remove(at);
-                    true
-                }
-                None => matches!(self.phase, Phase::Closing | Phase::Ended),
-            };
+            let summary =
+                summary.or_else(|| self.workers.iter().find(|worker| worker.id == id).cloned());
+            let end = summary.as_ref().and_then(WorkerEnd::of);
+            // A stop after the user asked for it here, with /stop-workers or
+            // by closing the session, is no news. One before is the engine's
+            // own, such as an error's, which the app hadn't drawn yet.
+            let marked = self
+                .stops
+                .iter()
+                .position(|(stopped, _)| *stopped == id)
+                .map(|at| self.stops.remove(at).1);
+            let asked = [marked, self.closing_since]
+                .into_iter()
+                .flatten()
+                .min()
+                .zip(summary.as_ref().and_then(|summary| summary.ended_at))
+                .is_some_and(|(asked, ended)| ended >= asked);
             if let Some(end) = end
                 && !(asked && end.how == Ended::Stopped)
             {
@@ -1140,6 +1149,7 @@ impl LiveSession {
             pending,
             // That engine's workers.
             stops,
+            closing_since,
             refresh_coming,
             refresh_running,
             refreshed_last,
@@ -1165,6 +1175,7 @@ impl LiveSession {
         Arc::make_mut(reading).devices.clear();
         pending.clear();
         stops.clear();
+        *closing_since = None;
         // What that engine asked about quitting, and what the user agreed
         // to stop, name its jobs and workers.
         *quit_ask = None;
@@ -1849,9 +1860,10 @@ impl LiveSession {
         let questions = Questions::settled_by(&input);
         let approvals = Approvals::answered_by(&input);
         let stops = self.stopped_by(&input);
+        let now = crate::figures::now_ms();
         for id in &stops {
-            if !self.stops.contains(id) {
-                self.stops.push(id.clone());
+            if !self.stops.iter().any(|(stopped, _)| stopped == id) {
+                self.stops.push((id.clone(), now));
             }
         }
         self.questions
@@ -1940,7 +1952,7 @@ impl LiveSession {
             ..
         } = self.pending.remove(at);
         if matches!(verdict, Some(arko::Verdict::Refused(_))) {
-            self.stops.retain(|stopped| !stops.contains(stopped));
+            self.stops.retain(|(stopped, _)| !stops.contains(stopped));
         }
         let (questions, approvals) = match (verdict, self.feed()) {
             (Some(arko::Verdict::Accepted { .. }), _) | (None, None) => (questions, approvals),
@@ -2248,6 +2260,7 @@ impl LiveSession {
                     .push(quit(arko::Input::Quit(Some(Vec::new()))));
                 self.quit_agreed = Some(agreed);
                 self.phase = Phase::Closing;
+                self.closing_since.get_or_insert(crate::figures::now_ms());
                 if let Some((_, prompt)) = self.prompt.take() {
                     let _ = prompt.reply.send(PromptAnswer::Cancel);
                 }
@@ -2256,6 +2269,7 @@ impl LiveSession {
                 let jobs = agreed.jobs.iter().map(|job| job.job_id).collect();
                 self.quit_agreed = Some(agreed);
                 self.phase = Phase::Closing;
+                self.closing_since.get_or_insert(crate::figures::now_ms());
                 if let Some(link) = &self.link {
                     let _ = link.requests.send(quit(arko::Input::Quit(Some(jobs))));
                 }
@@ -2276,6 +2290,7 @@ impl LiveSession {
         if self.phase == Phase::Closing {
             self.phase = Phase::Open;
         }
+        self.closing_since = None;
         self.quit_ask = None;
         self.quit_agreed = None;
         cx.notify();
@@ -2838,7 +2853,8 @@ mod tests {
     /// A stop the user asks for in the app, of a worker and the workers
     /// under it, or of them all, is no news, nor is one of closing the
     /// session. Another stop with a reason is, and so is the next stop of a
-    /// worker the user stopped before, or of one a refused send named.
+    /// worker the user stopped before, one a refused send named, and one
+    /// that came before the user asked.
     #[gpui_kit::test]
     fn a_stop_the_user_asked_for_here_is_no_news(cx: &mut TestAppContext) {
         use arko::remote::{WorkerState, WorkerSummary};
@@ -2860,6 +2876,7 @@ mod tests {
             worker.state = state;
             worker.parent = parent.map(str::to_string);
             worker.error = reason.map(str::to_string);
+            worker.ended_at = (state == WorkerState::Stopped).then(crate::figures::now_ms);
             worker
         };
         let running =
@@ -2928,21 +2945,35 @@ mod tests {
         cx.run_until_parked();
         workers(cx, vec![stopped("r5", None, ERROR)], &["r5"]);
         assert_eq!(*heard.borrow(), ["r3", "r1", "r5"]);
-        // Closing the session stops the workers running.
-        workers(cx, vec![running("r6", None)], &[]);
+        // A stop that came before the user asked, which the app hadn't
+        // drawn yet, is the engine's own.
+        let before = |mut summary: WorkerSummary| {
+            summary.ended_at = summary.ended_at.map(|ended| ended - 1_000);
+            summary
+        };
+        workers(cx, vec![running("r7", None)], &[]);
+        send(cx, "/stop-workers r7");
+        workers(cx, vec![before(stopped("r7", None, ERROR))], &["r7"]);
+        assert_eq!(*heard.borrow(), ["r3", "r1", "r5", "r7"]);
+        // Closing the session stops the workers running, and one that
+        // stopped before says so.
+        workers(cx, vec![running("r6", None), running("r8", None)], &[]);
         session.update(cx, |session, cx| {
             let agreed = arko::QuitAsk {
                 jobs: Vec::new(),
-                workers: vec![("r6".into(), None)],
+                workers: vec![("r6".into(), None), ("r8".into(), None)],
             };
             session.close(agreed, cx)
         });
         workers(
             cx,
-            vec![stopped("r6", None, "the user stopped Arko")],
-            &["r6"],
+            vec![
+                stopped("r6", None, "the user stopped Arko"),
+                before(stopped("r8", None, ERROR)),
+            ],
+            &["r6", "r8"],
         );
-        assert_eq!(*heard.borrow(), ["r3", "r1", "r5"]);
+        assert_eq!(*heard.borrow(), ["r3", "r1", "r5", "r7", "r8"]);
     }
 
     #[test]
