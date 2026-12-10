@@ -1,5 +1,5 @@
 //! Notifications that reach the user away from the session: a turn that
-//! ends, a question that arrives, a worker that reports or one that fails
+//! ends, a question that arrives, a worker that reports, fails or stops
 //! while Arko Studio is in the background posts an OS notification and asks
 //! for the window's attention (each as Settings › Notifications says), and a
 //! question in a session no window shows comes up in the app. A sound goes
@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _, v_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::live::{LiveEvent, LiveSession, WorkerEnd};
+use crate::live::{Ended, LiveEvent, LiveSession, WorkerEnd};
 use crate::prefs;
 use crate::workspace::Workspace;
 
@@ -267,9 +267,9 @@ pub fn notice(
             })
         }
         LiveEvent::WorkerEnded(end) if settings.workers => {
-            // A worker that another worker started finishing is routine. Its
-            // failure isn't.
-            if end.parent.is_some() && !end.failed {
+            // A worker that another worker started reporting is routine. Its
+            // failure or stop isn't.
+            if end.parent.is_some() && end.how == Ended::Reported {
                 return None;
             }
             Some(Notice {
@@ -286,18 +286,21 @@ pub fn notice(
     }
 }
 
-/// What a worker's end says, as Arko words it: "r1 reported. Fixed the
-/// parser", and "r2 (under r1) failed (the model gave no reply)".
+/// What a worker's end says, as Arko's terminal words it: "r1 reported.
+/// Fixed the parser", "r2 (under r1) failed (the model gave no reply)" and
+/// "r3 stopped (OpenAI request failed (invalid_api_key, status 401): …)".
 fn worker_words(end: &WorkerEnd) -> String {
     let name = match &end.parent {
         Some(parent) => format!("{} (under {parent})", end.id),
         None => end.id.clone(),
     };
-    match (end.failed, end.detail.as_deref().map(first_line)) {
-        (false, Some(report)) => format!("{name} reported. {report}"),
-        (false, None) => format!("{name} reported."),
-        (true, Some(why)) => format!("{name} failed ({why})"),
-        (true, None) => format!("{name} failed."),
+    match (end.how, end.detail.as_deref().map(first_line)) {
+        (Ended::Reported, Some(report)) => format!("{name} reported. {report}"),
+        (Ended::Reported, None) => format!("{name} reported."),
+        (Ended::Failed, Some(why)) => format!("{name} failed ({why})"),
+        (Ended::Failed, None) => format!("{name} failed."),
+        (Ended::Stopped, Some(why)) => format!("{name} stopped ({why})"),
+        (Ended::Stopped, None) => format!("{name} stopped."),
     }
 }
 
@@ -318,11 +321,11 @@ fn first_line(text: &str) -> String {
 /// Whether `event` is news for the user, who gets the sidebar's dot when
 /// it comes out of their sight: a turn that ended, a question, a request
 /// for approval, a worker the main agent started that reported and any
-/// worker that failed.
+/// worker that failed or stopped.
 fn is_news(event: &LiveEvent) -> bool {
     match event {
         LiveEvent::TurnEnded | LiveEvent::QuestionAsked | LiveEvent::ApprovalRequested => true,
-        LiveEvent::WorkerEnded(end) => end.parent.is_none() || end.failed,
+        LiveEvent::WorkerEnded(end) => end.parent.is_none() || end.how != Ended::Reported,
         _ => false,
     }
 }
@@ -427,8 +430,8 @@ pub fn open_in(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App)
 mod tests {
     // Named, not `super::*`: GPUI's glob brings a `test` macro that would
     // shadow Rust's.
-    use super::{Delivery, Notice, first_line, notice};
-    use crate::live::{LiveEvent, LiveSession, WorkerEnd};
+    use super::{Delivery, Notice, first_line, is_news, notice};
+    use crate::live::{Ended, LiveEvent, LiveSession, WorkerEnd};
     use crate::prefs::Notifications;
     use crate::tests::open;
     use arko::remote::{Activity, Reading};
@@ -511,12 +514,62 @@ mod tests {
     }
 
     fn ended(id: &str, parent: Option<&str>, failed: bool, detail: Option<&str>) -> LiveEvent {
+        ended_as(
+            id,
+            parent,
+            if failed {
+                Ended::Failed
+            } else {
+                Ended::Reported
+            },
+            detail,
+        )
+    }
+
+    fn ended_as(id: &str, parent: Option<&str>, how: Ended, detail: Option<&str>) -> LiveEvent {
         LiveEvent::WorkerEnded(WorkerEnd {
             id: id.into(),
             parent: parent.map(str::to_string),
-            failed,
+            how,
             detail: detail.map(str::to_string),
         })
+    }
+
+    /// A worker stopped with a reason notifies in the terminal's words, the
+    /// reason's first line, whoever started it, and gives its session news.
+    /// (A stop the user asked for in Arko Studio never comes as an end.)
+    #[test]
+    fn a_worker_stopped_with_a_reason_notifies_in_the_terminals_words() {
+        let on = Notifications::default();
+        let words = |event: &LiveEvent| {
+            notice(event, "Fonts", None, false, false, &on).map(|notice| notice.body)
+        };
+        let why = "OpenAI request failed (usage_limit_reached, status 429): The usage limit has been reached.\nIt resets at 14:00.";
+        let stopped = ended_as("r1", None, Ended::Stopped, Some(why));
+        assert_eq!(
+            words(&stopped).as_deref(),
+            Some(
+                "r1 stopped (OpenAI request failed (usage_limit_reached, status 429): The usage limit has been reached.)"
+            )
+        );
+        assert_eq!(
+            notice(&stopped, "Fonts", None, false, false, &on).map(|notice| notice.delivery),
+            Some(Delivery::System)
+        );
+        assert!(is_news(&stopped));
+        // A worker's worker too, as for a failure.
+        let under = ended_as("r2", Some("r1"), Ended::Stopped, Some("plans changed"));
+        assert_eq!(
+            words(&under).as_deref(),
+            Some("r2 (under r1) stopped (plans changed)")
+        );
+        assert!(is_news(&under));
+        assert!(!is_news(&ended("r3", Some("r1"), false, Some("Done."))));
+        let off = Notifications {
+            workers: false,
+            ..Notifications::default()
+        };
+        assert_eq!(notice(&stopped, "Fonts", None, false, false, &off), None);
     }
 
     /// A report of a worker the main agent started and any failure notify.

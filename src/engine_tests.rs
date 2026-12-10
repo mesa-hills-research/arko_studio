@@ -933,6 +933,209 @@ fn a_new_session_takes_the_tools_of_its_preferences(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
+/// On the ChatGPT login, the context window in the session info raises the
+/// main agent's through Arko's `/context-window`, which keeps it in Arko's
+/// folder, and shows the size once the session's status says it. Arko takes
+/// a change while a turn works too.
+#[gpui_kit::test]
+fn the_context_window_raises_the_main_agents_window(cx: &mut TestAppContext) {
+    let (go, gone) = tokio::sync::watch::channel(false);
+    let mock = Mock::start(move |_, body| {
+        if !body.contains("Count them again.") {
+            return reply("a1", "Counted.");
+        }
+        let mut gone = gone.clone();
+        let counted = arko::testing::reply("a2", "Counted again.");
+        Box::pin(async move {
+            gone.wait_for(|go| *go).await.unwrap();
+            counted
+        })
+    });
+    let configure = mock.configure_chatgpt();
+    let app = start_with(cx, &mock, move |backend| backend.with_configure(configure));
+    app.send(cx, "Count the files.");
+    app.wait_for_text(cx, "Counted.");
+    let session = app.shown(cx).unwrap();
+    let setting = |cx: &mut TestAppContext| {
+        cx.read(|cx| session.read(cx).reading().settings.chatgpt_window.clone())
+    };
+    wait_until(cx, "the session's window", |cx| setting(cx).is_some());
+    let luna = setting(cx).unwrap();
+    assert_eq!(
+        (luna.model.as_str(), luna.tokens, luna.default, luna.max),
+        ("gpt-6-luna", 272_000, 272_000, 872_000)
+    );
+    let title = cx.read(|cx| app.workspace.read(cx).title_bar().clone());
+    title.update(cx, |title, cx| title.toggle_info(cx));
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .try_find("context-window")
+                .and_then(|found| found.label().map(str::to_string))
+        })
+        .unwrap()
+    };
+    assert_eq!(shown(cx).as_deref(), Some("Context window, 272k"));
+    let choose = |cx: &mut TestAppContext, item: usize| {
+        act(cx, app.window, |window, cx| {
+            window.click("context-window", cx)
+        });
+        act(cx, app.window, |window, cx| {
+            window.within("popup-menu").click(item, cx)
+        });
+    };
+    // The most it takes, the last of its sizes.
+    choose(cx, 7);
+    wait_until(cx, "the raised window", |cx| {
+        shown(cx).as_deref() == Some("Context window, 872k")
+    });
+    assert_eq!(setting(cx).unwrap().tokens, 872_000);
+    let file = app.root.join("context-windows.json");
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept, serde_json::json!({ "gpt-6-luna": 872_000 }));
+    // While a turn works. (The info has the focus, so the message goes to
+    // the session itself.)
+    session
+        .update(cx, |session, cx| {
+            let message = arko::Message {
+                text: "Count them again.".into(),
+                ..Default::default()
+            };
+            session.send(arko::Input::Message(message), cx)
+        })
+        .unwrap();
+    wait_until(cx, "the turn", |cx| {
+        cx.read(|cx| session.read(cx).is_working())
+    });
+    choose(cx, 3);
+    wait_until(cx, "the window set while the turn works", |cx| {
+        shown(cx).as_deref() == Some("Context window, 500k")
+    });
+    assert!(cx.read(|cx| session.read(cx).is_working()));
+    go.send(true).unwrap();
+    app.wait_for_text(cx, "Counted again.");
+    app.close_all(cx);
+}
+
+/// A worker whose request fails with an error no retry gets past stops,
+/// and its stop notifies in the words of Arko's terminal, with the
+/// provider's reason. A worker the user stops from the workers panel
+/// notifies nothing.
+#[gpui_kit::test]
+fn a_worker_stopped_by_an_error_notifies_and_one_the_user_stops_doesnt(cx: &mut TestAppContext) {
+    const RUN: &str = "You are agent run";
+    let (go, gone) = tokio::sync::watch::channel(false);
+    // r1's request fails once the app follows it.
+    let (refuse, refusing) = tokio::sync::watch::channel(false);
+    let mock = Mock::start(move |_, body| {
+        if body.contains(&format!("{RUN} r1")) {
+            let body = r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}"#;
+            let refused = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let mut refusing = refusing.clone();
+            return Box::pin(async move {
+                refusing.wait_for(|refuse| *refuse).await.ok();
+                refused
+            });
+        }
+        if body.contains(&format!("{RUN} r2")) {
+            // It works until it's stopped.
+            let mut gone = gone.clone();
+            let done = arko::testing::complete("w1", "Reviewed.");
+            return Box::pin(async move {
+                gone.wait_for(|go| *go).await.ok();
+                done
+            });
+        }
+        let start = |id: &str, task: &str| {
+            let call = arko::testing::tool_call(
+                id,
+                "start_agent",
+                serde_json::json!({ "agent": "worker", "task": task }),
+            );
+            Box::pin(async move { call }) as Answer
+        };
+        if body.contains("call_m2") {
+            reply(&format!("m3_{}", body.matches("Noted.").count()), "Noted.")
+        } else if body.contains("call_m1") {
+            start("m2", "Review it.")
+        } else {
+            start("m1", "Count the files.")
+        }
+    });
+    let app = start(cx, &mock);
+    app.send(cx, "Count and review.");
+    wait_until(cx, "the session", |cx| app.shown(cx).is_some());
+    let session = app.shown(cx).unwrap();
+    let worker = |cx: &mut TestAppContext, id: &str| {
+        cx.read(|cx| {
+            session
+                .read(cx)
+                .workers()
+                .iter()
+                .find(|worker| worker.id == id)
+                .cloned()
+        })
+    };
+    let said = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.read(|cx| {
+            crate::notifications::entries(cx)
+                .iter()
+                .map(|entry| entry.message.clone())
+                .collect()
+        })
+    };
+    wait_until(cx, "r1 to run", |cx| {
+        worker(cx, "r1").is_some_and(|worker| worker.state.is_active())
+    });
+    refuse.send(true).unwrap();
+    wait_until(cx, "r1's stop to notify", |cx| {
+        said(cx).iter().any(|said| said.starts_with("r1 stopped ("))
+    });
+    let r1 = worker(cx, "r1").unwrap();
+    assert_eq!(r1.state, arko::remote::WorkerState::Stopped);
+    let notified = said(cx)
+        .into_iter()
+        .find(|said| said.starts_with("r1 stopped ("))
+        .unwrap();
+    assert!(
+        notified.starts_with("r1 stopped (OpenAI request failed (invalid_api_key, status 401): Incorrect API key provided."),
+        "{notified}"
+    );
+
+    wait_until(cx, "r2 to run", |cx| {
+        worker(cx, "r2").is_some_and(|worker| worker.state.is_active())
+    });
+    act(cx, app.window, |window, cx| {
+        window.dispatch_action(Box::new(menus::ToggleWorkersPanel), cx)
+    });
+    let panel = cx.read(|cx| app.workspace.read(cx).workers_panel().clone());
+    act(cx, app.window, |window, cx| {
+        panel.update(cx, |panel, cx| panel.show_worker("r2".into(), window, cx))
+    });
+    act(cx, app.window, |window, cx| window.click("worker-stop", cx));
+    wait_until(cx, "r2 to stop", |cx| {
+        worker(cx, "r2").is_some_and(|worker| worker.state == arko::remote::WorkerState::Stopped)
+    });
+    // (Once the status no longer counts it running, closing asks nothing.)
+    wait_until(cx, "no worker running", |cx| {
+        cx.read(|cx| session.read(cx).reading().workers_running.is_empty())
+    });
+    let r2 = worker(cx, "r2").unwrap();
+    assert_eq!(r2.error.as_deref(), Some("the user stopped the worker"));
+    assert!(
+        !said(cx).iter().any(|said| said.starts_with("r2")),
+        "{:?}",
+        said(cx)
+    );
+    go.send(true).unwrap();
+    app.close_all(cx);
+}
+
 /// A handover size set for the workers' model while the session info shows
 /// appears beside the workers' size, with no need to open the info again.
 #[gpui_kit::test]
