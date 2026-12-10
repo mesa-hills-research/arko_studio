@@ -246,32 +246,66 @@ pub(super) fn mono_rows(text: &str, columns: usize) -> usize {
 }
 
 /// The rows one line takes ([`mono_rows`]), as
-/// `LineLayout::compute_wrap_boundaries` breaks it.
+/// `LineLayout::compute_wrap_boundaries` breaks it, in columns: a mark that
+/// combines with the character before it takes none, and a wide character
+/// two.
 fn wrapped_rows(line: &str, columns: usize) -> usize {
     let mut rows = 1;
-    // The column the row starts at, and where it may break, in characters.
+    // The columns used so far, where the row starts and where it may
+    // break.
+    let mut used = 0;
     let mut start = 0;
     let mut candidate = None;
     let mut seen_text = false;
     let mut prev = '\0';
-    for (at, c) in line.chars().enumerate() {
+    for c in line.chars() {
+        let width = columns_of(c);
         if word_char(c) {
             if prev == ' ' && c != ' ' && seen_text {
-                candidate = Some(at);
+                candidate = Some(used);
             }
-        } else if c != ' ' && seen_text {
-            candidate = Some(at);
+        } else if c != ' ' && seen_text && width > 0 {
+            candidate = Some(used);
         }
         if c != ' ' {
             seen_text = true;
         }
-        if at + 1 - start > columns && at > start {
+        let at = used;
+        used += width;
+        if used - start > columns && at > start {
             start = candidate.take().unwrap_or(at);
             rows += 1;
         }
-        prev = c;
+        if width > 0 {
+            prev = c;
+        }
     }
     rows
+}
+
+/// The columns `c` takes in a monospaced line: none for a mark that
+/// combines with the character before it or a joiner, two for a wide
+/// (East Asian) character, else one.
+fn columns_of(c: char) -> usize {
+    match c {
+        '\u{0300}'..='\u{036F}'
+        | '\u{1AB0}'..='\u{1AFF}'
+        | '\u{1DC0}'..='\u{1DFF}'
+        | '\u{20D0}'..='\u{20FF}'
+        | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FE20}'..='\u{FE2F}'
+        | '\u{200B}'..='\u{200D}' => 0,
+        '\u{1100}'..='\u{115F}'
+        | '\u{2E80}'..='\u{A4CF}'
+        | '\u{AC00}'..='\u{D7A3}'
+        | '\u{F900}'..='\u{FAFF}'
+        | '\u{FE30}'..='\u{FE4F}'
+        | '\u{FF00}'..='\u{FF60}'
+        | '\u{FFE0}'..='\u{FFE6}'
+        | '\u{1F300}'..='\u{1FAFF}'
+        | '\u{20000}'..='\u{3FFFD}' => 2,
+        _ => 1,
+    }
 }
 
 /// Whether GPUI keeps `c` with the word it's in when it wraps
@@ -459,6 +493,32 @@ fn list_marker(line: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Lines wrap as the window wraps them: at a word's start, a whole
+    /// word to the next row where it fits there, combining marks taking no
+    /// column and wide characters two.
+    #[test]
+    fn monospaced_lines_wrap_a_word_at_a_time() {
+        use super::mono_rows;
+        let word = "word".repeat(8);
+        // "// " and three words of 32: each word to a row of its own at 50.
+        let line = format!("// {word} {word} {word}");
+        assert_eq!(mono_rows(&line, 50), 3);
+        assert_eq!(mono_rows(&line, 70), 2);
+        assert_eq!(mono_rows(&line, 200), 1);
+        // The same with each letter an e and a combining accent.
+        let accented = "e\u{301}".repeat(32);
+        let line = format!("// {accented} {accented} {accented}");
+        assert_eq!(mono_rows(&line, 50), 3);
+        assert_eq!(mono_rows(&line, 70), 2);
+        // A word longer than a row breaks inside it.
+        assert_eq!(mono_rows(&"x".repeat(25), 10), 3);
+        // Wide characters take two columns each.
+        assert_eq!(mono_rows(&"漢".repeat(10), 10), 2);
+        // Each hard line takes a row at least.
+        assert_eq!(mono_rows("a\n\nb", 10), 3);
+    }
+
     use super::{code_line_chars, list_items, prose_chars};
 
     #[test]
