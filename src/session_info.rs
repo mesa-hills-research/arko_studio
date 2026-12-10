@@ -1,9 +1,9 @@
 //! Session info (click the title, Session › Info, or the palette): the
-//! session's folder, mode and models, its handover sizes, its settings,
-//! its MCP servers, skills and indexes, the notes its main agent keeps, its
-//! ID and data folder. The settings that can change while it runs change
-//! here, through the same commands the terminal sends. Those fixed once the
-//! conversation started say so.
+//! session's folder, mode and models, its handover sizes and context window,
+//! its settings, its MCP servers, skills and indexes, the notes its main
+//! agent keeps, its ID and data folder. The settings that can change while
+//! it runs change here, through the same commands the terminal sends. Those
+//! fixed once the conversation started say so.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,10 +11,11 @@ use std::sync::Arc;
 use arko::code_mode::Tools;
 use arko::details::{HandoverFacts, IndexFacts, IndexWatch, McpFacts, SessionFacts, SkillsFacts};
 use arko::kept_notes::{KeptNotes, Note};
-use arko::remote::Reading;
+use arko::remote::{Reading, WindowSetting};
 use arko::{ModelChoice, ProjectFiles, WorkerBilling};
 use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
@@ -74,6 +75,47 @@ pub fn tools_label(tools: Tools) -> &'static str {
         Tools::Both => "Both",
         Tools::Code => "Code",
     }
+}
+
+/// The round sizes Arko's /settings steps the context window through,
+/// between a model's default and the most it takes.
+const WINDOW_STEPS: [usize; 6] = [300_000, 400_000, 500_000, 600_000, 700_000, 800_000];
+
+/// The sizes the context window offers for the model of `window`, as
+/// Arko's /settings steps through them: its default, the round sizes
+/// between, and the most it takes.
+fn window_sizes(window: &WindowSetting) -> Vec<usize> {
+    std::iter::once(window.default)
+        .chain(
+            WINDOW_STEPS
+                .into_iter()
+                .filter(|size| *size > window.default && *size < window.max),
+        )
+        .chain((window.max > window.default).then_some(window.max))
+        .collect()
+}
+
+/// The command that sets the context window of the model of `window` to
+/// `size`, with `default` and `max` for its ends.
+fn window_command(window: &WindowSetting, size: usize) -> String {
+    let size = if size == window.default {
+        "default".to_string()
+    } else if size == window.max {
+        "max".to_string()
+    } else {
+        handover_value(size)
+    };
+    format!("/context-window {} {size}", window.model)
+}
+
+/// What the context window does, in the words of Arko's /settings.
+fn window_about(window: &WindowSetting) -> String {
+    format!(
+        "What {} takes on the ChatGPT login, in every session, {} by default and up to {}. The handover size follows it unless you set one.",
+        arko::models::display_name(&window.model),
+        handover_value(window.default),
+        handover_value(window.max)
+    )
 }
 
 /// A choice of who picks the workers' models as one word, the one its
@@ -1052,6 +1094,56 @@ impl Render for SessionInfo {
                 })
         };
 
+        // Where Arko can raise it (an OpenAI model on the ChatGPT login), the
+        // main agent's context window, its sizes as Arko's /settings steps
+        // through them, and what it does. It shows what the session's status
+        // says, and Arko takes a change while a turn works too.
+        let window_view = cx.entity().downgrade();
+        let context_window = settings.chatgpt_window.clone().map(|setting| {
+            let sizes = window_sizes(&setting);
+            let about = window_about(&setting);
+            let shown = handover_value(setting.tokens);
+            let menu_setting = setting.clone();
+            let choose = Button::new("context-window")
+                .outline()
+                .small()
+                .w(rems(6.))
+                .dropdown_caret(true)
+                .label(shown.clone())
+                .accessibility_label(format!("Context window, {shown}"))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for size in &sizes {
+                        let chosen = *size == menu_setting.tokens;
+                        let (view, command) =
+                            (window_view.clone(), window_command(&menu_setting, *size));
+                        menu = menu.item(
+                            PopupMenuItem::new(handover_value(*size))
+                                .checked(chosen)
+                                .on_click(move |_, window, cx| {
+                                    // The size it has sends nothing.
+                                    if !chosen {
+                                        view.update(cx, |this, cx| {
+                                            this.send(command.clone(), window, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                        );
+                    }
+                    menu
+                });
+            v_flex().gap_1().child(h_flex().child(choose)).child(
+                div()
+                    .id("context-window-about")
+                    .test_support()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(about),
+            )
+        });
+        // The window's own row says how big it is.
+        let of_window = reading.context_window.filter(|_| context_window.is_none());
+
         let mut body = v_flex().gap_1();
         // Where it works, and on what.
         body = body
@@ -1084,9 +1176,11 @@ impl Render for SessionInfo {
                 h_flex()
                     .gap_2()
                     .children(input(Field::HandoverMain, self))
-                    .when_some(reading.context_window, |this, window| {
+                    .when_some(of_window, |this, window| {
                         this.child(
                             div()
+                                .id("main-of-window")
+                                .test_support()
                                 .text_xs()
                                 .text_color(muted)
                                 .child(format!("of {}", crate::figures::tokens(window))),
@@ -1120,6 +1214,9 @@ impl Render for SessionInfo {
                         }),
                     cx,
                 ))
+            })
+            .when_some(context_window, |this, context_window| {
+                this.child(row(narrow, "Context window", context_window, cx))
             });
         // After an agent's settings, or a chat's context.
         let mut keep_warm = Some(keep_warm);
@@ -1751,13 +1848,50 @@ mod tests {
     // shadow Rust's.
     use super::{
         Field, background_value, clicked, field_command, handover_value, index_text, indexes_text,
-        mcp_lines, shown_folder, skills_lines, workers_model_size,
+        mcp_lines, shown_folder, skills_lines, window_command, window_sizes, workers_model_size,
     };
     use arko::details::{
         IndexEmbeddings, IndexFacts, IndexKind, IndexWatch, McpFacts, McpServerFacts, SkillFacts,
         SkillsFacts,
     };
     use std::path::{Path, PathBuf};
+
+    /// The sizes the context window offers are Arko's /settings steps, from
+    /// the model's default to the most it takes, and each sends the
+    /// terminal's `/context-window` for the model, `default` and `max` at
+    /// the ends.
+    #[test]
+    fn the_context_windows_sizes_are_arkos_steps() {
+        use arko::remote::WindowSetting;
+
+        let window = |default, max| WindowSetting {
+            model: "gpt-6.2-astra".into(),
+            tokens: default,
+            default,
+            max,
+        };
+        let astra = window(272_000, 872_000);
+        assert_eq!(
+            window_sizes(&astra),
+            [
+                272_000, 300_000, 400_000, 500_000, 600_000, 700_000, 800_000, 872_000
+            ]
+        );
+        assert_eq!(
+            window_sizes(&window(500_000, 872_000)),
+            [500_000, 600_000, 700_000, 800_000, 872_000]
+        );
+        let commands: Vec<String> = window_sizes(&astra)
+            .into_iter()
+            .map(|size| window_command(&astra, size))
+            .collect();
+        assert_eq!(commands[0], "/context-window gpt-6.2-astra default");
+        assert_eq!(commands[3], "/context-window gpt-6.2-astra 500k");
+        assert_eq!(commands[7], "/context-window gpt-6.2-astra max");
+        for command in commands {
+            assert!(arko::commands::find(&command).is_some(), "{command}");
+        }
+    }
 
     /// New workers on the session's worker model go by a size set for that
     /// model, which the info says beside the workers' size while the two
@@ -2871,6 +3005,114 @@ mod view_tests {
         click_in_info(window, cx, "tools-both");
         assert_eq!(checked(cx, "tools-code"), Some(true));
         assert_eq!(sent(&session, cx), ["/tools code", "/tools both"]);
+    }
+
+    /// Where Arko can raise it, the main agent's context window shows the
+    /// size the session's status says, in place of the window beside the
+    /// main agent's size. Its menu offers Arko's sizes, which send
+    /// `/context-window`, and the size shows once the status says it. Arko
+    /// takes a change while a turn works too. A session on another model or
+    /// login shows none.
+    #[gpui_kit::test]
+    fn the_context_window_sends_the_terminals_command(cx: &mut TestAppContext) {
+        use arko::remote::WindowSetting;
+
+        start(cx);
+        let (window, workspace) = open(cx, 1300.);
+        let astra = |tokens| WindowSetting {
+            model: "gpt-6.2-astra".into(),
+            tokens,
+            default: 272_000,
+            max: 872_000,
+        };
+        let reading = |chatgpt_window: Option<WindowSetting>| Reading {
+            context_window: Some(
+                chatgpt_window
+                    .as_ref()
+                    .map_or(272_000, |shown| shown.tokens),
+            ),
+            settings: LiveSettings {
+                chatgpt_window,
+                handover_at: 222_800,
+                ..LiveSettings::default()
+            },
+            models: Models {
+                started: true,
+                ..Models::default()
+            },
+            ..Reading::default()
+        };
+        let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
+        let status = |cx: &mut TestAppContext, setting, activity| {
+            session.update(cx, |session, cx| {
+                session.set_status(reading(setting), activity, cx)
+            });
+            cx.run_until_parked();
+        };
+        status(cx, None, Activity::default());
+        let title_bar = cx.read(|cx| workspace.read(cx).title_bar().clone());
+        cx.update_window(window, |_, window, cx| {
+            title_bar.update(cx, |bar, cx| {
+                bar.set_live_session(Some(session.clone()), window, cx);
+                bar.toggle_info(cx);
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(shows(window, cx, "session-info"));
+        assert!(!shows(window, cx, "context-window"));
+        assert!(!shows(window, cx, "context-window-about"));
+        assert!(shows(window, cx, "main-of-window"));
+
+        status(cx, Some(astra(272_000)), Activity::default());
+        let shown = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find("context-window")
+                    .and_then(|found| found.label().map(str::to_string))
+            })
+            .unwrap()
+        };
+        assert_eq!(shown(cx).as_deref(), Some("Context window, 272k"));
+        assert!(shows(window, cx, "context-window-about"));
+        assert!(
+            !shows(window, cx, "main-of-window"),
+            "the row below says it"
+        );
+        // The menu's sizes, as Arko steps through them.
+        let choose = |cx: &mut TestAppContext, item: usize| {
+            act(cx, window, |window, cx| window.click("context-window", cx));
+            act(cx, window, |window, cx| {
+                window.within("popup-menu").click(item, cx)
+            });
+        };
+        choose(cx, 7);
+        assert_eq!(sent(&session, cx), ["/context-window gpt-6.2-astra max"]);
+        assert!(shows(window, cx, "session-info"), "the info stays open");
+        // Only the status moves the size.
+        assert_eq!(shown(cx).as_deref(), Some("Context window, 272k"));
+        status(cx, Some(astra(872_000)), Activity::default());
+        assert_eq!(shown(cx).as_deref(), Some("Context window, 872k"));
+        // The size it has sends nothing.
+        choose(cx, 7);
+        assert_eq!(sent(&session, cx).len(), 1);
+        // Arko takes a change while a turn works.
+        let working = Activity {
+            working: true,
+            ..Activity::default()
+        };
+        status(cx, Some(astra(872_000)), working);
+        choose(cx, 3);
+        choose(cx, 0);
+        assert_eq!(
+            sent(&session, cx),
+            [
+                "/context-window gpt-6.2-astra max",
+                "/context-window gpt-6.2-astra 500k",
+                "/context-window gpt-6.2-astra default",
+            ]
+        );
     }
 
     /// The session's keep-warm shows with the cache timer's choices, which

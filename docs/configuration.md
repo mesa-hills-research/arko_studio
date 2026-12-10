@@ -30,7 +30,10 @@ Arko Studio adds these files inside the shared folder.
 **Settings** controls appearance, input and defaults for new sessions. Click an open session's
 title to change its live settings in **Session info**, such as whether the agent that started a
 worker gets a copy of your messages to it. It also lists the notes the main agent keeps for the
-session, and you can remove one.
+session, and you can remove one. On the ChatGPT login, its **Context window** raises the window of
+the main agent's OpenAI model, up to 872k tokens on GPT-5.6 and GPT-6 models, for every session, as
+`/context-window` does. See
+[Arko's guide to ChatGPT logins](https://github.com/mesa-hills-research/arko/blob/master/docs/chatgpt-logins.md#context-window).
 
 **Settings › Models & accounts** shows discovered credentials and lets you add or replace keys.
 Keys saved there go in your system's keyring (the Keychain, Credential Manager, or the Secret

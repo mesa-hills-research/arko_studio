@@ -5041,26 +5041,19 @@ impl gpui_kit::Render for InfoCard {
     }
 }
 
-fn session_info(mode: ThemeMode) -> Screenshot {
+/// The sample session's info: what its status and its details say.
+fn info_sample() -> (
+    arko_studio::session_info::Preview,
+    arko_studio::session_info::Facts,
+) {
     use arko::details::{
         HandoverFacts, IndexEmbeddings, IndexFacts, IndexKind, IndexWatch, McpFacts,
         McpServerFacts, ModelFacts, SessionFacts, SkillFacts, SkillsFacts, WorkersFacts,
     };
     use arko::kept_notes::{Audience, Note};
     use arko_studio::backend::Mode;
-    use arko_studio::session_info::{Facts, Preview, SessionInfo};
-    use gpui_kit::AppContext as _;
+    use arko_studio::session_info::{Facts, Preview};
     use std::path::PathBuf;
-
-    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
-    let mut settings = Prefs::default();
-    settings.appearance.theme_mode = mode;
-    settings.appearance.motion = Motion::Off;
-    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
-    let startup = Startup::for_tests(backend)
-        .with_prefs(settings)
-        .with_fonts(fonts::bundled());
-    app.update(|cx| arko_studio::init(startup, cx));
 
     let mut reading = arko::remote::Reading {
         context_window: Some(1_000_000),
@@ -5220,8 +5213,30 @@ fn session_info(mode: ThemeMode) -> Screenshot {
         })
         .collect()),
     };
+    (preview, facts)
+}
+
+/// The info of `preview` and `facts` in a window `height` pixels tall.
+fn info_window(
+    mode: ThemeMode,
+    preview: arko_studio::session_info::Preview,
+    facts: arko_studio::session_info::Facts,
+    height: f32,
+) -> (ScreenshotApp, gpui_kit::AnyWindowHandle) {
+    use arko_studio::session_info::SessionInfo;
+    use gpui_kit::AppContext as _;
+
+    let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+    let mut settings = Prefs::default();
+    settings.appearance.theme_mode = mode;
+    settings.appearance.motion = Motion::Off;
+    let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+    let startup = Startup::for_tests(backend)
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+    app.update(|cx| arko_studio::init(startup, cx));
     let window = app
-        .open_window_with(size(px(560.), px(1800.)), 1., |options, cx| {
+        .open_window_with(size(px(560.), px(height)), 1., |options, cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
                 let info = cx.new(|cx| {
                     let mut info = SessionInfo::new(window, cx);
@@ -5233,7 +5248,80 @@ fn session_info(mode: ThemeMode) -> Screenshot {
             .map(|(window, _)| window)
         })
         .unwrap();
+    (app, window)
+}
+
+fn session_info(mode: ThemeMode) -> Screenshot {
+    let (preview, facts) = info_sample();
+    let (mut app, window) = info_window(mode, preview, facts, 1800.);
     app.capture(window).unwrap()
+}
+
+/// The info of a session on GPT-6.2 Astra over the ChatGPT login, whose
+/// context window is raised to 500k, with its menu of sizes open when
+/// `menu` is set.
+fn session_info_context_window(mode: ThemeMode, menu: bool) -> Screenshot {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let (mut preview, mut facts) = info_sample();
+    let reading = Arc::make_mut(&mut preview.reading);
+    reading.context_window = Some(500_000);
+    reading.settings.handover_at = 428_000;
+    reading.settings.chatgpt_window = Some(arko::remote::WindowSetting {
+        model: "gpt-6.2-astra".into(),
+        tokens: 500_000,
+        default: 272_000,
+        max: 872_000,
+    });
+    facts.session.main.shown = "gpt-6.2-astra (high effort) on the ChatGPT login".into();
+    if let Some(workers) = facts.session.workers.as_mut() {
+        workers.model.shown = "gpt-6-luna (medium effort) on the ChatGPT login".into();
+    }
+    facts.session.handover.main_at = 428_000;
+    facts.session.handover.workers_at = 200_000;
+    facts.session.handover.workers_model_size = None;
+    let height = if menu { 660. } else { 560. };
+    let (mut app, window) = info_window(mode, preview, facts, height);
+    if menu {
+        app.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("context-window", cx);
+        })
+        .unwrap();
+    }
+    app.capture(window).unwrap()
+}
+
+#[test]
+fn session_info_context_window_light() {
+    goldens().assert(
+        "session-info-context-window-light",
+        &session_info_context_window(ThemeMode::Light, false),
+    );
+}
+
+#[test]
+fn session_info_context_window_dark() {
+    goldens().assert(
+        "session-info-context-window-dark",
+        &session_info_context_window(ThemeMode::Dark, false),
+    );
+}
+
+#[test]
+fn session_info_context_window_menu_light() {
+    goldens().assert(
+        "session-info-context-window-menu-light",
+        &session_info_context_window(ThemeMode::Light, true),
+    );
+}
+
+#[test]
+fn session_info_context_window_menu_dark() {
+    goldens().assert(
+        "session-info-context-window-menu-dark",
+        &session_info_context_window(ThemeMode::Dark, true),
+    );
 }
 
 #[test]
