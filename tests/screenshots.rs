@@ -6994,3 +6994,129 @@ mod code_runs {
         );
     }
 }
+
+/// A command's long output: its first 40 lines and the door to the rest,
+/// and unfolded in place with the line that folds it at its end. Its long
+/// lines go on at their own indent.
+mod unfolding {
+    use super::*;
+    use arko::remote::{Delivery, Feed, Source};
+    use arko_agents::AgentEvent;
+    use arko_workflows::WorkflowEvent;
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    fn ev(event: AgentEvent) -> WorkflowEvent {
+        WorkflowEvent {
+            timestamp: chrono::Utc::now(),
+            workflow_run_id: Uuid::nil(),
+            agent_name: "main".into(),
+            agent_run_id: Uuid::nil(),
+            event,
+        }
+    }
+
+    fn feed() -> Feed {
+        let feed = Feed::new("main");
+        feed.user("Run the parser's tests.", Source::App, Delivery::Turn);
+        feed.turn_started();
+        let id = Uuid::new_v4();
+        let parameters: HashMap<String, serde_json::Value> =
+            [("command".to_string(), "cargo test -p parse".into())]
+                .into_iter()
+                .collect();
+        feed.event(
+            &ev(AgentEvent::ToolCallFormatted {
+                tool_call_id: id,
+                tool_name: "shell".into(),
+                parameters,
+            }),
+            None,
+        );
+        let mut output = String::from("exit code 101, 4.2 s\nrunning 48 tests\n");
+        for n in 1..=44 {
+            output.push_str(&format!("test parser::blocks::case_{n:02} ... ok\n"));
+        }
+        output.push_str("test parser::streaming::keeps_the_block_open ... FAILED\n\nfailures:\n    parser::streaming::keeps_the_block_open: assertion `left == right` failed: the block closed before the text that streams in finished it, at chunk 3 of 7\n");
+        feed.event(
+            &ev(AgentEvent::ToolResult {
+                tool_call_id: id,
+                tool_name: "shell".into(),
+                output,
+                receipt: None,
+            }),
+            None,
+        );
+        feed
+    }
+
+    fn window(mode: ThemeMode, unfolded: bool, height: f32) -> Screenshot {
+        use arko_studio::transcript::{AgentFilter, TranscriptView};
+        use gpui_kit::AppContext as _;
+        let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+        let mut settings = Prefs::default();
+        settings.appearance.theme_mode = mode;
+        settings.appearance.motion = Motion::Off;
+        let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+        let startup = Startup::for_tests(backend)
+            .with_prefs(settings)
+            .with_fonts(fonts::bundled());
+        app.update(|cx| arko_studio::init(startup, cx));
+        let feed = feed();
+        let call = feed
+            .subscribe()
+            .0
+            .items
+            .iter()
+            .find(|item| item.kind == arko::remote::Kind::Call)
+            .map(|item| item.id)
+            .unwrap();
+        let mut view = None;
+        let window = app
+            .open_window_with(size(px(760.), px(height)), 1., |options, cx| {
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    let made = cx.new(|cx| {
+                        let mut view = TranscriptView::new(&feed, AgentFilter::Main, window, cx);
+                        view.set_expanded(call, true, cx);
+                        view
+                    });
+                    view = Some(made.clone());
+                    made
+                })
+                .map(|(window, _)| window)
+            })
+            .unwrap();
+        if unfolded {
+            app.run_until_parked();
+            app.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            let view = view.unwrap();
+            app.update(|cx| view.update(cx, |view, cx| view.unfold_every_call(cx)));
+        }
+        app.capture(window).unwrap()
+    }
+
+    #[test]
+    fn transcript_unfolding_folded_light() {
+        goldens().assert(
+            "transcript-unfolding-folded-light",
+            &window(ThemeMode::Light, false, 1100.),
+        );
+    }
+
+    #[test]
+    fn transcript_unfolding_unfolded_light() {
+        goldens().assert(
+            "transcript-unfolding-unfolded-light",
+            &window(ThemeMode::Light, true, 1300.),
+        );
+    }
+
+    #[test]
+    fn transcript_unfolding_unfolded_dark() {
+        goldens().assert(
+            "transcript-unfolding-unfolded-dark",
+            &window(ThemeMode::Dark, true, 1300.),
+        );
+    }
+}

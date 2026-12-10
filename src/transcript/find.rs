@@ -93,8 +93,8 @@ pub struct FindStatus {
     pub total: usize,
     /// The texts are being made ready to search: the count comes then.
     pub searching: bool,
-    /// The match shown is past what its row shows: in the whole output a
-    /// call's "Show all N lines" opens.
+    /// The match shown is past what its row shows, in an output too long
+    /// to unfold in place, which a window opens whole.
     pub in_full_output: bool,
 }
 
@@ -148,8 +148,10 @@ pub(crate) fn find_all(haystack: &str, needle: &str) -> Vec<Range<usize>> {
 /// are: their first lines, up to the first one cut short.
 pub(crate) fn shown_prefix(text: &str) -> usize {
     let mut end = 0;
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        if index == row::OUTPUT_LINES {
+    let mut lines = text.split_inclusive('\n').enumerate().peekable();
+    while let Some((index, line)) = lines.next() {
+        // (A text of one line more shows whole.)
+        if index == row::OUTPUT_LINES && lines.peek().is_some() {
             break;
         }
         let content = line.strip_suffix('\n').unwrap_or(line);
@@ -225,6 +227,8 @@ enum Opening {
     Group(u64),
     /// A long code block, whole.
     Code(u64, usize),
+    /// A call's text unfolded in place, by its entry and its place.
+    Fold(u64, Place),
 }
 
 /// What landing opened, and how it was before.
@@ -861,13 +865,21 @@ impl TranscriptView {
         Gathered::Texts(texts)
     }
 
-    /// Whether the current match is past what its call's details show.
+    /// Whether the current match is past what its call's details show, in
+    /// a text too long to unfold in place.
     fn current_in_full_output(&self) -> bool {
         let Some(found) = self.current_match() else {
             return false;
         };
         self.full_text(&found)
-            .is_some_and(|text| found.range.end > shown_prefix(&text))
+            .is_some_and(|text| found.range.end > shown_prefix(&text) && !row::unfolds(&text))
+    }
+
+    /// Whether `found` is past the first lines of its call's text, which
+    /// unfolds in place to show it.
+    fn hides_in_fold(&self, found: &Match) -> bool {
+        self.full_text(found)
+            .is_some_and(|text| found.range.end > shown_prefix(&text) && row::unfolds(&text))
     }
 
     /// The whole text of a call's parameters or output `found` is in.
@@ -1070,6 +1082,11 @@ impl TranscriptView {
         {
             needs.push(Opening::Code(found.entry, block));
         }
+        if matches!(found.place, Place::Parameters | Place::Code | Place::Output)
+            && self.hides_in_fold(found)
+        {
+            needs.push(Opening::Fold(found.entry, found.place));
+        }
         needs
     }
 
@@ -1147,6 +1164,13 @@ impl TranscriptView {
                 self.toggle_code(id, block, cx);
                 Some(Opened { what, before: None })
             }
+            Opening::Fold(id, place) => {
+                if self.unfolded(id, place) {
+                    return None;
+                }
+                self.unfold(id, place, true, cx);
+                Some(Opened { what, before: None })
+            }
         }
     }
 
@@ -1184,6 +1208,7 @@ impl TranscriptView {
                     self.toggle_code(id, block, cx);
                 }
             }
+            Opening::Fold(id, place) => self.unfold(id, place, false, cx),
         }
     }
 
@@ -1444,7 +1469,13 @@ impl TranscriptView {
                     Place::Code => super::code_run::code(item),
                     _ => row::shown_output(item, self.says_outcome(entry)),
                 })
-                .map_or(0, |text| shown_prefix(&text)),
+                .map_or(0, |text| {
+                    if self.unfolded(entry, place) && row::unfolds(&text) {
+                        usize::MAX
+                    } else {
+                        shown_prefix(&text)
+                    }
+                }),
             _ => usize::MAX,
         };
         let current = find

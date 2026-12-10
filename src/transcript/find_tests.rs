@@ -1295,10 +1295,14 @@ fn landing_in_a_long_code_block_in_a_list_shows_it_whole(cx: &mut TestAppContext
 }
 
 /// Matches past the lines a call's details show (its first 40, up to a line
-/// cut at 500 characters) are found: the find bar says they're in the full
-/// output, which opens at the match.
+/// cut at 500 characters) are found. The text unfolds in place to show the
+/// match, and folds again once the find moves on. In an output too long to
+/// unfold, the find bar says the match is in the full output, which opens
+/// at it.
 #[gpui_kit::test]
-fn matches_past_an_outputs_first_lines_are_found_in_the_full_output(cx: &mut TestAppContext) {
+fn matches_past_an_outputs_first_lines_unfold_it_or_are_in_the_full_output(
+    cx: &mut TestAppContext,
+) {
     let feed = Feed::new("main");
     feed.user("Run it.", Source::App, Delivery::Turn);
     feed.turn_started();
@@ -1317,28 +1321,49 @@ fn matches_past_an_outputs_first_lines_are_found_in_the_full_output(cx: &mut Tes
     );
     command(&feed, "cargo check", &long_line);
     command(&feed, "cargo fmt", "error[E0425] early\n");
+    let huge: String = (0..3000)
+        .map(|line| match line {
+            2900 => "line 2900 error[E0277]\n".to_string(),
+            _ => format!("line {line}\n"),
+        })
+        .collect();
+    command(&feed, "cargo doc", &huge);
     feed.turn_ended("1 s", None);
     let (window, view) = open_feed(cx, &feed, View::Full, 900.);
-    for code in ["E0308", "E0599"] {
+    let build = entry(cx, &view, "cargo build");
+    let check = entry(cx, &view, "cargo check");
+    for (code, id) in [("E0308", build), ("E0599", check)] {
         let status = find(cx, window, &view, code);
         assert_eq!(status.total, 1, "{code}");
-        assert!(status.in_full_output, "{code}");
-        // Its row shows the first lines, without the match.
-        let build = entry(cx, &view, "cargo build");
-        let check = entry(cx, &view, "cargo check");
-        for id in [build, check] {
-            assert!(
-                cx.read(|cx| view.read(cx).match_ranges(id, Place::Output))
-                    .is_empty()
-            );
-        }
+        assert!(!status.in_full_output, "{code}");
+        // Its row shows all of it, with the match.
+        assert!(
+            cx.read(|cx| view.read(cx).unfolded(id, Place::Output)),
+            "{code}"
+        );
+        assert_eq!(
+            cx.read(|cx| view.read(cx).match_ranges(id, Place::Output))
+                .len(),
+            1,
+            "{code}"
+        );
     }
-    // One the row shows.
+    // One the row shows: the others fold again.
     let status = find(cx, window, &view, "E0425");
     assert_eq!(status.total, 1);
     assert!(!status.in_full_output);
-    // The full output opens at the match.
-    find(cx, window, &view, "E0308");
+    for id in [build, check] {
+        assert!(!cx.read(|cx| view.read(cx).unfolded(id, Place::Output)));
+    }
+    // Past the 2,500 lines that unfold: the full output opens at the match.
+    let status = find(cx, window, &view, "E0277");
+    assert!(status.in_full_output);
+    let doc = entry(cx, &view, "cargo doc");
+    assert!(!cx.read(|cx| view.read(cx).unfolded(doc, Place::Output)));
+    assert!(
+        cx.read(|cx| view.read(cx).match_ranges(doc, Place::Output))
+            .is_empty()
+    );
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.show_match_in_full(window, cx));
         use gpui_kit::component::WindowExt as _;

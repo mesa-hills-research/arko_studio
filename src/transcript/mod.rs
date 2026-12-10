@@ -43,6 +43,8 @@ mod stream_scroll_tests;
 #[cfg(test)]
 mod tests;
 mod tool;
+#[cfg(test)]
+mod unfold_tests;
 mod wrap;
 #[cfg(test)]
 mod wrap_tests;
@@ -310,6 +312,8 @@ struct EntryUi {
     flipped: bool,
     /// Code blocks shown whole, by block index.
     uncapped: HashSet<usize>,
+    /// The texts of a call's details the reader unfolded in place.
+    unfolded: HashSet<find::Place>,
     /// An edit's diff, made when its details first open.
     diff: Option<Entity<DiffViewState>>,
     /// A user's message, as its row draws it.
@@ -1003,6 +1007,30 @@ impl TranscriptView {
     pub fn set_height_estimates(&mut self, on: bool, cx: &mut Context<Self>) {
         self.estimates = on;
         cx.notify();
+    }
+
+    /// Opens every call's details and unfolds their long texts in place, as
+    /// a reader's clicks would, for measurements and screenshots.
+    #[doc(hidden)]
+    pub fn unfold_every_call(&mut self, cx: &mut Context<Self>) {
+        let calls: Vec<u64> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row.key {
+                RowKey::Call(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        for id in calls {
+            self.set_expanded(id, true, cx);
+            for place in [
+                find::Place::Parameters,
+                find::Place::Code,
+                find::Place::Output,
+            ] {
+                self.unfold(id, place, true, cx);
+            }
+        }
     }
 
     /// Reads the time from `clock` instead of the system's: for tests and
@@ -2209,6 +2237,36 @@ impl TranscriptView {
         }
         self.find_changed(&[], [id], cx);
         cx.notify();
+    }
+
+    /// Unfolds the text of `place` of the call `id` in place (`open`), or
+    /// folds it to its first lines. Its row keeps its top where it is.
+    fn unfold(&mut self, id: u64, place: find::Place, open: bool, cx: &mut Context<Self>) {
+        let ui = self.ui.entry(id).or_default();
+        let changed = if open {
+            ui.unfolded.insert(place)
+        } else {
+            ui.unfolded.remove(&place)
+        };
+        if !changed {
+            return;
+        }
+        if let Some(ix) = self.row_of_details(id) {
+            self.list.remeasure_row(ix);
+            self.list.keep_top(ix, px(0.));
+        }
+        cx.notify();
+    }
+
+    /// The row that shows the call `id`'s details: its own, or its Quiet
+    /// row's.
+    fn row_of_details(&self, id: u64) -> Option<usize> {
+        let first = self.quiet_of.get(&id).copied();
+        self.rows.iter().position(|row| match row.key {
+            RowKey::Call(call) => call == id,
+            RowKey::Group(group) => Some(group) == first || group == id,
+            _ => false,
+        })
     }
 
     fn toggle_code(&mut self, id: u64, block: usize, cx: &mut Context<Self>) {

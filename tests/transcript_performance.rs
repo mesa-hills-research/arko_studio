@@ -671,3 +671,69 @@ fn a_keystroke_beside_a_long_transcript() {
     println!("the transcript drew {drawn} times in 200 keystrokes");
     assert_eq!(drawn, 0);
 }
+
+/// A file of 2,500 lines unfolded in place, coloured in its language, with
+/// lines long enough to wrap: scrolling through it a wheel step a frame,
+/// and redrawing it in place.
+#[test]
+#[ignore = "a measurement: run it in release"]
+fn an_unfolded_2500_line_file() {
+    let mut app = app();
+    let feed = Feed::new("main");
+    say(&feed, "Reading it.");
+    let file: String = (1..=2500)
+        .map(|n| {
+            let indent = "    ".repeat(n % 4);
+            format!(
+                "{n} | {indent}let value_{n} = compute(\"argument\", {n}, &mut state); // {}\n",
+                "note ".repeat(n % 9)
+            )
+        })
+        .collect();
+    call(&feed, "read_file", &[("path", "src/long.rs".into())], &file);
+    let (window, view, _) = open(&mut app, &feed);
+    app.run_until_parked();
+    for _ in 0..4 {
+        frame(&mut app, window);
+        app.run_until_parked();
+    }
+    app.update(|cx| view.update(cx, |view, cx| view.unfold_every_call(cx)));
+    app.run_until_parked();
+    let first = frame(&mut app, window);
+    println!(
+        "the first frame unfolded: {:.1} ms",
+        first.as_secs_f64() * 1000.
+    );
+    let mut settling = Vec::new();
+    for _ in 0..10 {
+        app.run_until_parked();
+        settling.push(frame(&mut app, window));
+    }
+    report("  the frames after it", &settling);
+    let center = point(px(500.), px(450.));
+    let mut steps = Vec::new();
+    for _ in 0..300 {
+        app.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                ScrollWheelEvent {
+                    position: center,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(240.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        app.run_until_parked();
+        steps.push(frame(&mut app, window));
+    }
+    report("scrolling up through it", &steps);
+    let mut still = Vec::new();
+    for _ in 0..100 {
+        app.update_window(window, |_, window, _| window.refresh())
+            .unwrap();
+        still.push(frame(&mut app, window));
+    }
+    report("redrawing it in place", &still);
+}

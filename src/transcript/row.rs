@@ -61,8 +61,17 @@ const REGENERATE_HINT: &str = "Send your last message again";
 pub(super) const CACHE_REFRESHED: &str = "Cache refreshed";
 /// The room, in rem, a line keeps at its right for Regenerate laid over it.
 const REGENERATE_ROOM: f32 = 1.75;
-/// Lines of a call's output shown before "Show all N lines".
+/// Lines of a call's output shown before its door ("… 12 more lines").
 pub(super) const OUTPUT_LINES: usize = 40;
+/// The most lines a call's text unfolds to in place. A longer one opens in
+/// a window of its own, which lays out only the lines in sight.
+pub(super) const UNFOLD_LINES: usize = 2_500;
+/// The line at the end of a text unfolded in place, which folds it, as
+/// Arko says it.
+const FOLD: &str = "↑ show the first lines only";
+/// How far a door stands in, in rem, so its words start where the card's
+/// text does: the card's padding less the button's.
+const DOOR_INSET: f32 = 0.5;
 /// Rows of an edit's diff shown before it scrolls inside.
 const DIFF_ROWS: usize = 24;
 /// The space between the commands of a chain in a command's strip, which
@@ -767,12 +776,22 @@ pub(super) const PREVIEW_LINE_CHARS: usize = 500;
 
 /// The preview of `text`, which is its first [`OUTPUT_LINES`] lines, and
 /// whether it leaves any out. A line over [`PREVIEW_LINE_CHARS`] ends it
-/// cut with "…", so what it leaves out all comes after what it shows.
+/// cut with "…", so what it leaves out all comes after what it shows. A
+/// text of one line more shows whole, since a door never stands for one
+/// line.
 pub(super) fn preview(text: &str) -> (String, bool) {
+    let (shown, whole) = previewed(text);
+    (shown, whole.is_some())
+}
+
+/// [`preview`], with how many lines it shows whole where it leaves some
+/// out.
+fn previewed(text: &str) -> (String, Option<usize>) {
     let mut shown = String::new();
-    for (index, line) in text.lines().enumerate() {
-        if index == OUTPUT_LINES {
-            return (shown, true);
+    let mut lines = text.lines().enumerate().peekable();
+    while let Some((index, line)) = lines.next() {
+        if index == OUTPUT_LINES && lines.peek().is_some() {
+            return (shown, Some(index));
         }
         if index > 0 {
             shown.push('\n');
@@ -780,20 +799,26 @@ pub(super) fn preview(text: &str) -> (String, bool) {
         if let Some((end, _)) = line.char_indices().nth(PREVIEW_LINE_CHARS) {
             shown.push_str(&line[..end]);
             shown.push('…');
-            return (shown, true);
+            return (shown, Some(index));
         }
         shown.push_str(line);
     }
-    (shown, false)
+    (shown, None)
 }
 
-/// What the button that opens a call's whole `text` says, when its preview
-/// leaves some out.
-fn show_all(text: &str) -> Option<String> {
-    preview(text).1.then(|| match text.lines().count() {
-        1 => "Show all".to_string(),
-        total => format!("Show all {total} lines"),
-    })
+/// What the door to a call's whole `text` says when its preview leaves
+/// some out, the lines it doesn't show whole, as Arko says it ("… 12 more
+/// lines").
+fn more_lines(text: &str) -> Option<String> {
+    let whole = previewed(text).1?;
+    let total = text.lines().count();
+    Some(arko::remote::content::more_lines(Some(total - whole)))
+}
+
+/// Whether a call's `text` unfolds in place, as one of [`UNFOLD_LINES`]
+/// lines or fewer does.
+pub(super) fn unfolds(text: &str) -> bool {
+    text.lines().nth(UNFOLD_LINES).is_none()
 }
 
 /// Whether a call's line already says all its parameters do: a one-line
@@ -1127,8 +1152,9 @@ impl TranscriptView {
         parts.extend(whole.map(|whole| mono(whole, width)));
         if let Some(Given::Parameters(parameters)) = &given {
             // Captions over blocks padded 0.5 rem each side.
-            let block = |place: Place, text: &str| {
-                0.75 * rem + soft(place, &preview(text).0, block_width(width, rem), 0)
+            let block = |place: Place, text: &Arc<str>| {
+                let shown = self.shown_part(id, place, text);
+                0.75 * rem + soft(place, &shown, block_width(width, rem), 0)
             };
             parts.push(m.line_xs);
             parts.push(block(Place::Parameters, parameters));
@@ -1140,7 +1166,8 @@ impl TranscriptView {
             }
         } else {
             if let Some(code) = code_run::code(entry) {
-                let (shown, more) = preview(&code);
+                let shown = self.shown_part(id, Place::Code, &code);
+                let more = preview(&code).1;
                 let rows = soft(Place::Code, &shown, code_width(width, rem), 0);
                 parts.push(2. + 0.75 * rem + rows.max(1.25 * rem));
                 if more {
@@ -1173,7 +1200,8 @@ impl TranscriptView {
                     lines.push(soft(Place::Parameters, noted, inside, 0));
                 }
                 if let Some(output) = &output {
-                    lines.push(soft(Place::Output, &preview(output).0, inside, numbers));
+                    let shown = self.shown_part(id, Place::Output, output);
+                    lines.push(soft(Place::Output, &shown, inside, numbers));
                 }
                 0.75 * rem + lines.iter().sum::<f32>() + 0.25 * rem * (lines.len() - 1) as f32
             });
@@ -2714,7 +2742,7 @@ impl TranscriptView {
                     .map(|thumbnails| div().pl(rems(WORDS)).pt_1().child(thumbnails)),
             )
             .when(open, |this| {
-                let held = self.call_details(id, says, whole, !inner, cx);
+                let held = self.call_details(id, says, whole, !inner, view, cx);
                 this.child(if inner {
                     div().pl(rems(WORDS)).pt_1().child(held)
                 } else {
@@ -2789,6 +2817,7 @@ impl TranscriptView {
         says_outcome: bool,
         whole: Option<String>,
         full: bool,
+        view: &Entity<Self>,
         cx: &App,
     ) -> AnyElement {
         use super::find::Place;
@@ -2814,18 +2843,35 @@ impl TranscriptView {
                 .text_color(theme.muted_foreground)
                 .child(whole)
         }));
-        // The first lines of a long text show, and a button opens it all.
-        let door = |text: Arc<str>, key: &'static str, title: String, syntax: Option<Syntax>| {
-            let label = show_all(&text)?;
+        // The first lines of a long text show, and its door unfolds the
+        // rest in place, or opens a window for a text too long for that.
+        // Unfolded, the line at its end folds it again.
+        let door = |text: Arc<str>,
+                    place: Place,
+                    key: &'static str,
+                    title: String,
+                    syntax: Option<Syntax>| {
+            let more = more_lines(&text)?;
+            let in_place = unfolds(&text);
+            let unfolded = in_place && self.unfolded(id, place);
             let title: SharedString = title.into();
+            let view = view.downgrade();
+            // (Its words start where the text's do in the card above.)
             Some(
-                Button::new((key, id))
-                    .ghost()
-                    .xsmall()
-                    .label(label)
-                    .on_click(move |_, window, cx| {
-                        open_output(title.clone(), text.clone(), syntax, window, cx)
-                    }),
+                h_flex().pl(rems(DOOR_INSET)).child(
+                    Button::new((key, id))
+                        .ghost()
+                        .xsmall()
+                        .label(if unfolded { FOLD.to_string() } else { more })
+                        .on_click(move |_, window, cx| {
+                            if in_place {
+                                view.update(cx, |this, cx| this.unfold(id, place, !unfolded, cx))
+                                    .ok();
+                            } else {
+                                open_output(title.clone(), text.clone(), syntax, window, cx)
+                            }
+                        }),
+                ),
             )
         };
         if let Some(Given::Parameters(parameters)) = &given {
@@ -2836,7 +2882,7 @@ impl TranscriptView {
                     .child(text.to_string())
             };
             let block = |text: &Arc<str>, key: &'static str, place: Place| {
-                let (shown, _) = preview(text);
+                let shown = self.shown_part(id, place, text);
                 div()
                     .w_full()
                     .px_2()
@@ -2861,6 +2907,7 @@ impl TranscriptView {
                 .child(block(parameters, "parameters", Place::Parameters))
                 .children(door(
                     parameters.clone(),
+                    Place::Parameters,
                     "all-parameters",
                     format!("Parameters of {line}"),
                     None,
@@ -2870,6 +2917,7 @@ impl TranscriptView {
                         .child(block(&output, "output", Place::Output))
                         .children(door(
                             output,
+                            Place::Output,
                             "all-output",
                             format!("Result of {line}"),
                             None,
@@ -2892,9 +2940,13 @@ impl TranscriptView {
         let code = code_run::code(entry);
         let code_card =
             code.as_ref().map(|code| {
-                let (shown, _) = preview(code);
-                let shown: Arc<str> = shown.into();
-                let syntax = code_run::styles(&shown, &theme.highlight_theme);
+                let shown = self.shown_part(id, Place::Code, code);
+                let source: Arc<str> = if shown.len() == code.len() {
+                    code.clone()
+                } else {
+                    shown.as_ref().into()
+                };
+                let syntax = code_run::styles(&source, &theme.highlight_theme);
                 h_flex()
                     .id(("run-code", id))
                     .test_support()
@@ -2914,7 +2966,7 @@ impl TranscriptView {
                             ("code", id),
                             id,
                             Place::Code,
-                            shown.to_string(),
+                            shown,
                             (within(code_width), 0),
                             Ink::on(theme.foreground, editor),
                             syntax,
@@ -2931,6 +2983,7 @@ impl TranscriptView {
         let code_door = code.clone().and_then(|code| {
             door(
                 code,
+                Place::Code,
                 "all-code",
                 format!("Code of {line}"),
                 syntax_of(entry, Place::Code),
@@ -2963,7 +3016,7 @@ impl TranscriptView {
                             ("detail", id),
                             id,
                             Place::Parameters,
-                            noted.to_string(),
+                            SharedString::from(noted.to_string()),
                             (within(card_width), 0),
                             Ink::on(theme.muted_foreground, editor),
                             Vec::new(),
@@ -2972,7 +3025,7 @@ impl TranscriptView {
                     ))
                 })
                 .when_some(output.clone(), |this, output| {
-                    let (shown, _) = preview(&output);
+                    let shown = self.shown_part(id, Place::Output, &output);
                     let gutters = numbered_gutters(&shown, numbers);
                     // A file's lines in their language, as the file's
                     // extension says it.
@@ -3066,12 +3119,30 @@ impl TranscriptView {
             .children(output.and_then(|output| {
                 door(
                     output,
+                    Place::Output,
                     "all-output",
                     format!("Output of {line}"),
                     syntax_of(entry, Place::Output),
                 )
             }))
             .into_any_element()
+    }
+
+    /// Whether the reader unfolded the text of `place` of the entry `id`.
+    pub(super) fn unfolded(&self, id: u64, place: Place) -> bool {
+        self.ui
+            .get(&id)
+            .is_some_and(|ui| ui.unfolded.contains(&place))
+    }
+
+    /// What of a call's text `text` of `place` shows: all of it where the
+    /// reader unfolded it, else its preview.
+    pub(super) fn shown_part(&self, id: u64, place: Place, text: &Arc<str>) -> SharedString {
+        if self.unfolded(id, place) && unfolds(text) {
+            SharedString::from(text.clone())
+        } else {
+            preview(text).0.into()
+        }
     }
 
     /// The width of a call's details in the row being drawn, and the rem,
@@ -3096,13 +3167,12 @@ impl TranscriptView {
         key: (&'static str, u64),
         id: u64,
         place: Place,
-        text: String,
+        text: SharedString,
         (width, numbers): (Option<f32>, usize),
         ink: Ink,
         styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
         cx: &App,
     ) -> AnyElement {
-        let text = SharedString::from(text);
         let plan = self.plan(id, place, &text, width, numbers, cx);
         self.marked_soft(key, id, place, text, ink, styles, plan, cx)
     }
@@ -3539,7 +3609,10 @@ impl TranscriptView {
             let whole = item
                 .filter(|item| cut && !strip_says_it(item))
                 .map(|item| item.text.trim().to_string());
-            on_rail(self.call_details(first, false, whole, false, cx), theme)
+            on_rail(
+                self.call_details(first, false, whole, false, view, cx),
+                theme,
+            )
         });
         v_flex()
             .w_full()
@@ -3956,7 +4029,7 @@ impl TranscriptView {
                 ("output-text", id),
                 id,
                 Place::Text,
-                item.text.clone(),
+                SharedString::from(item.text.clone()),
                 (width, 0),
                 Ink::new(theme.foreground),
                 Vec::new(),
@@ -4248,6 +4321,10 @@ struct OutputViewer {
     marked: Option<std::ops::Range<usize>>,
     /// Its colours, in order, once they're worked out.
     styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    /// How it's coloured, and the highlighting the colours were worked out
+    /// in, so another theme's colours it again.
+    syntax: Option<Syntax>,
+    coloured_in: Option<Arc<gpui_kit::component::highlighter::HighlightTheme>>,
     _colouring: Option<Task<()>>,
 }
 
@@ -4275,36 +4352,52 @@ impl OutputViewer {
                 offset_in_item: px(0.),
             });
         }
-        // The colours are worked out off the window's thread, and the text
-        // shows plain until they come.
-        let colouring = syntax
-            .filter(|_| text.len() <= COLOURED_BYTES)
-            .map(|syntax| {
-                let (text, theme) = (text.clone(), cx.theme().highlight_theme.clone());
-                let styles = cx.background_spawn(async move {
-                    if syntax.numbers > 0 {
-                        code_run::lines_styles(&text, syntax.numbers, syntax.language, &theme)
-                    } else {
-                        code_run::styles_in(&text, syntax.language, &theme)
-                    }
-                });
-                cx.spawn(async move |this, cx| {
-                    let styles = styles.await;
-                    this.update(cx, |this, cx| {
-                        this.styles = styles;
-                        cx.notify();
-                    })
-                    .ok();
-                })
-            });
-        Self {
+        let mut viewer = Self {
             text,
             lines,
             list,
             marked: at,
             styles: Vec::new(),
-            _colouring: colouring,
+            syntax,
+            coloured_in: None,
+            _colouring: None,
+        };
+        viewer.colour(cx);
+        viewer
+    }
+
+    /// Works its colours out in the theme's highlighting, unless they are
+    /// already. They're worked out off the window's thread, and the text
+    /// keeps the colours it has (plain at first) until they come.
+    fn colour(&mut self, cx: &mut Context<Self>) {
+        let Some(syntax) = self.syntax.filter(|_| self.text.len() <= COLOURED_BYTES) else {
+            return;
+        };
+        let theme = cx.theme().highlight_theme.clone();
+        if self
+            .coloured_in
+            .as_ref()
+            .is_some_and(|coloured| Arc::ptr_eq(coloured, &theme))
+        {
+            return;
         }
+        self.coloured_in = Some(theme.clone());
+        let text = self.text.clone();
+        let styles = cx.background_spawn(async move {
+            if syntax.numbers > 0 {
+                code_run::lines_styles(&text, syntax.numbers, syntax.language, &theme)
+            } else {
+                code_run::styles_in(&text, syntax.language, &theme)
+            }
+        });
+        self._colouring = Some(cx.spawn(async move |this, cx| {
+            let styles = styles.await;
+            this.update(cx, |this, cx| {
+                this.styles = styles;
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// The colours of `line` of the text, from its start.
@@ -4335,12 +4428,15 @@ impl OutputViewer {
 
 impl Render for OutputViewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.colour(cx);
         let theme = cx.theme();
         let viewer = cx.entity().downgrade();
         v_flex()
             .gap_2()
             .child(
                 div()
+                    .id("output-lines")
+                    .test_support()
                     .h(rems(28.))
                     .w_full()
                     .rounded(theme.radius)
@@ -4372,7 +4468,8 @@ impl Render for OutputViewer {
                                         ..at.end.min(range.end) - range.start
                                 });
                             let styles = viewer.line_styles(range.clone());
-                            let text = match marked {
+                            // (The line it opened at stays selectable.)
+                            let styles = match marked {
                                 Some(marked) if line.get(marked.clone()).is_some() => {
                                     let (_, strong) = super::find::match_colors(cx);
                                     let hit = HighlightStyle {
@@ -4383,17 +4480,15 @@ impl Render for OutputViewer {
                                         super::find::around(styles, &[(marked.clone(), hit)]);
                                     styles.push((marked, hit));
                                     styles.sort_by_key(|(range, _)| range.start);
-                                    StyledText::new(line)
-                                        .with_highlights(styles)
-                                        .into_any_element()
+                                    styles
                                 }
-                                _ if styles.is_empty() => {
-                                    SelectableText::new(("output-line", ix as u64), line)
-                                        .into_any_element()
-                                }
-                                _ => SelectableText::new(("output-line", ix as u64), line)
-                                    .highlights(styles)
-                                    .into_any_element(),
+                                _ => styles,
+                            };
+                            let text = SelectableText::new(("output-line", ix as u64), line);
+                            let text = if styles.is_empty() {
+                                text
+                            } else {
+                                text.highlights(styles)
                             };
                             div().px_2().child(text).into_any_element()
                         })
@@ -4745,8 +4840,8 @@ mod tests {
     use super::super::find::shown_prefix;
     use super::{
         AgentFilter, CACHE_REFRESHED, Lucide, OutputViewer, PREVIEW_LINE_CHARS, REGENERATE_HINT,
-        apply_diff_patch, code_lines, duration, edit_diff, longest_code, message_label,
-        notice_icon, preview, show_all, user_tags,
+        apply_diff_patch, code_lines, duration, edit_diff, longest_code, message_label, more_lines,
+        notice_icon, preview, unfolds, user_tags,
     };
     use arko::remote::{Delivery, Item, Kind, Level, Source};
     use gpui_kit::AppContext as _;
@@ -4824,6 +4919,74 @@ mod tests {
         assert!(cx.read(|cx| viewer.read(cx).styles.is_empty()));
     }
 
+    /// Show all colours its text again in a theme switched to while it's
+    /// open, and the line it opened at, a match marked on it, stays
+    /// selectable.
+    #[gpui_kit::test]
+    fn the_output_dialog_follows_the_theme_and_keeps_its_found_line_selectable(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::component::ActiveTheme as _;
+        use gpui_kit::test::TestWindowExt as _;
+        super::super::tests::start(cx);
+        let code = super::Syntax {
+            language: "javascript",
+            numbers: 0,
+        };
+        let text: Arc<str> = "const a = 1;\nreturn a;".into();
+        let options = gpui_kit::WindowOptions {
+            window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                origin: gpui_kit::Point::default(),
+                size: gpui_kit::size(gpui_kit::px(800.), gpui_kit::px(600.)),
+            })),
+            ..Default::default()
+        };
+        let (window, viewer) = cx
+            .update(|cx| {
+                gpui_kit::open_window(options, cx, |_, cx| {
+                    cx.new(|cx| OutputViewer::new(text, Some(13..19), Some(code), cx))
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let colours = |cx: &mut gpui_kit::TestAppContext| {
+            cx.read(|cx| {
+                let viewer = viewer.read(cx);
+                let coloured = viewer.coloured_in.clone().unwrap();
+                (
+                    Arc::ptr_eq(&coloured, &cx.theme().highlight_theme),
+                    viewer.styles.clone(),
+                )
+            })
+        };
+        let (current, light) = colours(cx);
+        assert!(current && !light.is_empty());
+        cx.update(|cx| {
+            crate::prefs::update(cx, |prefs| {
+                prefs.appearance.theme_mode = crate::prefs::ThemeMode::Dark
+            })
+        });
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        let (current, dark) = colours(cx);
+        assert!(current);
+        assert_ne!(light, dark);
+        // A drag across both lines selects the one with the match too.
+        let selected = cx
+            .update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let list = window.find("output-lines").bounds();
+                let from = list.origin + gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.));
+                let to = list.origin + gpui_kit::point(gpui_kit::px(300.), gpui_kit::px(36.));
+                window.drag(from, to, cx);
+                gpui_kit::base::TextSelection::selected_text(window, cx)
+            })
+            .unwrap();
+        assert!(selected.contains("return a"), "{selected:?}");
+    }
+
     #[test]
     fn an_edits_diff_is_numbered_from_the_line_it_changed() {
         let mut item = Item::new(Kind::Call, "edit src/a.rs");
@@ -4875,24 +5038,44 @@ mod tests {
         let many: String = (0..100).map(|n| format!("line {n}\n")).collect();
         let (shown, more) = preview(&many);
         assert_eq!((shown.lines().count(), more), (40, true));
-        assert_eq!(show_all(&many).as_deref(), Some("Show all 100 lines"));
+        assert_eq!(more_lines(&many).as_deref(), Some("… 60 more lines"));
+        // One line more shows whole: a door never stands for one line.
+        let one_more: String = (0..41).map(|n| format!("line {n}\n")).collect();
+        assert_eq!(preview(&one_more), (one_more.trim_end().to_string(), false));
+        assert_eq!(&one_more[..shown_prefix(&one_more)], one_more);
+        let two_more: String = (0..42).map(|n| format!("line {n}\n")).collect();
+        assert_eq!(more_lines(&two_more).as_deref(), Some("… 2 more lines"));
+        let thousands: String = (0..1300).map(|n| format!("line {n}\n")).collect();
+        assert_eq!(
+            more_lines(&thousands).as_deref(),
+            Some("… 1,260 more lines")
+        );
+    }
+
+    /// A text unfolds in place up to 2,500 lines.
+    #[test]
+    fn a_text_unfolds_in_place_up_to_2500_lines() {
+        let lines = |count: usize| -> String { (0..count).map(|n| format!("{n}\n")).collect() };
+        assert!(unfolds(&lines(2_500)));
+        assert!(unfolds(lines(2_500).trim_end()));
+        assert!(!unfolds(&lines(2_501)));
     }
 
     /// A long line ends the preview at its cut, so the lines after it stay
-    /// behind Show all with the rest of the line, and the find counts as
+    /// behind the door with the rest of the line, and the find counts as
     /// shown just what the preview shows.
     #[test]
-    fn a_cut_line_ends_the_preview_and_show_all_opens_the_rest() {
+    fn a_cut_line_ends_the_preview_and_its_door_opens_the_rest() {
         let first = format!("{}tail.", "x".repeat(PREVIEW_LINE_CHARS));
         let text = format!("{first}\n\nSecond paragraph.");
         let (shown, more) = preview(&text);
         assert_eq!(shown, format!("{}…", "x".repeat(PREVIEW_LINE_CHARS)));
         assert!(more);
-        assert_eq!(show_all(&text).as_deref(), Some("Show all 3 lines"));
+        assert_eq!(more_lines(&text).as_deref(), Some("… 3 more lines"));
         assert_eq!(&text[..shown_prefix(&text)], shown.trim_end_matches('…'));
-        assert_eq!(show_all(&first).as_deref(), Some("Show all"));
+        assert_eq!(more_lines(&first).as_deref(), Some("… 1 more line"));
         assert_eq!(preview("a\nb"), ("a\nb".to_string(), false));
-        assert_eq!(show_all("a\nb"), None);
+        assert_eq!(more_lines("a\nb"), None);
     }
 
     #[test]
