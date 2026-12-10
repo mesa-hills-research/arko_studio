@@ -79,6 +79,58 @@ fn image(id: u64) -> ImageRef {
     }
 }
 
+/// A code run of the main agent's whose code and calls are `words` long.
+fn code_run(feed: &Feed, words: &str) {
+    use arko_agents::{AgentEvent, NestedCallOutcome};
+    use std::collections::HashMap;
+    let id = uuid::Uuid::new_v4();
+    let map = |value: serde_json::Value| -> HashMap<String, serde_json::Value> {
+        value.as_object().unwrap().clone().into_iter().collect()
+    };
+    let code = format!(
+        "// {words}\nconst text = await tools.read_file({{ path: \"src/a.rs\" }});\nawait tools.read_file({{ path: \"src/{}.rs\" }});\nreturn text.length;",
+        "missing".repeat(6)
+    );
+    let send = |agent_event| feed.event(&event("main", agent_event), None);
+    send(AgentEvent::ToolCallFormatted {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        parameters: map(serde_json::json!({ "code": code, "purpose": "measure a file" })),
+    });
+    let missing = format!("src/{}.rs", "missing".repeat(6));
+    for (path, outcome, output) in [
+        (
+            "src/a.rs",
+            NestedCallOutcome::Finished,
+            "1 | fn a() {}\n".to_string(),
+        ),
+        (missing.as_str(), NestedCallOutcome::Failed, words.repeat(2)),
+    ] {
+        let call = uuid::Uuid::new_v4();
+        send(AgentEvent::NestedToolCallStarted {
+            outer_tool_call_id: id,
+            tool_call_id: call,
+            tool_name: "read_file".into(),
+            parameters_bytes: path.len(),
+            parameters: map(serde_json::json!({ "path": path })),
+        });
+        send(AgentEvent::NestedToolCallFinished {
+            outer_tool_call_id: id,
+            tool_call_id: call,
+            tool_name: "read_file".into(),
+            outcome,
+            output_bytes: output.len(),
+            output,
+        });
+    }
+    send(AgentEvent::ToolResult {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        output: "12".into(),
+        receipt: None,
+    });
+}
+
 /// A transcript with a row of every kind, and prose and code of many
 /// lengths.
 pub(super) fn every_kind(feed: &Feed) {
@@ -186,6 +238,9 @@ pub(super) fn every_kind(feed: &Feed) {
         ),
         None,
     );
+    // A code run, with a line of code that wraps, a call of its code that
+    // went well and one that failed, and its result.
+    code_run(feed, words);
     // A thought that stays closed, on its line.
     think(feed, "A short thought.");
     feed.notice(Level::Warn, "rate limited, retrying in 2 s (attempt 1)");

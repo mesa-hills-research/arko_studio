@@ -6673,3 +6673,324 @@ fn transcript_question_card_dark() {
         &question_card_window(ThemeMode::Dark),
     );
 }
+
+/// Code runs (`run_code`) in each state a run's row can be in: done with
+/// code longer than a few lines, a failed call the code threw at, a refused
+/// call the code went on after, stopped while a call ran, and running.
+/// Each row open, its code highlighted, then what the calls of its code
+/// did and its result.
+mod code_runs {
+    use super::*;
+    use arko_agents::{AgentEvent, NestedCallOutcome};
+    use arko_workflows::WorkflowEvent;
+    use serde_json::{Value, json};
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    fn ev(event: AgentEvent) -> WorkflowEvent {
+        WorkflowEvent {
+            timestamp: chrono::Utc::now(),
+            workflow_run_id: Uuid::nil(),
+            agent_name: "main".into(),
+            agent_run_id: Uuid::nil(),
+            event,
+        }
+    }
+
+    /// A call of the code, and how it ended (none while it runs).
+    type Nested<'a> = (&'a str, Value, Option<(NestedCallOutcome, &'a str)>);
+
+    fn params(value: Value) -> HashMap<String, Value> {
+        value.as_object().unwrap().clone().into_iter().collect()
+    }
+
+    fn run(
+        feed: &arko::remote::Feed,
+        purpose: &str,
+        code: &str,
+        calls: &[Nested],
+        result: Result<Option<&str>, &str>,
+    ) -> Uuid {
+        let id = Uuid::new_v4();
+        feed.event(
+            &ev(AgentEvent::ToolCallFormatted {
+                tool_call_id: id,
+                tool_name: "run_code".into(),
+                parameters: params(json!({ "code": code, "purpose": purpose })),
+            }),
+            None,
+        );
+        for (tool, parameters, ended) in calls {
+            let call = Uuid::new_v4();
+            feed.event(
+                &ev(AgentEvent::NestedToolCallStarted {
+                    outer_tool_call_id: id,
+                    tool_call_id: call,
+                    tool_name: (*tool).into(),
+                    parameters_bytes: parameters.to_string().len(),
+                    parameters: params(parameters.clone()),
+                }),
+                None,
+            );
+            if let Some((outcome, output)) = ended {
+                feed.event(
+                    &ev(AgentEvent::NestedToolCallFinished {
+                        outer_tool_call_id: id,
+                        tool_call_id: call,
+                        tool_name: (*tool).into(),
+                        outcome: *outcome,
+                        output: output.to_string(),
+                        output_bytes: output.len(),
+                    }),
+                    None,
+                );
+            }
+        }
+        match result {
+            Ok(Some(result)) => feed.event(
+                &ev(AgentEvent::ToolResult {
+                    tool_call_id: id,
+                    tool_name: "run_code".into(),
+                    output: result.into(),
+                    receipt: None,
+                }),
+                None,
+            ),
+            Err(why) => feed.event(
+                &ev(AgentEvent::ErrorEncountered {
+                    error_message: why.into(),
+                    requires_approval_to_retry: false,
+                    tool_call_id: Some(id),
+                    error_kind: None,
+                }),
+                None,
+            ),
+            Ok(None) => {}
+        }
+        id
+    }
+
+    fn feed() -> arko::remote::Feed {
+        use arko::remote::{Delivery, Feed, Source};
+        let feed = Feed::new("main");
+        feed.user(
+            "Count the TODO comments, rename the setting, clean up, build and test.",
+            Source::App,
+            Delivery::Turn,
+        );
+        feed.turn_started();
+        let ok = |text: &'static str| Some((NestedCallOutcome::Finished, text));
+        // Done, its code longer than a preview.
+        run(
+            &feed,
+            "count TODO comments per crate",
+            "const crates = [\"arko_agents\", \"arko_ai\", \"arko_index\"];\nconst hits = [];\nfor (const name of crates) {\n  const listed = await tools.list_files({ directory: `crates/${name}/src` });\n  const paths = listed\n    .split(\"\\n\")\n    .map((line) => line.trim())\n    .filter((line) => line.endsWith(\".rs\"));\n  let count = 0;\n  for (const path of paths) {\n    const text = await tools.read_file({ path: `crates/${name}/src/${path}` });\n    count += (text.match(/TODO/g) ?? []).length;\n  }\n  if (count) {\n    hits.push(`${count} ${name}`);\n  }\n}\n// Most first.\nhits.sort((a, b) => parseInt(b) - parseInt(a));\nreturn hits.join(\"\\n\");",
+            &[
+                (
+                    "list_files",
+                    json!({"directory": "crates"}),
+                    ok("crates/\n  arko_agents/\n  arko_ai/\n  arko_index/"),
+                ),
+                (
+                    "read_file",
+                    json!({"path": "crates/arko_agents/src/runtime/loop.rs"}),
+                    ok("1 | // TODO\n2 | fn main() {}\n"),
+                ),
+                (
+                    "read_file",
+                    json!({"path": "crates/arko_ai/src/model.rs"}),
+                    ok("1 | // TODO\n2 | fn main() {}\n"),
+                ),
+                (
+                    "read_file",
+                    json!({"path": "crates/arko_index/src/lib.rs"}),
+                    ok("1 | // TODO\n2 | fn main() {}\n"),
+                ),
+            ],
+            Ok(Some("31 arko_agents\n12 arko_ai\n4 arko_index")),
+        );
+        // A call of its code failed, and the code threw.
+        run(
+            &feed,
+            "rename the setting in every crate",
+            "for (const path of [\"crates/arko_ai/src/config.rs\", \"crates/arko_ui/src/config.rs\"]) {\n  const text = await tools.read_file({ path });\n  await tools.write_file({ path, content: text.replaceAll(\"keep_warm\", \"warm\") });\n}",
+            &[
+                (
+                    "read_file",
+                    json!({"path": "crates/arko_ai/src/config.rs"}),
+                    ok("1 | keep_warm = true\n2 | \n"),
+                ),
+                (
+                    "write_file",
+                    json!({"path": "crates/arko_ai/src/config.rs", "content": "warm = true\n"}),
+                    ok("Wrote 1 line."),
+                ),
+                (
+                    "read_file",
+                    json!({"path": "crates/arko_ui/src/config.rs"}),
+                    Some((
+                        NestedCallOutcome::Failed,
+                        "No such file or directory (os error 2)",
+                    )),
+                ),
+            ],
+            Err(
+                "The code threw on line 2, at a call of read_file that failed: No such file or directory (os error 2)\nBefore it ended, the code wrote 1 file.",
+            ),
+        );
+        // A call of its code was refused, and the code went on.
+        run(
+            &feed,
+            "clean the build folders",
+            "for (const name of [\"target\", \"web/dist\"]) {\n  try {\n    await tools.shell({ command: `rm -rf ${name}` });\n  } catch (error) {\n    console.log(`${name}: ${error.message}`);\n  }\n}\nreturn \"Done.\";",
+            &[
+                (
+                    "shell",
+                    json!({"command": "rm -rf target"}),
+                    Some((NestedCallOutcome::Refused, "The command guard refused it.")),
+                ),
+                (
+                    "shell",
+                    json!({"command": "rm -rf web/dist"}),
+                    ok("exit code 0, 0.1 s\n"),
+                ),
+            ],
+            Ok(Some(
+                "target: refused (The command guard refused it.)\nDone.",
+            )),
+        );
+        // A stop ended it while a call of its code ran.
+        let stopped = run(
+            &feed,
+            "build each crate",
+            "for (const name of [\"arko_ai\", \"arko_agents\"]) {\n  await tools.shell({ command: `cargo build -p ${name}` });\n}",
+            &[
+                (
+                    "shell",
+                    json!({"command": "cargo build -p arko_ai"}),
+                    ok("exit code 0, 41.2 s\n"),
+                ),
+                (
+                    "shell",
+                    json!({"command": "cargo build -p arko_agents"}),
+                    Some((NestedCallOutcome::Stopped, "")),
+                ),
+            ],
+            Ok(None),
+        );
+        feed.event(
+            &ev(AgentEvent::ToolRejected {
+                tool_call_id: stopped,
+                tool_name: "run_code".into(),
+                reason: Some("The task was cancelled while this call was running, so the call was stopped before it finished.".into()),
+            }),
+            None,
+        );
+        // Still running a call.
+        run(
+            &feed,
+            "run each crate's tests",
+            "for (const name of [\"arko_ai\", \"arko_agents\", \"arko_index\"]) {\n  await tools.shell({ command: `cargo test -p ${name}` });\n}",
+            &[
+                (
+                    "shell",
+                    json!({"command": "cargo test -p arko_index"}),
+                    ok("exit code 0, 2.0 s\ntest result: ok. 3 passed"),
+                ),
+                (
+                    "shell",
+                    json!({"command": "cargo test -p arko_agents"}),
+                    ok("exit code 0, 9.0 s\ntest result: ok. 40 passed"),
+                ),
+                ("shell", json!({"command": "cargo test -p arko_ai"}), None),
+            ],
+            Ok(None),
+        );
+        feed
+    }
+
+    fn window(view: prefs::TranscriptView, mode: ThemeMode, width: f32, height: f32) -> Screenshot {
+        use arko_studio::transcript::{AgentFilter, TranscriptView};
+        use gpui_kit::AppContext as _;
+        let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+        let mut settings = Prefs::default();
+        settings.appearance.theme_mode = mode;
+        settings.appearance.motion = Motion::Off;
+        let quiet = view == prefs::TranscriptView::Quiet;
+        settings.view = view;
+        let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+        let startup = Startup::for_tests(backend)
+            .with_prefs(settings)
+            .with_fonts(fonts::bundled());
+        app.update(|cx| arko_studio::init(startup, cx));
+        let feed = feed();
+        let items = feed.subscribe().0.items;
+        let calls: Vec<u64> = items
+            .iter()
+            .filter(|item| item.kind == arko::remote::Kind::Call)
+            .map(|item| item.id)
+            .collect();
+        let now = chrono::Utc::now().timestamp_millis() + 12_000;
+        let window = app
+            .open_window_with(size(px(width), px(height)), 1., |options, cx| {
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| {
+                        let mut view = TranscriptView::new(&feed, AgentFilter::Main, window, cx);
+                        view.set_clock(move || now, cx);
+                        for item in calls {
+                            if quiet {
+                                view.set_row_open(item, true, cx);
+                            } else {
+                                view.set_expanded(item, true, cx);
+                            }
+                        }
+                        view
+                    })
+                })
+                .map(|(window, _)| window)
+            })
+            .unwrap();
+        app.capture(window).unwrap()
+    }
+
+    #[test]
+    fn transcript_code_runs_full_light() {
+        goldens().assert(
+            "transcript-code-runs-full-light",
+            &window(prefs::TranscriptView::Full, ThemeMode::Light, 900., 1800.),
+        );
+    }
+
+    #[test]
+    fn transcript_code_runs_full_dark() {
+        goldens().assert(
+            "transcript-code-runs-full-dark",
+            &window(prefs::TranscriptView::Full, ThemeMode::Dark, 900., 1800.),
+        );
+    }
+
+    #[test]
+    fn transcript_code_runs_quiet_light() {
+        goldens().assert(
+            "transcript-code-runs-quiet-light",
+            &window(prefs::TranscriptView::Quiet, ThemeMode::Light, 900., 1650.),
+        );
+    }
+
+    #[test]
+    fn transcript_code_runs_quiet_dark() {
+        goldens().assert(
+            "transcript-code-runs-quiet-dark",
+            &window(prefs::TranscriptView::Quiet, ThemeMode::Dark, 900., 1650.),
+        );
+    }
+
+    /// A code line and a failed call's line wrap.
+    #[test]
+    fn transcript_code_runs_narrow_light() {
+        goldens().assert(
+            "transcript-code-runs-narrow-light",
+            &window(prefs::TranscriptView::Full, ThemeMode::Light, 520., 1980.),
+        );
+    }
+}

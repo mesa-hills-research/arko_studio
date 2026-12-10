@@ -46,6 +46,8 @@ pub(crate) enum Place {
     Source(usize),
     /// A call's parameters, as its details show them (all of them).
     Parameters,
+    /// A code run's code, as its block shows it (all of it).
+    Code,
     /// A call's output, as its details show them (all of it).
     Output,
     /// An entry's Markdown before its rows are ready: its source.
@@ -833,6 +835,9 @@ impl TranscriptView {
                 if let Some(parameters) = row::shown_given(item).map(|given| given.text().clone()) {
                     texts.push((Place::Parameters, parameters.to_string()));
                 }
+                if let Some(code) = super::code_run::code(entry) {
+                    texts.push((Place::Code, code.to_string()));
+                }
                 if let Some(output) = row::shown_output(entry, says_outcome) {
                     texts.push((Place::Output, output.to_string()));
                 }
@@ -857,6 +862,7 @@ impl TranscriptView {
         let entry = self.model.entry(found.entry)?;
         match found.place {
             Place::Parameters => row::shown_given(&entry.item).map(|given| given.text().clone()),
+            Place::Code => super::code_run::code(entry),
             Place::Output => row::shown_output(entry, self.says_outcome(found.entry)),
             _ => None,
         }
@@ -878,6 +884,7 @@ impl TranscriptView {
             .unwrap_or_default();
         let title = match found.place {
             Place::Parameters => format!("Parameters of {line}"),
+            Place::Code => format!("Code of {line}"),
             _ => format!("Output of {line}"),
         };
         row::open_output_at(title.into(), text, Some(found.range), window, cx);
@@ -1035,7 +1042,7 @@ impl TranscriptView {
             needs.push(Opening::Group(first));
         }
         match (entry.item.kind, found.place) {
-            (Kind::Thinking, _) | (Kind::Call, Place::Parameters | Place::Output) => {
+            (Kind::Thinking, _) | (Kind::Call, Place::Parameters | Place::Code | Place::Output) => {
                 needs.push(Opening::Entry(found.entry))
             }
             _ => {}
@@ -1409,13 +1416,14 @@ impl TranscriptView {
             return Vec::new();
         };
         let shown = match place {
-            Place::Parameters | Place::Output => self
+            Place::Parameters | Place::Code | Place::Output => self
                 .model
                 .entry(entry)
                 .and_then(|item| match place {
                     Place::Parameters => {
                         row::shown_given(&item.item).map(|given| given.text().clone())
                     }
+                    Place::Code => super::code_run::code(item),
                     _ => row::shown_output(item, self.says_outcome(entry)),
                 })
                 .map_or(0, |text| shown_prefix(&text)),
@@ -1488,6 +1496,44 @@ impl TranscriptView {
             })
             .collect();
         let has_found = !found.is_empty();
+        highlights.extend(found);
+        highlights.sort_by_key(|(range, _)| range.start);
+        let selectable = self.selectable(id, entry, place, text);
+        if highlights.is_empty() {
+            return selectable.into_any_element();
+        }
+        let selectable = selectable.highlights(highlights);
+        if !has_found {
+            return selectable.into_any_element();
+        }
+        self.found(entry, place, selectable)
+    }
+
+    /// [`Self::marked`], over the colours `syntax` of code, which a match
+    /// covers where it falls.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn marked_code(
+        &self,
+        id: impl Into<ElementId>,
+        entry: u64,
+        place: Place,
+        text: impl Into<SharedString>,
+        ink: Ink,
+        syntax: Vec<(Range<usize>, HighlightStyle)>,
+        cx: &App,
+    ) -> AnyElement {
+        let text = text.into();
+        let found = self.highlights(entry, place, &text, ink, cx);
+        let has_found = !found.is_empty();
+        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = syntax
+            .into_iter()
+            .filter(|(range, _)| {
+                text.get(range.clone()).is_some()
+                    && !found
+                        .iter()
+                        .any(|(hit, _)| hit.start < range.end && range.start < hit.end)
+            })
+            .collect();
         highlights.extend(found);
         highlights.sort_by_key(|(range, _)| range.start);
         let selectable = self.selectable(id, entry, place, text);

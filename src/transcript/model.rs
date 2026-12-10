@@ -17,8 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use arko::remote::{
-    Activity, CallStatus, Delivery, ENDED_JOBS, Item, JobSummary, Kind, Level, Snapshot, Update,
-    WorkerState, WorkerSummary, quiet,
+    Activity, CallStatus, ContentKind, Delivery, ENDED_JOBS, Item, JobSummary, Kind, Level,
+    Snapshot, Update, WorkerState, WorkerSummary, quiet,
 };
 use gpui_kit::SharedString;
 
@@ -94,6 +94,9 @@ fn kept_size(item: &Item) -> usize {
 pub(crate) struct Entry {
     pub item: Item,
     pub result: Option<Item>,
+    /// A code run's code, the block Arko sends as the run starts, which its
+    /// result follows.
+    pub code: Option<Item>,
 }
 
 /// What updates changed, for the drawn side to follow.
@@ -367,7 +370,11 @@ impl Model {
                 // Another conversation: what came before was the last one's.
                 self.cut = Some(item.id);
                 self.entries.clear();
-                self.entries.push(Entry { item, result: None });
+                self.entries.push(Entry {
+                    item,
+                    result: None,
+                    code: None,
+                });
                 changes.reset = true;
             }
             return false;
@@ -379,7 +386,12 @@ impl Model {
             if let Some(call) = item.call
                 && let Ok(ix) = self.position(call)
             {
-                self.entries[ix].result = Some(item);
+                let entry = &mut self.entries[ix];
+                if item.content == Some(ContentKind::Code) {
+                    entry.code = Some(item);
+                } else {
+                    entry.result = Some(item);
+                }
                 changes.changed.push(call);
                 return kept;
             }
@@ -393,7 +405,14 @@ impl Model {
                 changes.changed.push(id);
             }
             Err(ix) => {
-                self.entries.insert(ix, Entry { item, result: None });
+                self.entries.insert(
+                    ix,
+                    Entry {
+                        item,
+                        result: None,
+                        code: None,
+                    },
+                );
                 changes.added.push(id);
             }
         }
@@ -404,8 +423,11 @@ impl Model {
     /// [`KEPT_OUTPUTS`] bytes: the latest stay, and the older calls keep
     /// their lines.
     fn keep_outputs_within_budget(&mut self) {
-        let size =
-            |entry: &Entry| kept_size(&entry.item) + entry.result.as_ref().map_or(0, kept_size);
+        let size = |entry: &Entry| {
+            kept_size(&entry.item)
+                + entry.result.as_ref().map_or(0, kept_size)
+                + entry.code.as_ref().map_or(0, kept_size)
+        };
         let mut total: usize = self.entries.iter().map(size).sum();
         for entry in &mut self.entries {
             if total <= KEPT_OUTPUTS {
@@ -415,7 +437,7 @@ impl Model {
             entry.item.parameters = None;
             entry.item.output = None;
             entry.item.whole = None;
-            if let Some(result) = &mut entry.result {
+            for result in [&mut entry.result, &mut entry.code].into_iter().flatten() {
                 result.parameters = None;
                 result.output = None;
                 result.whole = None;

@@ -1,0 +1,258 @@
+//! Code runs (`run_code`) in the transcript: the code stays beside the
+//! result, what the calls of the code did shows under it, in Full and in
+//! Quiet, and find reaches the code.
+
+use std::collections::HashMap;
+
+use arko::remote::{CallLine, CallStatus, Calls, Delivery, Feed, Source};
+use arko_agents::{AgentEvent, NestedCallOutcome};
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, TestAppContext};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::code_run::{self, QuietLine};
+use super::find::Place;
+use super::tests::{event, open, settle, start};
+use super::{AgentFilter, TranscriptView};
+use crate::prefs::{self, TranscriptView as View};
+
+fn parameters(value: Value) -> HashMap<String, Value> {
+    value.as_object().unwrap().clone().into_iter().collect()
+}
+
+/// A call of the code, and how it ended (none while it runs).
+type Nested = (
+    &'static str,
+    Value,
+    Option<(NestedCallOutcome, &'static str)>,
+);
+
+/// Sends `feed` a run of `code` for `purpose` as the main agent's, the calls
+/// its code made and its result, if it has one yet.
+fn run(feed: &Feed, purpose: &str, code: &str, calls: &[Nested], result: Option<&str>) {
+    let send = |event_: AgentEvent| feed.event(&event("main", event_), None);
+    let id = Uuid::new_v4();
+    send(AgentEvent::ToolCallFormatted {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        parameters: parameters(json!({ "code": code, "purpose": purpose })),
+    });
+    for (tool, args, ended) in calls {
+        let call = Uuid::new_v4();
+        send(AgentEvent::NestedToolCallStarted {
+            outer_tool_call_id: id,
+            tool_call_id: call,
+            tool_name: (*tool).into(),
+            parameters_bytes: args.to_string().len(),
+            parameters: parameters(args.clone()),
+        });
+        if let Some((outcome, output)) = ended {
+            send(AgentEvent::NestedToolCallFinished {
+                outer_tool_call_id: id,
+                tool_call_id: call,
+                tool_name: (*tool).into(),
+                outcome: *outcome,
+                output: output.to_string(),
+                output_bytes: output.len(),
+            });
+        }
+    }
+    if let Some(result) = result {
+        send(AgentEvent::ToolResult {
+            tool_call_id: id,
+            tool_name: arko::code_mode::RUN_CODE.into(),
+            output: result.into(),
+            receipt: None,
+        });
+    }
+}
+
+const CODE: &str = "const listed = await tools.list_files({ directory: \"src\" });\nconst text = await tools.read_file({ path: \"src/a.rs\" });\nreturn (text.match(/TODO/g) ?? []).length;";
+
+/// A turn with a run that read a file and listed a folder, then returned.
+fn feed() -> Feed {
+    let feed = Feed::new("main");
+    feed.user("Count the TODO comments.", Source::App, Delivery::Turn);
+    feed.turn_started();
+    let ok = |text| Some((NestedCallOutcome::Finished, text));
+    run(
+        &feed,
+        "count TODO comments",
+        CODE,
+        &[
+            (
+                "list_files",
+                json!({ "directory": "src" }),
+                ok("src/\n  a.rs"),
+            ),
+            (
+                "read_file",
+                json!({ "path": "src/a.rs" }),
+                ok("1 | // TODO\n"),
+            ),
+        ],
+        Some("1"),
+    );
+    feed
+}
+
+fn shows(window: AnyWindowHandle, cx: &mut TestAppContext, id: (&'static str, u64)) -> bool {
+    let id = ElementId::from(id);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+    .unwrap()
+}
+
+/// The ID of the run's call.
+fn run_call(view: &Entity<TranscriptView>, cx: &mut TestAppContext) -> u64 {
+    cx.read(|cx| {
+        view.read(cx)
+            .model
+            .entries()
+            .iter()
+            .find(|entry| entry.item.tool.as_deref() == Some(arko::code_mode::RUN_CODE))
+            .map(|entry| entry.item.id)
+            .unwrap()
+    })
+}
+
+/// The run's code stays once its result comes, and its row opens to both,
+/// with what the calls of its code did between them.
+#[gpui_kit::test]
+fn a_code_run_keeps_its_code_beside_its_result(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
+    let feed = feed();
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 900.);
+    let id = run_call(&view, cx);
+    let (code, result) = cx.read(|cx| {
+        let entry = view.read(cx).model.entry(id).unwrap().clone();
+        (
+            code_run::code(&entry),
+            entry.result.map(|result| result.text),
+        )
+    });
+    assert_eq!(code.as_deref(), Some(CODE));
+    assert_eq!(result.as_deref(), Some("1"));
+    assert!(!shows(window, cx, ("run-code", id)));
+    view.update(cx, |view, cx| view.set_expanded(id, true, cx));
+    settle(cx, window);
+    assert!(shows(window, cx, ("run-code", id)));
+    assert!(shows(window, cx, ("run-calls", id)));
+    assert!(shows(window, cx, ("code-copy", id)));
+}
+
+/// In Quiet, the run opens to its code and what its calls did in a line.
+#[gpui_kit::test]
+fn a_quiet_code_run_opens_to_its_code_and_what_its_calls_did(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Quiet));
+    let feed = feed();
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 900.);
+    let id = run_call(&view, cx);
+    view.update(cx, |view, cx| view.set_row_open(id, true, cx));
+    settle(cx, window);
+    assert!(shows(window, cx, ("run-code", id)));
+    assert!(shows(window, cx, ("run-calls", id)));
+}
+
+/// Find reaches a run's code, and its row opens to show the match.
+#[gpui_kit::test]
+fn find_reaches_a_code_runs_code(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
+    let feed = feed();
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 900.);
+    let id = run_call(&view, cx);
+    let status = view.update(cx, |view, cx| view.find("list_files", cx));
+    settle(cx, window);
+    assert_eq!(status.total, 1);
+    assert_eq!(
+        cx.read(|cx| view.read(cx).match_ranges(id, Place::Code))
+            .len(),
+        1
+    );
+    assert!(shows(window, cx, ("run-code", id)));
+}
+
+fn line(text: &str, status: CallStatus, failed: &str) -> CallLine {
+    CallLine {
+        text: text.into(),
+        path: None,
+        status,
+        outcome: String::new(),
+        failed: failed.into(),
+    }
+}
+
+/// Quiet says what the calls that went well did where the first of them
+/// ended, and each call that failed or was refused in a line of its own,
+/// in the order they came, as Arko's terminal and page do.
+#[test]
+fn quiet_says_what_the_calls_did_in_the_order_they_came() {
+    let said = |calls: &Calls| -> Vec<String> {
+        code_run::quiet_lines(calls)
+            .into_iter()
+            .map(|line| match line {
+                QuietLine::Summary(summary) => format!("summary {summary}"),
+                QuietLine::Failed(failed) => format!("failed {failed}"),
+            })
+            .collect()
+    };
+    // A refused call before the first that went well comes first.
+    let refused_first = Calls {
+        count: 2,
+        summary: "Ran 1 command".into(),
+        lines: vec![
+            line(
+                "$ rm -rf target",
+                CallStatus::Failed,
+                "Couldn’t run rm -rf target · refused",
+            ),
+            line("$ rm -rf web/dist", CallStatus::Ok, ""),
+        ],
+        ..Calls::default()
+    };
+    assert_eq!(
+        said(&refused_first),
+        [
+            "failed Couldn’t run rm -rf target · refused",
+            "summary Ran 1 command"
+        ]
+    );
+    // A failed call after those that went well comes after.
+    let failed_last = Calls {
+        count: 3,
+        summary: "Read 1 file and wrote 1 file".into(),
+        lines: vec![
+            line("read a.rs", CallStatus::Ok, ""),
+            line("write a.rs", CallStatus::Ok, ""),
+            line(
+                "read b.rs",
+                CallStatus::Failed,
+                "Couldn’t read b.rs · No such file",
+            ),
+        ],
+        ..Calls::default()
+    };
+    assert_eq!(
+        said(&failed_last),
+        [
+            "summary Read 1 file and wrote 1 file",
+            "failed Couldn’t read b.rs · No such file"
+        ]
+    );
+    // With none that went well yet, the summary waits at the end, and an
+    // empty one shows nothing.
+    let running = Calls {
+        count: 1,
+        lines: vec![line("$ cargo test", CallStatus::Running, "")],
+        ..Calls::default()
+    };
+    assert!(said(&running).is_empty());
+    assert!(!code_run::calls_show(&running, false));
+    assert!(code_run::calls_show(&running, true));
+}

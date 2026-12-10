@@ -28,6 +28,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::code_run;
 use super::find::{Ink, Place, QuestionPart};
 use crate::figures::plural;
 use crate::fonts::CodeFont as _;
@@ -712,6 +713,7 @@ pub(super) fn opens(entry: &super::model::Entry, says_outcome: bool) -> bool {
     shown_given(&entry.item).is_some()
         || shown_output(entry, says_outcome).is_some()
         || shows_diff(entry)
+        || code_run::code(entry).is_some()
 }
 
 /// The patch an `apply_diff` call applied (sessions saved before
@@ -1026,7 +1028,7 @@ impl TranscriptView {
             if opens(entry, says) || cut {
                 let whole = cut && !strip_says_it(&entry.item);
                 let whole = whole.then(|| entry.item.text.trim());
-                height += self.details_height(entry, says, whole, inside, m, cx);
+                height += self.details_height(entry, says, whole, !inner, inside, m, cx);
             }
         }
         height
@@ -1062,7 +1064,7 @@ impl TranscriptView {
         {
             let whole = cut && !strip_says_it(&entry.item);
             let whole = whole.then(|| entry.item.text.trim());
-            height += self.details_height(entry, false, whole, inside, m, cx);
+            height += self.details_height(entry, false, whole, false, inside, m, cx);
         }
         height
     }
@@ -1075,6 +1077,7 @@ impl TranscriptView {
         entry: &super::model::Entry,
         says_outcome: bool,
         whole: Option<&str>,
+        full: bool,
         width: f32,
         m: &Metrics,
         cx: &App,
@@ -1104,6 +1107,20 @@ impl TranscriptView {
                 parts.extend(door(output));
             }
         } else {
+            if let Some(code) = code_run::code(entry) {
+                // Inside its frame and padding, beside the copy button.
+                let text = width - 2. - 1.5 * rem - 0.5 * rem - 1.25 * rem;
+                let (shown, more) = preview(&code);
+                parts.push(2. + 0.75 * rem + mono(&shown, text).max(1.25 * rem));
+                if more {
+                    parts.push(1.25 * rem);
+                }
+                if let Some(calls) =
+                    code_run::calls(item).filter(|calls| code_run::calls_show(calls, full))
+                {
+                    parts.push(self.run_calls_height(calls, full, width, m));
+                }
+            }
             if let Some(diff) = self.ui.get(&item.id).and_then(|ui| ui.diff.clone()) {
                 let rows = diff.read(cx).row_count().clamp(1, DIFF_ROWS);
                 parts.push(f32::from(DiffView::row_height(cx)) * rows as f32 + 2.);
@@ -1147,6 +1164,47 @@ impl TranscriptView {
         }
         // The space above them, and the gaps between them.
         0.25 * rem + parts.iter().sum::<f32>() + 0.25 * rem * parts.len().saturating_sub(1) as f32
+    }
+
+    /// The height of what a code run's calls did ([`Self::run_calls`]), in
+    /// `width`: a line each, but a failed call's whole.
+    fn run_calls_height(
+        &self,
+        calls: &arko::remote::Calls,
+        full: bool,
+        width: f32,
+        m: &Metrics,
+    ) -> f32 {
+        let advance = m.mono.advance();
+        let gap = AFTER * m.rem;
+        let wrapped = |text: &str, width: f32| {
+            m.mono
+                .text_lines(&super::height::hard_lines(text), width)
+                .max(1.)
+                * m.line_mono
+        };
+        if full {
+            calls
+                .lines
+                .iter()
+                .map(|line| match code_run::after(line) {
+                    (Some(false), outcome) => {
+                        // After the dot, and the ✗ between its words and why.
+                        let text = format!("{} · ✗ {outcome}", line.text);
+                        wrapped(&text, width - advance - gap)
+                    }
+                    _ => m.line_mono,
+                })
+                .sum()
+        } else {
+            code_run::quiet_lines(calls)
+                .into_iter()
+                .map(|line| match line {
+                    code_run::QuietLine::Summary(_) => m.line_mono,
+                    code_run::QuietLine::Failed(failed) => wrapped(failed, width - advance - gap),
+                })
+                .sum()
+        }
     }
 
     fn notice_height(&self, id: u64, column: f32, m: &Metrics) -> f32 {
@@ -2608,7 +2666,7 @@ impl TranscriptView {
                     .map(|thumbnails| div().pl(rems(WORDS)).pt_1().child(thumbnails)),
             )
             .when(open, |this| {
-                let held = self.call_details(id, says, whole, cx);
+                let held = self.call_details(id, says, whole, !inner, cx);
                 this.child(if inner {
                     div().pl(rems(WORDS)).pt_1().child(held)
                 } else {
@@ -2682,6 +2740,7 @@ impl TranscriptView {
         id: u64,
         says_outcome: bool,
         whole: Option<String>,
+        full: bool,
         cx: &App,
     ) -> AnyElement {
         use super::find::Place;
@@ -2768,6 +2827,55 @@ impl TranscriptView {
             detail => (None, detail),
         };
         let editor = theme.editor_background();
+        // A code run's code, on the editor's surface in a frame, as a
+        // command's block is, highlighted, with its first lines and a copy
+        // of all of it. Then what the calls of its code did.
+        let code = code_run::code(entry);
+        let code_card = code.as_ref().map(|code| {
+            let (shown, _) = preview(code);
+            let shown: Arc<str> = shown.into();
+            let syntax = code_run::styles(&shown, &theme.highlight_theme);
+            h_flex()
+                .id(("run-code", id))
+                .test_support()
+                .w_full()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(editor)
+                .code_font(theme)
+                .text_size(theme.mono_font_size)
+                .child(div().flex_1().min_w_0().text_color(theme.foreground).child(
+                    self.marked_code(
+                        ("code", id),
+                        id,
+                        Place::Code,
+                        shown.to_string(),
+                        Ink::on(theme.foreground, editor),
+                        syntax,
+                        cx,
+                    ),
+                ))
+                .child(
+                    Clipboard::new(("code-copy", id))
+                        .xsmall()
+                        .value(code.to_string())
+                        .tooltip("Copy the code"),
+                )
+        });
+        let code_door = code
+            .clone()
+            .and_then(|code| door(code, "all-code", format!("Code of {line}")));
+        let run_calls = code
+            .is_some()
+            .then(|| code_run::calls(item))
+            .flatten()
+            .filter(|calls| code_run::calls_show(calls, full))
+            .map(|calls| self.run_calls(id, calls, full, cx));
         let body = (noted.is_some() || output.is_some()).then(|| {
             let (numbers, muted) = output_look(entry);
             let ink = if muted {
@@ -2857,11 +2965,112 @@ impl TranscriptView {
                 .child(DiffView::new(&diff).max_rows(DIFF_ROWS))
         });
         details
+            .children(code_card)
+            .children(code_door)
+            .children(run_calls)
             .children(framed)
             .children(card)
             .children(
                 output.and_then(|output| door(output, "all-output", format!("Output of {line}"))),
             )
+            .into_any_element()
+    }
+
+    /// What the calls of a code run's code did, muted, under its code. In
+    /// Full (`full`), each call's line with ✓ or ✗ and its outcome, or "…"
+    /// while it runs, cut to one line, but a failed one whole. Otherwise one
+    /// line of what those that went well did and a line with ✗ at its right
+    /// for each that failed, in the order they came.
+    fn run_calls(&self, id: u64, calls: &arko::remote::Calls, full: bool, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let lines: Vec<AnyElement> = if full {
+            // Each line after a dot, its words a column in, so a failed
+            // call's whole line wraps under its words.
+            let size = f32::from(theme.mono_font_size);
+            let advance = self
+                .metrics
+                .as_ref()
+                .map_or(size * 0.6, |m| m.mono.advance());
+            let mark_style = |color: Hsla| HighlightStyle {
+                color: Some(color),
+                ..HighlightStyle::default()
+            };
+            calls
+                .lines
+                .iter()
+                .enumerate()
+                .map(|(ix, line)| {
+                    let (mark, outcome) = code_run::after(line);
+                    let text = match mark {
+                        Some(ok) => {
+                            let mark = if ok { "✓" } else { "✗" };
+                            format!("{} · {mark} {outcome}", line.text)
+                        }
+                        None => format!("{} {outcome}", line.text),
+                    };
+                    let text = text.trim_end().to_string();
+                    let at = line.text.len() + " · ".len();
+                    let words = match mark {
+                        Some(ok) => {
+                            let mark = if ok { "✓" } else { "✗" };
+                            let color = if ok { theme.success } else { theme.danger };
+                            StyledText::new(text)
+                                .with_highlights([(at..at + mark.len(), mark_style(color))])
+                        }
+                        None => StyledText::new(text),
+                    };
+                    let failed = mark == Some(false);
+                    h_flex()
+                        .id(("run-call", ix))
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .child(div().flex_none().w(px(2. * advance)).child("·"))
+                        .child(if failed {
+                            div().flex_1().min_w_0().child(words)
+                        } else {
+                            cut(div().flex_1()).child(words)
+                        })
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            code_run::quiet_lines(calls)
+                .into_iter()
+                .enumerate()
+                .map(|(ix, line)| match line {
+                    code_run::QuietLine::Summary(summary) => div()
+                        .id(("run-summary", ix))
+                        .w_full()
+                        .truncate()
+                        .child(summary.to_string())
+                        .into_any_element(),
+                    code_run::QuietLine::Failed(failed) => h_flex()
+                        .id(("run-failed", ix))
+                        .w_full()
+                        .items_start()
+                        .gap(rems(AFTER))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(theme.foreground)
+                                .child(failed.to_string()),
+                        )
+                        .child(div().flex_none().text_color(theme.danger).child("✗"))
+                        .into_any_element(),
+                })
+                .collect()
+        };
+        v_flex()
+            .id(("run-calls", id))
+            .test_support()
+            .w_full()
+            .code_font(theme)
+            .text_size(theme.mono_font_size)
+            .text_color(muted)
+            .children(lines)
             .into_any_element()
     }
 
@@ -3140,7 +3349,7 @@ impl TranscriptView {
             let whole = item
                 .filter(|item| cut && !strip_says_it(item))
                 .map(|item| item.text.trim().to_string());
-            on_rail(self.call_details(first, false, whole, cx), theme)
+            on_rail(self.call_details(first, false, whole, false, cx), theme)
         });
         v_flex()
             .w_full()

@@ -13,6 +13,9 @@
 //! Mount it with [`TranscriptView::cached`], so that what happens around it
 //! (a keystroke in the composer) doesn't draw it again.
 
+mod code_run;
+#[cfg(test)]
+mod code_run_tests;
 #[cfg(test)]
 mod feed_design_tests;
 mod find;
@@ -1500,7 +1503,7 @@ impl TranscriptView {
     fn run_handles(&mut self, row: Row, cx: &mut Context<Self>) {
         let key = row.key;
         use find::Place;
-        let mut places = [None, None];
+        let mut places = [None, None, None];
         match key {
             RowKey::User(_) | RowKey::Notice(_) | RowKey::Output(_) => {
                 places[0] = Some(Place::Text);
@@ -1512,13 +1515,21 @@ impl TranscriptView {
             } => places[0] = Some(Place::Source(block)),
             // A call's details, while they show.
             RowKey::Call(_) if self.row_expanded(row) == Some(true) => {
-                places = [Some(Place::Parameters), Some(Place::Output)];
+                places = [
+                    Some(Place::Parameters),
+                    Some(Place::Code),
+                    Some(Place::Output),
+                ];
             }
             RowKey::Group(first)
                 if self.row_expanded(row) == Some(true)
                     && self.quiet.get(&first).is_some_and(|row| !row.merged) =>
             {
-                places = [Some(Place::Parameters), Some(Place::Output)];
+                places = [
+                    Some(Place::Parameters),
+                    Some(Place::Code),
+                    Some(Place::Output),
+                ];
             }
             RowKey::Question(_) => {}
             _ => return,
@@ -2669,7 +2680,8 @@ impl TranscriptView {
         use find::Place;
         let part = match place {
             Place::Parameters => 1,
-            Place::Output => 2,
+            Place::Code => 2,
+            Place::Output => 3,
             // A card's questions, in order (an agent asks a few at a time),
             // each with what became of it, then their answers in the bubble
             // under it.
