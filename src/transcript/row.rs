@@ -1118,7 +1118,7 @@ impl TranscriptView {
                 if let Some(calls) =
                     code_run::calls(item).filter(|calls| code_run::calls_show(calls, full))
                 {
-                    parts.push(self.run_calls_height(calls, full, width, m));
+                    parts.push(self.run_calls_height(item.id, calls, full, width, m));
                 }
             }
             if let Some(diff) = self.ui.get(&item.id).and_then(|ui| ui.diff.clone()) {
@@ -1170,6 +1170,7 @@ impl TranscriptView {
     /// `width`: a line each, but a failed call's whole.
     fn run_calls_height(
         &self,
+        id: u64,
         calls: &arko::remote::Calls,
         full: bool,
         width: f32,
@@ -1184,16 +1185,26 @@ impl TranscriptView {
                 * m.line_mono
         };
         if full {
+            // As [`Self::run_calls`] fits them, a line Find landed in whole
+            // where its fit leaves the match out.
+            let (text, ranges) = code_run::calls_text(calls, full);
+            let current = self.current_in(id, Place::Calls);
+            let room = self.calls_room(m);
             calls
                 .lines
                 .iter()
-                .map(|line| match code_run::after(line) {
-                    (Some(false), outcome) => {
-                        // After the dot, and the ✗ between its words and why.
-                        let text = format!("{} · ✗ {outcome}", line.text);
-                        wrapped(&text, width - advance - gap)
+                .enumerate()
+                .map(|(n, line)| {
+                    let range = &ranges[n];
+                    let landed = current.as_ref().and_then(|current| {
+                        (range.start <= current.start && current.end <= range.end)
+                            .then(|| current.start - range.start..current.end - range.start)
+                    });
+                    match code_run::shown_line(line, room, landed) {
+                        // After the dot's column.
+                        (_, true) => wrapped(&text[range.clone()], width - 2. * advance),
+                        _ => m.line_mono,
                     }
-                    _ => m.line_mono,
                 })
                 .sum()
         } else {
@@ -1205,6 +1216,15 @@ impl TranscriptView {
                 })
                 .sum()
         }
+    }
+
+    /// The characters a call's line under a code run's code has, after its
+    /// dot.
+    fn calls_room(&self, m: &Metrics) -> usize {
+        let advance = m.mono.advance();
+        self.line_room(true).map_or(usize::MAX, |(room, _)| {
+            ((room - 2. * advance) / advance).floor().max(1.) as usize
+        })
     }
 
     fn notice_height(&self, id: u64, column: f32, m: &Metrics) -> f32 {
@@ -3063,21 +3083,30 @@ impl TranscriptView {
                     cx,
                 )
             };
+        // Where Find landed in the lines, if it did.
+        let current = self.current_in(id, Place::Calls);
         let lines: Vec<AnyElement> = if full {
             // Each line after a dot, its words a column in, so a failed
             // call's whole line wraps under its words. The others fit to
             // the room on the rail.
-            let room = self.line_room(true).map_or(usize::MAX, |(room, _)| {
-                ((room - 2. * advance) / advance).floor().max(1.) as usize
-            });
+            let room = self
+                .metrics
+                .as_ref()
+                .map_or(usize::MAX, |m| self.calls_room(m));
             calls
                 .lines
                 .iter()
                 .enumerate()
                 .map(|(n, line)| {
                     let (mark, _) = code_run::after(line);
-                    let failed = mark == Some(false);
-                    let fitted = code_run::fit(line, room);
+                    // A line Find landed in shows whole, where its fit
+                    // would leave the match out, and wraps.
+                    let landed = current.as_ref().and_then(|current| {
+                        let range = &ranges[n];
+                        (range.start <= current.start && current.end <= range.end)
+                            .then(|| current.start - range.start..current.end - range.start)
+                    });
+                    let (fitted, failed) = code_run::shown_line(line, room, landed);
                     let styles = mark
                         .map(|ok| {
                             let glyph = if ok { "✓" } else { "✗" };

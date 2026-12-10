@@ -348,11 +348,15 @@ impl Fitted {
     }
 }
 
-/// The Full line of a call of the code, fitted to `room` characters, as
-/// Arko fits it: what follows its words keeps its mark and gives way first,
-/// then a file's folders a whole folder at a time ("read …/a.rs · ✓"),
-/// keeping its name. Beyond that the row cuts the end.
+/// The Full line of a call of the code, fitted to `room` characters by
+/// Arko's own rules ([`quiet::file_fit`], [`quiet::fit`]). Its mark (✓, or
+/// "…" while it runs) always shows. A file's line keeps its name, its
+/// folders giving way a whole folder at a time ("read …/a.rs · ✓"), and
+/// its outcome's words show only beside the name whole. Another line cuts
+/// its words where a word ends, keeping a few before its outcome's words
+/// give way. A failed call's line stays whole, to wrap.
 pub(super) fn fit(line: &CallLine, room: usize) -> Fitted {
+    use arko::remote::quiet;
     let (mark, outcome) = after(line);
     let words = line.text.as_str();
     let full = match mark {
@@ -366,49 +370,115 @@ pub(super) fn fit(line: &CallLine, room: usize) -> Fitted {
     if chars(&full) <= room || mark == Some(false) {
         return Fitted::whole(&full);
     }
-    // What stays of what follows the words: the mark, or "…" while it runs.
-    let kept_after = match mark {
+    // What never gives way after the words, and the outcome's words.
+    let fixed = match mark {
         Some(_) => words.len()..words.len() + " · ✓".len(),
         None => words.len()..full.len(),
     };
-    let after_chars = chars(&full[kept_after.clone()]);
+    let outcome = fixed.end..full.len();
+    let (fixed_width, outcome_width) = (chars(&full[fixed.clone()]), chars(&full[outcome.clone()]));
+    // Each character of `text` as a cluster one column wide.
+    let clusters =
+        |text: &str| -> Vec<(String, usize)> { text.chars().map(|c| (c.to_string(), 1)).collect() };
+    // The first `count` characters of `text`, from `at` in the line.
+    let byte_of = |text: &str, count: usize| {
+        text.char_indices()
+            .nth(count)
+            .map_or(text.len(), |(at, _)| at)
+    };
     let mut fitted = Fitted {
         text: String::new(),
         parts: Vec::new(),
     };
-    let finish = |mut fitted: Fitted| {
-        fitted.push(&full, kept_after.clone());
-        fitted
-    };
-    if chars(words) + after_chars <= room {
-        fitted.push(&full, 0..words.len());
-        return finish(fitted);
-    }
-    let Some((start, end)) = line.path.filter(|(start, end)| {
-        start < end && *end <= words.len() && words.is_char_boundary(*start)
-    }) else {
-        fitted.push(&full, 0..words.len());
-        return finish(fitted);
-    };
-    // The folders, by where each starts after a "/".
-    let path = &words[start..end];
-    let name_at = path.rfind('/').map_or(start, |slash| start + slash + 1);
-    let mut cut_to = start;
-    loop {
-        let ellipsis = if cut_to > start { 2 } else { 0 };
-        let shown = chars(&words[..start]) + ellipsis + chars(&words[cut_to..]) + after_chars;
-        if shown <= room || cut_to >= name_at {
-            break;
+    let file = line.path.filter(|(start, end)| {
+        start < end
+            && *end <= words.len()
+            && words.is_char_boundary(*start)
+            && words.is_char_boundary(*end)
+    });
+    let shows_outcome = match file {
+        Some((start, end)) => {
+            let name_at = words[start..end]
+                .rfind('/')
+                .map_or(start, |slash| start + slash + 1);
+            let (lead, folders, name) =
+                (&words[..start], &words[start..name_at], &words[name_at..]);
+            let fit = quiet::file_fit(
+                chars(lead) + fixed_width,
+                outcome_width,
+                chars(folders),
+                chars(name),
+                chars("…/"),
+                room,
+            );
+            fitted.push(&full, 0..start);
+            if fit.folders >= chars(folders) {
+                fitted.push(&full, start..name_at);
+            } else {
+                let from = quiet::folders_from(
+                    &clusters(folders),
+                    fit.folders.saturating_sub(chars("…/")),
+                );
+                fitted.text.push_str("…/");
+                fitted.push(&full, start + byte_of(folders, from)..name_at);
+            }
+            if fit.name >= chars(name) {
+                fitted.push(&full, name_at..words.len());
+            } else {
+                let kept = quiet::cut_at_word(
+                    &clusters(name),
+                    fit.name.saturating_sub(1),
+                    quiet::WORDS_KEEP,
+                );
+                fitted.push(&full, name_at..name_at + byte_of(name, kept));
+                fitted.text.push('…');
+            }
+            fit.outcome
         }
-        cut_to = match words[cut_to..name_at].find('/') {
-            Some(slash) => cut_to + slash + 1,
-            None => name_at,
-        };
+        None => {
+            let parts: Vec<quiet::Part> = (outcome_width > 0)
+                .then_some(quiet::Part {
+                    width: outcome_width,
+                    keep: quiet::WORDS_KEEP,
+                })
+                .into_iter()
+                .collect();
+            let fit = quiet::fit(chars(words), fixed_width, &parts, room);
+            if fit.words >= chars(words) {
+                fitted.push(&full, 0..words.len());
+            } else {
+                let kept = quiet::cut_at_word(
+                    &clusters(words),
+                    fit.words.saturating_sub(1),
+                    quiet::WORDS_KEEP,
+                );
+                fitted.push(&full, 0..byte_of(words, kept));
+                fitted.text.push('…');
+            }
+            fit.parts > 0
+        }
+    };
+    fitted.push(&full, fixed);
+    if shows_outcome {
+        fitted.push(&full, outcome);
     }
-    fitted.push(&full, 0..start);
-    if cut_to > start {
-        fitted.text.push_str("…/");
+    fitted
+}
+
+/// A call's Full line as it shows in `room` characters ([`fit`]), and
+/// whether it wraps whole: a failed call's does, and so does one Find
+/// landed in (`landed`, in the line) where its fit would leave the match
+/// out.
+pub(super) fn shown_line(
+    line: &CallLine,
+    room: usize,
+    landed: Option<Range<usize>>,
+) -> (Fitted, bool) {
+    let fitted = fit(line, room);
+    let failed = after(line).0 == Some(false);
+    if !failed && landed.is_some_and(|landed| fitted.shown(landed).is_empty()) {
+        let whole = fit(line, usize::MAX);
+        return (whole, true);
     }
-    fitted.push(&full, cut_to..words.len());
-    finish(fitted)
+    (fitted, failed)
 }

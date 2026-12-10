@@ -383,11 +383,16 @@ fn a_calls_line_keeps_its_mark_and_its_files_name() {
     };
     let shown = |room| code_run::fit(&line, room).text;
     assert_eq!(shown(80), format!("{text} · ✓ 2 lines"));
-    assert_eq!(shown(text.chars().count() + 4), format!("{text} · ✓"));
-    assert_eq!(shown(38), "read …/queries/keep_this.rs · ✓");
-    assert_eq!(shown(20), "read …/keep_this.rs · ✓");
+    // The folders give way before the outcome's words do.
+    let full = format!("{text} · ✓ 2 lines").chars().count();
+    assert_eq!(
+        shown(full - 1),
+        "read …/generated/languages/queries/keep_this.rs · ✓ 2 lines"
+    );
+    assert_eq!(shown(31), "read …/keep_this.rs · ✓ 2 lines");
+    assert_eq!(shown(23), "read …/keep_this.rs · ✓");
     // Each part shows where it was in the line.
-    let fitted = code_run::fit(&line, 20);
+    let fitted = code_run::fit(&line, 23);
     let name = text.find("keep_this").unwrap();
     let name_shown = "read …/".len().."read …/keep_this".len();
     assert_eq!(
@@ -395,13 +400,27 @@ fn a_calls_line_keeps_its_mark_and_its_files_name() {
         vec![name_shown]
     );
     assert!(fitted.shown(5..9).is_empty(), "the folders it left out");
+    // A line of no file keeps its mark, its words cut at a word's end.
+    let command = CallLine {
+        text: "$ cargo test --workspace --all-features".into(),
+        path: None,
+        status: CallStatus::Ok,
+        outcome: "12 passed".into(),
+        failed: String::new(),
+    };
+    assert_eq!(
+        code_run::fit(&command, 30).text,
+        "$ cargo test… · ✓ 12 passed"
+    );
+    // Its outcome's words give way once the words would keep too few.
+    assert_eq!(code_run::fit(&command, 20).text, "$ cargo test… · ✓");
     // A call that runs keeps its "…", and a failed one stays whole to wrap.
     let running = CallLine {
         status: CallStatus::Running,
         outcome: String::new(),
         ..line.clone()
     };
-    assert_eq!(code_run::fit(&running, 20).text, "read …/keep_this.rs …");
+    assert_eq!(code_run::fit(&running, 21).text, "read …/keep_this.rs …");
     let failed = CallLine {
         status: CallStatus::Failed,
         outcome: "No such file".into(),
@@ -460,4 +479,30 @@ fn find_reaches_what_a_runs_calls_did(cx: &mut TestAppContext) {
     let status = view.update(cx, |view, cx| view.find("Read 1 file", cx));
     settle(cx, window);
     assert_eq!(status.total, 1);
+}
+
+/// Where Find landed in a call's line that its fit leaves out (a folder),
+/// the line shows whole, wrapped, so the match shows.
+#[test]
+fn a_line_find_landed_in_shows_the_match() {
+    let path = format!("needle_folder/{}leaf.rs", "middle/".repeat(13));
+    let text = format!("read {path}");
+    let line = CallLine {
+        text: text.clone(),
+        path: Some((5, text.len())),
+        status: CallStatus::Ok,
+        outcome: "1 line".into(),
+        failed: String::new(),
+    };
+    let (fitted, wraps) = code_run::shown_line(&line, 40, None);
+    assert!(!wraps);
+    assert!(!fitted.text.contains("needle"), "{}", fitted.text);
+    let needle = text.find("needle").unwrap();
+    let (fitted, wraps) = code_run::shown_line(&line, 40, Some(needle..needle + 6));
+    assert!(wraps);
+    assert_eq!(fitted.text, format!("{text} · ✓ 1 line"));
+    // A match the fit shows leaves it as it is.
+    let leaf = text.find("leaf").unwrap();
+    let (_, wraps) = code_run::shown_line(&line, 40, Some(leaf..leaf + 4));
+    assert!(!wraps);
 }

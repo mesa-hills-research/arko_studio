@@ -1558,6 +1558,16 @@ impl TranscriptView {
         self.found(entry, place, selectable)
     }
 
+    /// Where in `place` of the entry `entry` the current match is, when it
+    /// is there.
+    pub(super) fn current_in(&self, entry: u64, place: Place) -> Option<Range<usize>> {
+        self.find
+            .as_ref()?
+            .current
+            .filter(|key| key.entry == entry && key.place == place)?;
+        self.current_match().map(|found| found.range)
+    }
+
     /// The line `line` of `place`'s text `text` as `fitted` shows it,
     /// selectable on its own as line `n` of its row's details, with the
     /// matches in it and `styles` (in `fitted`'s text) painted on it.
