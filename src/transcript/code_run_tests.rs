@@ -315,6 +315,16 @@ fn a_running_code_runs_row_says_how_it_runs_where_there_is_room(cx: &mut TestApp
 fn a_files_lines_are_highlighted_past_their_numbers(cx: &mut TestAppContext) {
     start(cx);
     assert_eq!(code_run::language_of("RS"), Some("rust"));
+    // As the kit names its languages, a file name too.
+    for (name, language) in [
+        ("Makefile", "make"),
+        ("jsonl", "json"),
+        ("patch", "diff"),
+        ("ksh", "bash"),
+        ("xhtml", "html"),
+    ] {
+        assert_eq!(code_run::language_of(name), Some(language), "{name}");
+    }
     assert_eq!(code_run::language_of("unknown"), None);
     let shown = " 9  fn a() {}\n10  let x = 1;\n[Lines 9-10 of 10.]";
     let styles = cx.read(|cx| {
@@ -338,4 +348,22 @@ fn a_files_lines_are_highlighted_past_their_numbers(cx: &mut TestAppContext) {
     let let_at = shown.find("let").unwrap();
     assert!(styles.iter().any(|(range, _)| range.start == fn_at));
     assert!(styles.iter().any(|(range, _)| range.start == let_at));
+}
+
+/// Colours follow the theme itself, so a theme edited and loaded again
+/// under its name colours the code anew.
+#[test]
+fn code_takes_the_colours_of_the_theme_it_is_drawn_in() {
+    use gpui_kit::component::highlighter::HighlightTheme;
+    use std::sync::Arc;
+    let code: Arc<str> = "const a = 1; // one".into();
+    let light = HighlightTheme::default_light();
+    let edited = Arc::new(HighlightTheme {
+        name: light.name.clone(),
+        ..(*HighlightTheme::default_dark()).clone()
+    });
+    let before = code_run::styles(&code, &light);
+    assert!(!before.is_empty());
+    assert_ne!(code_run::styles(&code, &edited), before);
+    assert_eq!(code_run::styles(&code, &light), before);
 }

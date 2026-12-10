@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arko::remote::{CallLine, CallStatus, Calls, Item};
 use gpui_kit::base::input::HighlightStyleResolver as _;
 use gpui_kit::component::Rope;
-use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
+use gpui_kit::component::highlighter::{HighlightTheme, Language, SyntaxHighlighter};
 use gpui_kit::{HighlightStyle, SharedString};
 
 use super::model::Entry;
@@ -84,18 +84,23 @@ pub(super) fn after(line: &CallLine) -> (Option<bool>, String) {
 /// The colours of a code in a theme, in ranges that don't overlap.
 type Styles = Arc<Vec<(Range<usize>, HighlightStyle)>>;
 
-/// A code by its language, its text and the theme's name.
-type CodeKey = (&'static str, Arc<str>, String);
+/// A code by its language, its text and the theme, which is the theme
+/// itself, not its name, since a theme edited and loaded again keeps it.
+type CodeKey = (&'static str, Arc<str>, usize);
 
 thread_local! {
-    /// The colours of the codes drawn lately.
-    static KEPT: RefCell<HashMap<CodeKey, Styles>> = RefCell::new(HashMap::new());
+    /// The colours of the codes drawn lately, each with its theme, which
+    /// keeps the theme's address its own while they're kept.
+    static KEPT: RefCell<HashMap<CodeKey, (Arc<HighlightTheme>, Styles)>> =
+        RefCell::new(HashMap::new());
 }
 
 /// The colours of `code` in `language` in `theme`, kept for the next frame.
-fn kept_styles(code: &Arc<str>, language: &'static str, theme: &HighlightTheme) -> Styles {
-    let key = (language, code.clone(), theme.name.clone());
-    if let Some(styles) = KEPT.with(|kept| kept.borrow().get(&key).cloned()) {
+fn kept_styles(code: &Arc<str>, language: &'static str, theme: &Arc<HighlightTheme>) -> Styles {
+    let key = (language, code.clone(), Arc::as_ptr(theme) as usize);
+    if let Some(styles) =
+        KEPT.with(|kept| kept.borrow().get(&key).map(|(_, styles)| styles.clone()))
+    {
         return styles;
     }
     let mut highlighter = SyntaxHighlighter::new(language);
@@ -107,7 +112,7 @@ fn kept_styles(code: &Arc<str>, language: &'static str, theme: &HighlightTheme) 
         if kept.len() >= KEPT_CODES {
             kept.clear();
         }
-        kept.insert(key, styles.clone());
+        kept.insert(key, (theme.clone(), styles.clone()));
     });
     styles
 }
@@ -177,7 +182,7 @@ fn resolve(
 /// overlap.
 pub(super) fn styles(
     code: &Arc<str>,
-    theme: &HighlightTheme,
+    theme: &Arc<HighlightTheme>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     styles_in(code, LANGUAGE, theme)
 }
@@ -185,51 +190,16 @@ pub(super) fn styles(
 /// The language the kit highlights a file whose name ends in `extension`
 /// in ("rs", as Arko gives a file's lines), if it has one.
 pub(super) fn language_of(extension: &str) -> Option<&'static str> {
-    let extension = extension.to_ascii_lowercase();
-    let language = KNOWN
-        .iter()
-        .find(|(_, extensions)| extensions.contains(&extension.as_str()))
-        .map(|(language, _)| *language)?;
-    gpui_kit::component::highlighter::LanguageRegistry::singleton()
-        .language(language)
-        .is_some()
-        .then_some(language)
+    let language = Language::from_str(&extension.to_ascii_lowercase());
+    (language != Language::Plain).then(|| language.name())
 }
-
-/// The languages a file's lines are highlighted in, by their extensions.
-const KNOWN: &[(&str, &[&str])] = &[
-    ("rust", &["rs"]),
-    ("python", &["py", "pyi"]),
-    ("javascript", &["js", "jsx", "mjs", "cjs"]),
-    ("typescript", &["ts", "mts", "cts"]),
-    ("tsx", &["tsx"]),
-    ("json", &["json", "jsonc", "json5"]),
-    ("toml", &["toml"]),
-    ("yaml", &["yaml", "yml"]),
-    ("bash", &["sh", "bash", "zsh"]),
-    ("c", &["c", "h"]),
-    ("cpp", &["cpp", "cc", "cxx", "hpp", "hh", "hxx"]),
-    ("csharp", &["cs"]),
-    ("go", &["go"]),
-    ("java", &["java"]),
-    ("kotlin", &["kt", "kts"]),
-    ("swift", &["swift"]),
-    ("ruby", &["rb"]),
-    ("php", &["php"]),
-    ("lua", &["lua"]),
-    ("css", &["css", "scss"]),
-    ("html", &["html", "htm"]),
-    ("sql", &["sql"]),
-    ("markdown", &["md", "mdx"]),
-    ("make", &["mk"]),
-];
 
 /// The colours of `code` in `language`, where a later name covers an
 /// earlier one it overlaps, in ranges that don't overlap.
 pub(super) fn styles_in(
     code: &Arc<str>,
     language: &'static str,
-    theme: &HighlightTheme,
+    theme: &Arc<HighlightTheme>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     kept_styles(code, language, theme).to_vec()
 }
@@ -242,7 +212,7 @@ pub(super) fn lines_styles(
     shown: &str,
     numbers: usize,
     language: &'static str,
-    theme: &HighlightTheme,
+    theme: &Arc<HighlightTheme>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     // Each line's code: where it starts in `shown` and in the code, and how
     // long it is.
