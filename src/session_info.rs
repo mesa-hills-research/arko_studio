@@ -96,6 +96,11 @@ fn short_choice(choice: ModelChoice) -> String {
 struct Held {
     control: &'static str,
     value: String,
+    /// What the status said of the control when the choice was made. Once
+    /// it says anything else, the session has answered (or the setting
+    /// changed some other way, such as a command typed), and the status
+    /// shows.
+    before: Option<String>,
     _expires: Task<()>,
 }
 
@@ -670,9 +675,11 @@ impl SessionInfo {
             })
             .ok();
         });
+        let before = current(control, &self.reading(cx).settings);
         self.held.push(Held {
             control,
             value,
+            before,
             _expires: expires,
         });
         self.send(command, window, cx);
@@ -807,9 +814,9 @@ impl Render for SessionInfo {
             .as_ref()
             .is_some_and(|session| session.read(cx).is_working());
         let settings = reading.settings.clone();
-        // Choices the status now shows are held no more.
+        // A choice is held until the status says anything new of it.
         self.held
-            .retain(|held| current(held.control, &settings).as_ref() != Some(&held.value));
+            .retain(|held| current(held.control, &settings) == held.before);
         let held: Vec<(&'static str, String)> = self
             .held
             .iter()
@@ -2842,6 +2849,21 @@ mod view_tests {
         cx.run_until_parked();
         assert_eq!(checked(cx, "tools-code"), Some(true));
         assert_eq!(checked(cx, "tools-classic"), Some(false));
+        // A choice held for the session's answer gives way at once to any
+        // new status, such as one a command typed in the composer brought.
+        click_in_info(window, cx, "tools-classic");
+        assert_eq!(checked(cx, "tools-classic"), Some(true));
+        let typed = ToolsStatus {
+            pending: Some(Tools::Both),
+            session: Tools::Both,
+            ..switching.clone()
+        };
+        session.update(cx, |session, cx| {
+            session.set_status(reading(Some(typed)), Activity::default(), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(checked(cx, "tools-both"), Some(true));
+        assert_eq!(checked(cx, "tools-classic"), Some(false));
         // While a turn works, Arko would refuse a change, so the choices
         // take no click and keep showing the session's.
         let working = Activity {
@@ -2855,7 +2877,10 @@ mod view_tests {
         click_in_info(window, cx, "tools-both");
         assert_eq!(checked(cx, "tools-code"), Some(true));
         assert_eq!(checked(cx, "tools-both"), Some(false));
-        assert_eq!(sent(&session, cx), ["/tools both", "/tools code"]);
+        assert_eq!(
+            sent(&session, cx),
+            ["/tools both", "/tools code", "/tools classic"]
+        );
     }
 
     /// The session's keep-warm shows with the cache timer's choices, which
