@@ -1536,15 +1536,11 @@ impl TranscriptView {
         let text = text.into();
         let found = self.highlights(entry, place, &text, ink, cx);
         let has_found = !found.is_empty();
-        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = syntax
+        let syntax = syntax
             .into_iter()
-            .filter(|(range, _)| {
-                text.get(range.clone()).is_some()
-                    && !found
-                        .iter()
-                        .any(|(hit, _)| hit.start < range.end && range.start < hit.end)
-            })
+            .filter(|(range, _)| text.get(range.clone()).is_some())
             .collect();
+        let mut highlights = around(syntax, &found);
         highlights.extend(found);
         highlights.sort_by_key(|(range, _)| range.start);
         let selectable = self.selectable(id, entry, place, text);
@@ -1585,14 +1581,7 @@ impl TranscriptView {
                     .map(move |shown| (shown, style))
             })
             .collect();
-        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = styles
-            .into_iter()
-            .filter(|(range, _)| {
-                !found
-                    .iter()
-                    .any(|(hit, _)| hit.start < range.end && range.start < hit.end)
-            })
-            .collect();
+        let mut highlights = around(styles, &found);
         highlights.extend(found);
         highlights.sort_by_key(|(range, _)| range.start);
         let selectable = SelectableText::new(id, SharedString::from(fitted.text.clone()))
@@ -2258,3 +2247,31 @@ mod plain;
 #[cfg(test)]
 #[path = "find_tests.rs"]
 mod tests;
+
+/// `styles`, less what the `found` matches cover, which they paint
+/// themselves: a style a match falls in keeps its ink on either side of it.
+fn around(
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+    found: &[(Range<usize>, HighlightStyle)],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut kept = Vec::with_capacity(styles.len());
+    for (range, style) in styles {
+        let mut pieces = vec![range];
+        for (hit, _) in found {
+            pieces = pieces
+                .into_iter()
+                .flat_map(|piece| {
+                    if hit.end <= piece.start || piece.end <= hit.start {
+                        return vec![piece];
+                    }
+                    [piece.start..hit.start, hit.end..piece.end]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect()
+                })
+                .collect();
+        }
+        kept.extend(pieces.into_iter().map(|piece| (piece, style)));
+    }
+    kept
+}

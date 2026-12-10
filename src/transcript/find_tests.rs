@@ -1392,3 +1392,20 @@ fn the_find_covers_a_failure_a_workers_title_and_a_turns_footer(cx: &mut TestApp
     assert_eq!(find(cx, window, &view, "renderer").total, 1);
     assert_eq!(find(cx, window, &view, "$0.21").total, 1);
 }
+
+/// A match in coloured code takes its own colours, and the code on either
+/// side of it keeps its ink.
+#[test]
+fn a_match_in_code_keeps_the_codes_colours_around_it() {
+    use gpui_kit::{HighlightStyle, hsla};
+    let blue = HighlightStyle {
+        color: Some(hsla(0.6, 0.5, 0.5, 1.)),
+        ..HighlightStyle::default()
+    };
+    let hit = HighlightStyle::default();
+    // "fn a_token_split()": the name 3..17 is blue, the match 5..10.
+    let kept = super::around(vec![(0..2, blue), (3..17, blue)], &[(5..10, hit)]);
+    assert_eq!(kept, vec![(0..2, blue), (3..5, blue), (10..17, blue)]);
+    // A match that covers a style whole leaves nothing of it.
+    assert!(super::around(vec![(5..10, blue)], &[(4..11, hit)]).is_empty());
+}
