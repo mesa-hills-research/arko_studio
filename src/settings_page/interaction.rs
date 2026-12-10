@@ -618,18 +618,18 @@ fn the_worker_settings_are_chosen_and_passed_on(cx: &mut TestAppContext) {
 /// reset leaves them to the variables again.
 #[gpui_kit::test]
 fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppContext) {
-    use crate::backend::{BillingFromEnv, SetIn};
+    use crate::backend::{SetIn, VariablesFromEnv};
     use arko::WorkerBilling;
     use gpui_kit::component::setting::SettingItem;
     use gpui_kit::component::text::Text;
 
     let backend =
-        FakeBackend::sample("/arko", SystemTime::now()).with_billing_from_env(BillingFromEnv {
+        FakeBackend::sample("/arko", SystemTime::now()).with_variables_from_env(VariablesFromEnv {
             worker_billing: Some(WorkerBilling::Plans),
             api_budget: Some(Some(20.0)),
             billing_set_in: Some(SetIn::File),
             budget_set_in: Some(SetIn::Environment),
-            ..BillingFromEnv::default()
+            ..VariablesFromEnv::default()
         });
     let backend = start_on(cx, backend, prefs::Prefs::default());
     let (window, _, settings) = settings_window(cx, SESSIONS_PAGE, 900.);
@@ -722,13 +722,13 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
 /// setting shows Arko's default meanwhile.
 #[gpui_kit::test]
 fn a_variable_arko_refuses_is_flagged_on_its_setting(cx: &mut TestAppContext) {
-    use crate::backend::BillingFromEnv;
+    use crate::backend::VariablesFromEnv;
 
     let backend =
-        FakeBackend::sample("/arko", SystemTime::now()).with_billing_from_env(BillingFromEnv {
+        FakeBackend::sample("/arko", SystemTime::now()).with_variables_from_env(VariablesFromEnv {
             bad_worker_billing: Some("sometimes".into()),
             bad_api_budget: Some("lots".into()),
-            ..BillingFromEnv::default()
+            ..VariablesFromEnv::default()
         });
     start_on(cx, backend, prefs::Prefs::default());
     let (window, _, _) = settings_window(cx, SESSIONS_PAGE, 1200.);
@@ -769,6 +769,120 @@ fn a_variable_arko_refuses_is_flagged_on_its_setting(cx: &mut TestAppContext) {
     assert!(shows(cx, "api-budget-variable"));
     cx.update(|cx| prefs::update(cx, |prefs| prefs.new_sessions.api_budget = Some(false)));
     assert!(!shows(cx, "api-budget-variable"));
+}
+
+/// Tools shows what ARKO_TOOLS gives new sessions while the preferences
+/// leave them to Arko, and a choice made there goes to new sessions. A
+/// value Arko doesn't take is flagged under it until a choice is made.
+#[cfg(feature = "code-mode")]
+#[gpui_kit::test]
+fn the_tools_of_new_sessions_show_the_variable_until_chosen(cx: &mut TestAppContext) {
+    use crate::backend::{SetIn, VariablesFromEnv};
+    use arko::code_mode::Tools;
+    use gpui_kit::component::setting::SettingItem;
+    use gpui_kit::component::text::Text;
+
+    let backend =
+        FakeBackend::sample("/arko", SystemTime::now()).with_variables_from_env(VariablesFromEnv {
+            tools: Some(Tools::Both),
+            tools_set_in: Some(SetIn::Environment),
+            ..VariablesFromEnv::default()
+        });
+    let backend = start_on(cx, backend, prefs::Prefs::default());
+    // Tall enough for the group's items down to Tools.
+    let (window, _, settings) = settings_window(cx, SESSIONS_PAGE, 2200.);
+    let page = cx.read(|cx| settings.read(cx).sessions().clone());
+    // Tools follow Text replies.
+    let item = cx.read(|cx| {
+        page.read(cx)
+            .agent_items(cx)
+            .iter()
+            .position(|item| {
+                matches!(item, SettingItem::Item { title, .. } if title.as_ref() == "Text replies")
+            })
+            .unwrap()
+            + 1
+    });
+    let tools = |cx: &mut TestAppContext| {
+        let mut label = None;
+        act(cx, window, |window, _| {
+            label = window
+                .within("group-0")
+                .within(format!("item-{item}"))
+                .find("btn")
+                .label()
+                .map(str::to_string);
+        });
+        label.unwrap()
+    };
+    let description = |cx: &mut TestAppContext| {
+        cx.read(|cx| match page.read(cx).agent_items(cx).swap_remove(item) {
+            SettingItem::Item {
+                description: Some(Text::String(text)),
+                ..
+            } => text.to_string(),
+            _ => String::new(),
+        })
+    };
+    let started_with = || {
+        let mut options = arko::Options::default();
+        backend.defaults().apply(&mut options, Some(Mode::Agent));
+        options.tools
+    };
+    assert_eq!(tools(cx), "Both");
+    assert!(
+        description(cx).starts_with("The agents also get run_code")
+            && description(cx).ends_with("Until it’s set here, ARKO_TOOLS decides."),
+        "{}",
+        description(cx)
+    );
+    // Arko reads the variable itself, so the app passes nothing on.
+    assert_eq!(started_with(), None);
+    act(cx, window, |window, cx| {
+        window
+            .within("group-0")
+            .within(format!("item-{item}"))
+            .click("btn", cx)
+    });
+    act(cx, window, |window, cx| {
+        window.within("popup-menu").click(2usize, cx)
+    });
+    assert_eq!(
+        cx.read(|cx| prefs::get(cx).new_sessions.tools),
+        Some(Tools::Code)
+    );
+    assert_eq!(tools(cx), "Code");
+    assert_eq!(started_with(), Some(Tools::Code));
+    // A reset leaves them to the variable again.
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.new_sessions.tools = None));
+    assert_eq!(tools(cx), "Both");
+}
+
+/// A value of ARKO_TOOLS that Arko doesn't take is flagged under Tools,
+/// which shows Arko's default, until a choice is made there.
+#[cfg(feature = "code-mode")]
+#[gpui_kit::test]
+fn a_tools_variable_arko_refuses_is_flagged(cx: &mut TestAppContext) {
+    use crate::backend::VariablesFromEnv;
+    use arko::code_mode::Tools;
+
+    let backend =
+        FakeBackend::sample("/arko", SystemTime::now()).with_variables_from_env(VariablesFromEnv {
+            bad_tools: Some("direct".into()),
+            ..VariablesFromEnv::default()
+        });
+    start_on(cx, backend, prefs::Prefs::default());
+    let (window, _, _) = settings_window(cx, SESSIONS_PAGE, 2200.);
+    let shows = |cx: &mut TestAppContext| {
+        let mut shown = false;
+        act(cx, window, |window, _| {
+            shown = window.try_find("tools-variable").is_some()
+        });
+        shown
+    };
+    assert!(shows(cx));
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(Tools::Classic)));
+    assert!(!shows(cx));
 }
 
 /// The chat instructions type as Settings › Input says, as it changes

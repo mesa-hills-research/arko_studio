@@ -10,9 +10,11 @@ use gpui_kit::*;
 
 use super::fields::{self, TextKind, TextSetting};
 use crate::backend::{
-    API_BUDGET_VARIABLE, BillingFromEnv, SetIn, SharedBackend, WORKER_BILLING_VARIABLE,
+    API_BUDGET_VARIABLE, SetIn, SharedBackend, TOOLS_VARIABLE, VariablesFromEnv,
+    WORKER_BILLING_VARIABLE,
 };
 use crate::prefs::{self, NewSessions, ProjectInstructions};
+use crate::session_info::tools_label;
 use crate::writing::WritingAids;
 
 mod keep_warm;
@@ -21,6 +23,7 @@ mod names;
 use crate::workers::{
     billing_about, budget_about, copies_about, curly, depth_about, models_about, retry_cap_about,
 };
+use arko::code_mode::Tools;
 use arko::commands::MIN_HANDOVER_SIZE;
 use arko::monitors::Wakes;
 use arko::workers;
@@ -48,8 +51,8 @@ pub struct SessionsPage {
     seen: prefs::Prefs,
     /// What the billing variables say, which worker billing and the budget
     /// show while the preferences leave them to Arko.
-    billing_env: BillingFromEnv,
-    billing_env_read: Option<Task<()>>,
+    variables: VariablesFromEnv,
+    variables_read: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,7 +159,7 @@ impl SessionsPage {
             // The accounts read again from the files, so are the variables.
             cx.observe_global::<crate::backend::AccountsSeen>(|this, cx| {
                 this.refresh_names(cx);
-                this.read_billing_env(cx);
+                this.read_variables(cx);
             }),
             Self::observe_keep_warm(cx),
             Self::observe_names(cx),
@@ -205,25 +208,25 @@ impl SessionsPage {
             names: names::Names::new(),
             keep_warm: keep_warm::KeepWarm::default(),
             seen: super::shown_prefs(prefs::get(cx)),
-            billing_env: BillingFromEnv::default(),
-            billing_env_read: None,
+            variables: VariablesFromEnv::default(),
+            variables_read: None,
             _subscriptions: subscriptions,
         };
         this.open_names(cx);
         this.read_keep_warm(cx);
-        this.read_billing_env(cx);
+        this.read_variables(cx);
         this
     }
 
     /// Reads what the billing variables say, in the background.
-    fn read_billing_env(&mut self, cx: &mut Context<Self>) {
+    fn read_variables(&mut self, cx: &mut Context<Self>) {
         let backend = cx.global::<SharedBackend>().clone();
-        let read = cx.background_spawn(async move { backend.billing_from_env() });
-        self.billing_env_read = Some(cx.spawn(async move |this, cx| {
+        let read = cx.background_spawn(async move { backend.variables_from_env() });
+        self.variables_read = Some(cx.spawn(async move |this, cx| {
             let env = read.await;
             this.update(cx, |this, cx| {
-                if this.billing_env != env {
-                    this.billing_env = env;
+                if this.variables != env {
+                    this.variables = env;
                     cx.notify();
                 }
             })
@@ -304,10 +307,10 @@ impl SessionsPage {
                 new.worker_billing,
                 new.api_budget,
                 (
-                    self.billing_env.worker_billing,
-                    self.billing_env.api_budget,
-                    &self.billing_env.bad_worker_billing,
-                    &self.billing_env.bad_api_budget,
+                    self.variables.worker_billing,
+                    self.variables.api_budget,
+                    &self.variables.bad_worker_billing,
+                    &self.variables.bad_api_budget,
                 ),
                 new.worker_depth,
                 new.worker_retry_cap,
@@ -316,6 +319,7 @@ impl SessionsPage {
             (
                 new.outside_access,
                 new.text_replies,
+                (new.tools, self.variables.tools, &self.variables.bad_tools),
                 new.cc_compact,
                 new.project_instructions,
                 new.worker_project_instructions,
@@ -348,7 +352,7 @@ impl SessionsPage {
     pub(super) fn agent_items(&self, cx: &App) -> Vec<SettingItem> {
         let defaults = NewSessions::default();
         let new = &prefs::get(cx).new_sessions;
-        let env = &self.billing_env;
+        let env = &self.variables;
         let mut items = vec![
             self.handover.item("Handover size", "handover-at")
             .description(format!(
@@ -509,6 +513,37 @@ impl SessionsPage {
                 defaults.text_replies,
             )
             .keywords(["complete_task", "replies"]),
+        ]);
+        if cfg!(feature = "code-mode") {
+            items.push(
+                tools_item(env.tools)
+                    .description(with_variable(
+                        new_tools_about(env.tools(new.tools)).into(),
+                        env.tools_set_in.filter(|_| env.tools.is_some()),
+                        TOOLS_VARIABLE,
+                    ))
+                    .keywords([
+                        "run_code",
+                        "code mode",
+                        "JavaScript",
+                        "classic",
+                        TOOLS_VARIABLE,
+                    ]),
+            );
+            items.extend(
+                env.bad_tools
+                    .as_deref()
+                    .filter(|_| new.tools.is_none())
+                    .map(|value| {
+                        variable_warning(
+                            "tools-variable",
+                            bad_tools_words(value, env.tools_set_in),
+                            ["run_code", "code mode", "tools", TOOLS_VARIABLE],
+                        )
+                    }),
+            );
+        }
+        items.extend([
             super::switch(
                 "Claude Code compacts",
                 "At the handover size, Claude Code compacts the conversation of agents on cc: models. Off, they hand over as on other providers.",
@@ -629,6 +664,57 @@ fn bad_budget_words(value: &str, set_in: Option<SetIn>) -> String {
     )
 }
 
+/// What Tools says when [`TOOLS_VARIABLE`] holds `value`, which Arko
+/// doesn't take, while the setting is left to it.
+fn bad_tools_words(value: &str, set_in: Option<SetIn>) -> String {
+    format!(
+        "{TOOLS_VARIABLE} is “{value}”, {}. Choose them here, or set it to classic, both or code.",
+        wont_start(set_in)
+    )
+}
+
+/// What new sessions' agents do with the tools `tools`.
+fn new_tools_about(tools: Tools) -> &'static str {
+    match tools {
+        Tools::Classic => "The agents call their tools one at a time.",
+        Tools::Both => {
+            "The agents also get run_code, which calls their tools from JavaScript, many in one step."
+        }
+        Tools::Code => {
+            "The agents reach files, the shell and search only through run_code, which calls their tools from JavaScript."
+        }
+    }
+}
+
+/// The tools' menu, which shows the preference, else what its variable says
+/// (`from_env`), else Arko's default. Reset leaves them to those again.
+fn tools_item(from_env: Option<Tools>) -> SettingItem {
+    let env = VariablesFromEnv {
+        tools: from_env,
+        ..VariablesFromEnv::default()
+    };
+    let label = |tools: Tools| SharedString::from(tools_label(tools));
+    SettingItem::new(
+        "Tools",
+        SettingField::dropdown(
+            Tools::ALL
+                .map(|tools| (label(tools), label(tools)))
+                .to_vec(),
+            move |cx: &App| label(env.tools(prefs::get(cx).new_sessions.tools)),
+            move |value: SharedString, cx: &mut App| {
+                let chosen = Tools::ALL.into_iter().find(|tools| label(*tools) == value);
+                if let Some(tools) = chosen {
+                    prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(tools));
+                }
+            },
+        )
+        .on_reset(
+            |cx| prefs::get(cx).new_sessions.tools.is_some(),
+            |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.tools = None),
+        ),
+    )
+}
+
 /// The warning `text` under a setting whose variable holds a value Arko
 /// doesn't take, found by `keywords` with the setting.
 fn variable_warning(id: &'static str, text: String, keywords: [&'static str; 4]) -> SettingItem {
@@ -645,9 +731,9 @@ fn variable_warning(id: &'static str, text: String, keywords: [&'static str; 4])
 /// variable says (`from_env`), else Arko's default. Reset leaves it to them
 /// again.
 fn worker_billing_item(from_env: Option<WorkerBilling>) -> SettingItem {
-    let env = BillingFromEnv {
+    let env = VariablesFromEnv {
         worker_billing: from_env,
-        ..BillingFromEnv::default()
+        ..VariablesFromEnv::default()
     };
     let label = |billing: WorkerBilling| SharedString::from(billing.label());
     SettingItem::new(

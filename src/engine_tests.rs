@@ -859,6 +859,75 @@ fn a_slash_command_is_completed_from_the_menu_and_runs(cx: &mut TestAppContext) 
     app.close_all(cx);
 }
 
+/// The tools a request offered, by name.
+fn offered(body: &str) -> Vec<String> {
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str().map(String::from))
+        .collect()
+}
+
+/// The tools offered with the request that sent `text`.
+fn offered_with(mock: &Mock, text: &str) -> Vec<String> {
+    let bodies = mock.bodies.lock().unwrap();
+    let body = bodies
+        .iter()
+        .rfind(|body| body.contains(text))
+        .unwrap_or_else(|| panic!("no request sent {text:?}"));
+    offered(body)
+}
+
+/// A session offers run_code once `/tools` typed in the composer asks for
+/// it, as in the terminal. Classic, a session's default, doesn't.
+#[cfg(feature = "code-mode")]
+#[gpui_kit::test]
+fn a_session_offers_run_code_when_its_tools_ask_for_it(cx: &mut TestAppContext) {
+    use arko::code_mode::RUN_CODE;
+    let mock = Mock::start(|_, _| answer("Done.", Duration::ZERO));
+    let app = start(cx, &mock);
+    app.send(cx, "Count the files.");
+    app.wait_for_text(cx, "Done.");
+    let session = app.shown(cx).unwrap();
+    wait_until(cx, "the turn to end", |cx| {
+        cx.read(|cx| !session.read(cx).is_working())
+    });
+    let tools = offered_with(&mock, "Count the files.");
+    assert!(tools.iter().any(|tool| tool == "shell"), "{tools:?}");
+    assert!(!tools.iter().any(|tool| tool == RUN_CODE), "{tools:?}");
+    app.send(cx, "/tools both");
+    app.wait_for_text(cx, "Tools are set to both.");
+    app.send(cx, "Count them again.");
+    wait_until(cx, "the next request", |_| {
+        mock.was_sent("Count them again.")
+    });
+    let tools = offered_with(&mock, "Count them again.");
+    assert!(tools.iter().any(|tool| tool == RUN_CODE), "{tools:?}");
+    assert!(tools.iter().any(|tool| tool == "shell"), "{tools:?}");
+    wait_until(cx, "the turn to end", |cx| {
+        cx.read(|cx| !session.read(cx).is_working())
+    });
+    app.close_all(cx);
+}
+
+/// A new session takes the tools Settings › Sessions chose, here code,
+/// whose agents reach the shell only from code.
+#[gpui_kit::test]
+fn a_new_session_takes_the_tools_of_its_preferences(cx: &mut TestAppContext) {
+    use arko::code_mode::{RUN_CODE, Tools};
+    let mock = Mock::start(|_, _| answer("Done.", Duration::ZERO));
+    let app = start(cx, &mock);
+    cx.update(|cx| crate::prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(Tools::Code)));
+    app.send(cx, "List the folders.");
+    app.wait_for_text(cx, "Done.");
+    let tools = offered_with(&mock, "List the folders.");
+    assert!(tools.iter().any(|tool| tool == RUN_CODE), "{tools:?}");
+    assert!(!tools.iter().any(|tool| tool == "shell"), "{tools:?}");
+    app.close_all(cx);
+}
+
 /// A handover size set for the workers' model while the session info shows
 /// appears beside the workers' size, with no need to open the info again.
 #[gpui_kit::test]

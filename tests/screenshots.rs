@@ -627,7 +627,7 @@ fn settings_names_window(mode: ThemeMode, ways: &[arko_studio::backend::Way]) ->
     app.update(|cx| arko_studio::init(startup, cx));
     let opened = std::cell::RefCell::new(None);
     let window = app
-        .open_window_with(size(px(1300.), px(2400.)), 1., |options, cx| {
+        .open_window_with(size(px(1300.), px(2700.)), 1., |options, cx| {
             workspace::open_window(options, cx).map(|(window, workspace)| {
                 opened.replace(Some(workspace));
                 window

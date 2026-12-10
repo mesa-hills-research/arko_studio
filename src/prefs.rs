@@ -250,6 +250,9 @@ pub struct NewSessions {
     /// `/api-budget on` sets it. `None`: as `ARKO_API_BUDGET` says, else
     /// off.
     pub api_budget: Option<bool>,
+    /// Which tools the agents are offered, as `/tools` takes it. `None`: as
+    /// `ARKO_TOOLS` says, else classic.
+    pub tools: Option<arko::code_mode::Tools>,
     /// How many levels of workers the session allows, 1 to 4, as
     /// `/worker-depth` takes it.
     pub worker_depth: u32,
@@ -305,6 +308,7 @@ impl Default for NewSessions {
             worker_models: arko::ModelChoice::default(),
             worker_billing: None,
             api_budget: None,
+            tools: None,
             worker_depth: arko::workers::DEFAULT_DEPTH,
             worker_retry_cap: false,
             message_copies: false,

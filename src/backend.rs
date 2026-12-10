@@ -24,8 +24,8 @@ mod writes;
 
 pub use accounts::{Accounts, key_named};
 pub use defaults::{
-    API_BUDGET_VARIABLE, BillingFromEnv, SessionDefaults, SetIn, WORKER_BILLING_VARIABLE,
-    web_page_bind,
+    API_BUDGET_VARIABLE, SessionDefaults, SetIn, TOOLS_VARIABLE, VariablesFromEnv,
+    WORKER_BILLING_VARIABLE, web_page_bind,
 };
 pub use names::{SessionNames, Way, write_names};
 pub use openrouter_changes::{
@@ -548,7 +548,7 @@ pub trait Backend: Send + Sync + 'static {
 
     /// What `ARKO_WORKER_BILLING` and `ARKO_API_BUDGET` give new sessions
     /// whose preferences leave them to Arko, as Arko reads them now.
-    fn billing_from_env(&self) -> BillingFromEnv;
+    fn variables_from_env(&self) -> VariablesFromEnv;
 
     /// Names new sessions by asking a model in the order of `ways` (none:
     /// by the first words of the first message). `Err` says why it isn't
@@ -968,8 +968,8 @@ impl Backend for ArkoBackend {
         SessionNames::read(&self.root)
     }
 
-    fn billing_from_env(&self) -> BillingFromEnv {
-        BillingFromEnv::read(&self.root)
+    fn variables_from_env(&self) -> VariablesFromEnv {
+        VariablesFromEnv::read(&self.root)
     }
 
     fn set_session_names(&self, ways: &[Way]) -> Result<(), String> {
@@ -1112,7 +1112,7 @@ struct FakeState {
     names_saved: Vec<Vec<Way>>,
     names_refused: Option<String>,
     /// What the billing variables say.
-    billing_from_env: BillingFromEnv,
+    variables_from_env: VariablesFromEnv,
 }
 
 /// The keys the environment sets in `accounts`.
@@ -1167,7 +1167,7 @@ impl FakeBackend {
                 },
                 names_saved: Vec::new(),
                 names_refused: None,
-                billing_from_env: BillingFromEnv::default(),
+                variables_from_env: VariablesFromEnv::default(),
             }),
             defaults: Mutex::new(SessionDefaults::default()),
         }
@@ -1296,8 +1296,8 @@ impl FakeBackend {
 
     /// Gives new sessions the worker billing and the budget `env` says,
     /// unless the preferences choose them.
-    pub fn with_billing_from_env(self, env: BillingFromEnv) -> Self {
-        self.with_state(|state| state.billing_from_env = env);
+    pub fn with_variables_from_env(self, env: VariablesFromEnv) -> Self {
+        self.with_state(|state| state.variables_from_env = env);
         self
     }
 
@@ -1754,8 +1754,8 @@ impl Backend for FakeBackend {
         self.with_state(|state| state.names.clone())
     }
 
-    fn billing_from_env(&self) -> BillingFromEnv {
-        self.with_state(|state| state.billing_from_env.clone())
+    fn variables_from_env(&self) -> VariablesFromEnv {
+        self.with_state(|state| state.variables_from_env.clone())
     }
 
     fn set_session_names(&self, ways: &[Way]) -> Result<(), String> {

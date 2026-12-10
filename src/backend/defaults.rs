@@ -6,6 +6,8 @@
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use arko::code_mode::Tools;
+
 use crate::prefs::{self, Prefs};
 
 use super::Mode;
@@ -37,6 +39,8 @@ pub struct SessionDefaults {
     /// Whether the daily API budget is on, at Arko's default amount.
     /// `None`: as `ARKO_API_BUDGET` says.
     pub api_budget: Option<bool>,
+    /// Which tools the agents are offered. `None`: as `ARKO_TOOLS` says.
+    pub tools: Option<Tools>,
     /// How many levels of workers, when it is a depth a session can have.
     pub worker_depth: Option<u32>,
     /// Whether a worker fails after Arko's number of failed model requests
@@ -101,6 +105,7 @@ impl SessionDefaults {
             worker_models: new.worker_models,
             worker_billing: new.worker_billing,
             api_budget: new.api_budget,
+            tools: new.tools,
             worker_depth: arko::workers::check_depth(new.worker_depth).ok(),
             worker_retry_cap: new.worker_retry_cap,
             message_copies: new.message_copies,
@@ -181,6 +186,8 @@ impl SessionDefaults {
             .worker_retry_cap
             .then_some(arko::workers::DEFAULT_RETRY_CAP);
         options.message_copies = Some(self.message_copies);
+        // A chat keeps them for when it switches to Agent.
+        options.tools = self.tools;
         if cfg!(windows) {
             options.shell = self.shell;
         }
@@ -205,6 +212,10 @@ pub const WORKER_BILLING_VARIABLE: &str = "ARKO_WORKER_BILLING";
 /// `off`).
 pub const API_BUDGET_VARIABLE: &str = "ARKO_API_BUDGET";
 
+/// The variable that sets which tools new sessions' agents are offered
+/// (`classic`, `both` or `code`).
+pub const TOOLS_VARIABLE: &str = "ARKO_TOOLS";
+
 /// Where a variable is set for every session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetIn {
@@ -215,12 +226,13 @@ pub enum SetIn {
     File,
 }
 
-/// What [`WORKER_BILLING_VARIABLE`] and [`API_BUDGET_VARIABLE`] give a new
-/// session whose preferences leave them to Arko, as Arko reads them for
-/// every session, from the environment, else Arko's `.env` files. A new
-/// session also reads its project's `.env`, between the two.
+/// What [`WORKER_BILLING_VARIABLE`], [`API_BUDGET_VARIABLE`] and
+/// [`TOOLS_VARIABLE`] give a new session whose preferences leave them to
+/// Arko, as Arko reads them for every session, from the environment, else
+/// Arko's `.env` files. A new session also reads its project's `.env`,
+/// between the two.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct BillingFromEnv {
+pub struct VariablesFromEnv {
     /// `None` where it isn't set, or isn't one of Arko's words.
     pub worker_billing: Option<arko::WorkerBilling>,
     /// The budget in dollars, `Some(None)` for off. `None` where it isn't
@@ -237,9 +249,16 @@ pub struct BillingFromEnv {
     pub billing_set_in: Option<SetIn>,
     /// Where [`API_BUDGET_VARIABLE`] is set, if it is.
     pub budget_set_in: Option<SetIn>,
+    /// `None` where it isn't set, or isn't one of Arko's words.
+    pub tools: Option<Tools>,
+    /// What [`TOOLS_VARIABLE`] holds when Arko doesn't take it, which stops
+    /// sessions in the same way.
+    pub bad_tools: Option<String>,
+    /// Where [`TOOLS_VARIABLE`] is set, if it is.
+    pub tools_set_in: Option<SetIn>,
 }
 
-impl BillingFromEnv {
+impl VariablesFromEnv {
     /// As Arko finds them now, with Arko's folder `root`.
     pub fn read(root: &Path) -> Self {
         let env = arko::Env::for_folder_in(None, true, Some(root));
@@ -249,6 +268,8 @@ impl BillingFromEnv {
         let api_budget = budget
             .as_deref()
             .and_then(|value| arko::workers::parse_budget(value).ok());
+        let tools_value = env.var(TOOLS_VARIABLE);
+        let tools = tools_value.as_deref().and_then(Tools::parse);
         // Arko reads the environment before the files.
         let set_in = |name: &str, value: &Option<String>| {
             value.as_ref().map(|_| {
@@ -263,7 +284,16 @@ impl BillingFromEnv {
             bad_api_budget: budget.filter(|_| api_budget.is_none()),
             worker_billing,
             api_budget,
+            tools_set_in: set_in(TOOLS_VARIABLE, &tools_value),
+            bad_tools: tools_value.filter(|_| tools.is_none()),
+            tools,
         }
+    }
+
+    /// New sessions' tools with the preference `chosen`, as Arko resolves
+    /// them: the preference, else the variable, else Arko's default.
+    pub fn tools(&self, chosen: Option<Tools>) -> Tools {
+        chosen.or(self.tools).unwrap_or(Tools::NEW_SESSION)
     }
 
     /// New sessions' worker billing with the preference `chosen`, as Arko
@@ -488,13 +518,13 @@ mod tests {
     #[test]
     fn billing_left_to_arko_follows_the_variables() {
         use arko::WorkerBilling;
-        let unset = BillingFromEnv::default();
+        let unset = VariablesFromEnv::default();
         assert_eq!(unset.worker_billing(None), WorkerBilling::Ask);
         assert_eq!(unset.api_budget(None), None);
-        let set = BillingFromEnv {
+        let set = VariablesFromEnv {
             worker_billing: Some(WorkerBilling::Plans),
             api_budget: Some(Some(20.0)),
-            ..BillingFromEnv::default()
+            ..VariablesFromEnv::default()
         };
         assert_eq!(set.worker_billing(None), WorkerBilling::Plans);
         assert_eq!(set.api_budget(None), Some(20.0));
@@ -507,9 +537,9 @@ mod tests {
             unset.api_budget(Some(true)),
             Some(arko::workers::DEFAULT_BUDGET)
         );
-        let off = BillingFromEnv {
+        let off = VariablesFromEnv {
             api_budget: Some(None),
-            ..BillingFromEnv::default()
+            ..VariablesFromEnv::default()
         };
         assert_eq!(off.api_budget(None), None);
     }
@@ -532,7 +562,7 @@ mod tests {
             "ARKO_WORKER_BILLING=plans\nARKO_API_BUDGET=25\n",
         )
         .unwrap();
-        let read = BillingFromEnv::read(root.path());
+        let read = VariablesFromEnv::read(root.path());
         assert_eq!(read.worker_billing, Some(arko::WorkerBilling::Plans));
         assert_eq!(read.api_budget, Some(Some(25.0)));
         assert_eq!(read.billing_set_in, Some(SetIn::File));
@@ -550,16 +580,52 @@ mod tests {
             "ARKO_WORKER_BILLING=sometimes\nARKO_API_BUDGET=off\n",
         )
         .unwrap();
-        let read = BillingFromEnv::read(root.path());
+        let read = VariablesFromEnv::read(root.path());
         assert_eq!(read.worker_billing, None);
         assert_eq!(read.bad_worker_billing.as_deref(), Some("sometimes"));
         assert_eq!(read.api_budget, Some(None));
         assert_eq!(read.bad_api_budget, None);
         std::fs::write(root.path().join(".env"), "ARKO_API_BUDGET=lots\n").unwrap();
-        let read = BillingFromEnv::read(root.path());
+        let read = VariablesFromEnv::read(root.path());
         assert_eq!(read.api_budget, None);
         assert_eq!(read.bad_api_budget.as_deref(), Some("lots"));
         assert_eq!(read.bad_worker_billing, None);
+    }
+
+    /// The tools chosen reach a new agent session, and a new chat for when
+    /// it switches to Agent. Left unchosen they are Arko's, and a resumed
+    /// session keeps its own.
+    #[test]
+    fn the_tools_chosen_reach_new_sessions() {
+        use arko::code_mode::Tools;
+        let mut prefs = Prefs::default();
+        let mut options = new_options();
+        SessionDefaults::from_prefs(&prefs).apply(&mut options, Some(Mode::Agent));
+        assert_eq!(options.tools, None);
+        prefs.new_sessions.tools = Some(Tools::Both);
+        let defaults = SessionDefaults::from_prefs(&prefs);
+        for mode in [Mode::Agent, Mode::Chat] {
+            let mut options = new_options();
+            defaults.apply(&mut options, Some(mode));
+            assert_eq!(options.tools, Some(Tools::Both), "{mode:?}");
+        }
+        let mut options = new_options();
+        defaults.apply(&mut options, None);
+        assert_eq!(options.tools, None);
+    }
+
+    /// Left to Arko, the tools are what ARKO_TOOLS says, else classic. A
+    /// choice wins over the variable.
+    #[test]
+    fn the_tools_left_to_arko_follow_the_variable() {
+        use arko::code_mode::Tools;
+        assert_eq!(VariablesFromEnv::default().tools(None), Tools::Classic);
+        let set = VariablesFromEnv {
+            tools: Some(Tools::Code),
+            ..VariablesFromEnv::default()
+        };
+        assert_eq!(set.tools(None), Tools::Code);
+        assert_eq!(set.tools(Some(Tools::Both)), Tools::Both);
     }
 
     /// The model chosen in the composer wins over the default.
