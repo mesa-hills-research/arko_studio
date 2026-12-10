@@ -313,6 +313,7 @@ dependencies = [
  "pulldown-cmark",
  "qrcodegen",
  "reqwest",
+ "sandbolt",
  "secret-service",
  "serde",
  "serde_json",
@@ -7969,6 +7970,86 @@ checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
 ]
+
+[[package]]
+name = "sandbolt"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab09e95146d21b64b47d39d843dd754766e10bce6d05851668baf8f6c91b4cbe"
+dependencies = [
+ "sandbolt-runtime",
+]
+
+[[package]]
+name = "sandbolt-bigint"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d686c560f6faba8ee6d48427c53d692d026683a61a73b3f6e5635001b43fd6f"
+
+[[package]]
+name = "sandbolt-bytecode"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94f23f12b4edc51ac2645608e09b94afa8f206bd98c19720386e601de74d6ba8"
+
+[[package]]
+name = "sandbolt-compiler"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f940282df545771fa097fd2c3190d1f989d0e9c42f22465bed68c414f7b6cb2"
+dependencies = [
+ "sandbolt-bytecode",
+ "sandbolt-regexp",
+ "sandbolt-syntax",
+ "sandbolt-unicode",
+]
+
+[[package]]
+name = "sandbolt-dtoa"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "258b89fcaa798383dd02d7ff1f63c0423b5adea32099c3fef86b8597220ee64e"
+
+[[package]]
+name = "sandbolt-regexp"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "265a2d618ea372a1755d7028ed5edb89fa160643e09c7ac7666e0928a8578b5f"
+dependencies = [
+ "sandbolt-unicode",
+]
+
+[[package]]
+name = "sandbolt-runtime"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b61688c5ae98305be09ded6914aff7a0b9ea7c0a52045b02649c98c50e2fdf97"
+dependencies = [
+ "sandbolt-bigint",
+ "sandbolt-bytecode",
+ "sandbolt-compiler",
+ "sandbolt-dtoa",
+ "sandbolt-regexp",
+ "sandbolt-syntax",
+ "sandbolt-unicode",
+]
+
+[[package]]
+name = "sandbolt-syntax"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c54217b5b31a5d5bc7f64f809ea4f463fb6b22edcd95d3ccf30055ae117b80c"
+dependencies = [
+ "sandbolt-dtoa",
+ "sandbolt-regexp",
+ "sandbolt-unicode",
+]
+
+[[package]]
+name = "sandbolt-unicode"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f773bcb5c1625682d78fc09c745bee125c403782f7c061d254070d50207e1813"
 
 [[package]]
 name = "schannel"

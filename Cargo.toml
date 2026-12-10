@@ -16,10 +16,14 @@ name = "arko-studio"
 path = "src/main.rs"
 
 [features]
-default = ["dictation"]
+default = ["dictation", "code-mode"]
 # Dictation: Arko's speech engine and the kit's microphone (cpal, which needs ALSA's
 # development files on Linux, `libasound2-dev`). Without it the record button doesn't show.
 dictation = ["arko/dictation", "gpui-kit/speech"]
+# Code mode: the agents' run_code tool, which runs their JavaScript on Arko's engine (Sandbolt)
+# in a child process, this same program started with the argument `code-runner`. Without it,
+# run_code says the build has no code mode, and sessions can't switch to the modes that offer it.
+code-mode = ["arko/code-mode"]
 
 [dependencies]
 # GPUI Kit, Mesa Hills Research's fork, published as the `mhr-gpui-kit` crates. It pins the
@@ -105,3 +109,14 @@ taffy = { opt-level = 3 }
 # The speech engine is far too slow to dictate with unoptimized.
 telmo = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
+# Unoptimized, the JavaScript engine of run_code runs several times slower, and code that
+# computes reaches its time limit sooner.
+sandbolt = { opt-level = 3 }
+sandbolt-bigint = { opt-level = 3 }
+sandbolt-bytecode = { opt-level = 3 }
+sandbolt-compiler = { opt-level = 3 }
+sandbolt-dtoa = { opt-level = 3 }
+sandbolt-regexp = { opt-level = 3 }
+sandbolt-runtime = { opt-level = 3 }
+sandbolt-syntax = { opt-level = 3 }
+sandbolt-unicode = { opt-level = 3 }

@@ -4,6 +4,10 @@
 use arko_studio::{Startup, assets::Assets, fonts, paths, workspace};
 
 fn main() {
+    // Started as run_code's runner, this process runs the agent's code and
+    // exits here, before it reads the app's settings or opens a window.
+    #[cfg(feature = "code-mode")]
+    arko::code_mode::run_if_asked();
     // Before any other thread starts: `claude` where Claude Code installs
     // it, when it isn't on the PATH, so every session finds it.
     if let Some(folder) = arko::accounts::add_to_path() {
