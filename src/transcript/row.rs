@@ -3066,8 +3066,10 @@ impl TranscriptView {
             color: Some(color),
             ..HighlightStyle::default()
         };
-        // Find searches the lines whole, and each draws as it fits.
+        // Find searches the lines whole, and each draws as it fits, with
+        // its matches from those of all of them.
         let (text, ranges) = code_run::calls_text(calls, full);
+        let marks = self.marks(id, Place::Calls, &text, ink, cx);
         let line_of =
             |n: usize,
              fitted: &code_run::Fitted,
@@ -3076,11 +3078,9 @@ impl TranscriptView {
                     ("run-call-text", (id as usize) << 16 | n),
                     id,
                     Place::Calls,
-                    (&text, ranges[n].clone(), n),
+                    (&marks, ranges[n].clone(), n),
                     fitted,
-                    ink,
                     styles,
-                    cx,
                 )
             };
         // Where Find landed in the lines, if it did.

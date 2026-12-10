@@ -30,6 +30,9 @@ use crate::prefs::TranscriptView as View;
 /// the transcript's texts off the UI thread.
 const FOLD_IN_BACKGROUND: usize = 256 * 1024;
 
+/// A stretch of text and how a match paints it.
+pub(super) type Mark = (Range<usize>, HighlightStyle);
+
 /// Where in an entry a match is, in the order the entry shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Place {
@@ -1568,26 +1571,43 @@ impl TranscriptView {
         self.current_match().map(|found| found.range)
     }
 
-    /// The line `line` of `place`'s text `text` as `fitted` shows it,
-    /// selectable on its own as line `n` of its row's details, with the
-    /// matches in it and `styles` (in `fitted`'s text) painted on it.
+    /// The matches of `place` in `text`, drawn in `ink`, in order, painted
+    /// as [`Self::marked`] paints them, for the lines of a text to share.
+    pub(super) fn marks(
+        &self,
+        entry: u64,
+        place: Place,
+        text: &str,
+        ink: Ink,
+        cx: &App,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut marks = self.highlights(entry, place, text, ink, cx);
+        marks.sort_by_key(|(range, _)| range.start);
+        marks
+    }
+
+    /// The line `line` of `place`'s text as `fitted` shows it, selectable
+    /// on its own as line `n` of its row's details, with the text's `marks`
+    /// ([`Self::marks`]) in it and `styles` (in `fitted`'s text) painted on
+    /// it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn marked_fitted(
         &self,
         id: impl Into<ElementId>,
         entry: u64,
         place: Place,
-        (text, line, n): (&str, Range<usize>, usize),
+        (marks, line, n): (&[Mark], Range<usize>, usize),
         fitted: &super::code_run::Fitted,
-        ink: Ink,
         styles: Vec<(Range<usize>, HighlightStyle)>,
-        cx: &App,
     ) -> AnyElement {
         let inside = |range: &Range<usize>| line.start <= range.start && range.end <= line.end;
-        let found: Vec<(Range<usize>, HighlightStyle)> = self
-            .highlights(entry, place, text, ink, cx)
-            .into_iter()
+        // (The marks are in order: those of the line are together.)
+        let first = marks.partition_point(|(range, _)| range.start < line.start);
+        let found: Vec<(Range<usize>, HighlightStyle)> = marks[first..]
+            .iter()
+            .take_while(|(range, _)| range.start < line.end)
             .filter(|(range, _)| inside(range))
+            .cloned()
             .flat_map(|(range, style)| {
                 fitted
                     .shown(range.start - line.start..range.end - line.start)
