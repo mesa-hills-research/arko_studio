@@ -885,9 +885,13 @@ fn offered_with(mock: &Mock, text: &str) -> Vec<String> {
 #[cfg(feature = "code-mode")]
 #[gpui_kit::test]
 fn a_session_offers_run_code_when_its_tools_ask_for_it(cx: &mut TestAppContext) {
-    use arko::code_mode::RUN_CODE;
+    use arko::code_mode::{RUN_CODE, Tools};
     let mock = Mock::start(|_, _| answer("Done.", Duration::ZERO));
     let app = start(cx, &mock);
+    // (Chosen, so ARKO_TOOLS in the test's environment doesn't decide.)
+    cx.update(|cx| {
+        crate::prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(Tools::Classic))
+    });
     app.send(cx, "Count the files.");
     app.wait_for_text(cx, "Done.");
     let session = app.shown(cx).unwrap();
