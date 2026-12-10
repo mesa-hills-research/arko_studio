@@ -24,18 +24,23 @@ use std::sync::Arc;
 
 use gpui_kit::base::{SelectableText, TextSelectionEvent, TextSelectionHandle, TextSelectionRun};
 use gpui_kit::*;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Room past the edge a row may take, for the sums of fractional widths.
 const SLACK: f32 = 0.01;
 
-/// The widths of the code font's characters at its size, each measured the
-/// first time it's needed.
+/// The widths of the code font's characters at its size, and of the
+/// clusters of characters drawn as one (an emoji of several, a flag), each
+/// measured the first time it's needed.
 pub(super) struct Widths {
     font: FontId,
     size: Pixels,
     text_system: Arc<TextSystem>,
     ascii: [Option<f32>; 128],
     other: HashMap<char, f32>,
+    clusters: HashMap<String, f32>,
+    lines: WindowTextSystem,
+    spec: Font,
     /// What they were measured for: the font's family, its features and its
     /// size.
     key: (SharedString, FontFeatures, Pixels),
@@ -44,16 +49,20 @@ pub(super) struct Widths {
 impl Widths {
     pub fn new(family: SharedString, features: FontFeatures, size: Pixels, cx: &App) -> Self {
         let text_system = cx.text_system().clone();
-        let font = text_system.resolve_font(&Font {
+        let spec = Font {
             features: features.clone(),
             ..font(family.clone())
-        });
+        };
+        let font = text_system.resolve_font(&spec);
         Self {
             font,
             size,
+            lines: WindowTextSystem::new(text_system.clone()),
             text_system,
             ascii: [None; 128],
             other: HashMap::new(),
+            clusters: HashMap::new(),
+            spec,
             key: (family, features, size),
         }
     }
@@ -78,6 +87,32 @@ impl Widths {
             }
         } else {
             *self.other.entry(c).or_insert_with(|| measure(c))
+        }
+    }
+
+    /// The width the grapheme cluster `cluster` takes in a line.
+    pub fn of_cluster(&mut self, cluster: &str) -> f32 {
+        let mut chars = cluster.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => self.of(c),
+            (None, _) => 0.,
+            _ => {
+                if let Some(width) = self.clusters.get(cluster) {
+                    return *width;
+                }
+                let run = TextRun {
+                    len: cluster.len(),
+                    font: self.spec.clone(),
+                    color: Hsla::default(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line = self.lines.layout_line(cluster, self.size, &[run], None);
+                let width = f32::from(line.width);
+                self.clusters.insert(cluster.to_string(), width);
+                width
+            }
         }
     }
 }
@@ -128,7 +163,7 @@ impl Plan {
         text: &str,
         width: f32,
         numbers: usize,
-        widths: &mut impl FnMut(char) -> f32,
+        widths: &mut impl FnMut(&str) -> f32,
     ) -> Self {
         let mut drawn = String::with_capacity(text.len());
         let mut breaks = Vec::new();
@@ -245,7 +280,7 @@ pub(super) fn rows(
     text: &str,
     width: f32,
     numbers: usize,
-    widths: &mut impl FnMut(char) -> f32,
+    widths: &mut impl FnMut(&str) -> f32,
 ) -> usize {
     each_break(text, width, numbers, widths, |_, _| {})
 }
@@ -268,15 +303,16 @@ fn gutter(line: &str, numbers: usize) -> usize {
 
 /// Breaks each line of `text` to `width`, calling `on_break` with where
 /// in the text each row after a line's first starts and the spaces it's
-/// indented by. Returns the rows.
+/// indented by. Returns the rows. A row breaks between grapheme clusters,
+/// so an emoji of several characters or a flag stays whole.
 fn each_break(
     text: &str,
     width: f32,
     numbers: usize,
-    widths: &mut impl FnMut(char) -> f32,
+    widths: &mut impl FnMut(&str) -> f32,
     mut on_break: impl FnMut(usize, usize),
 ) -> usize {
-    let space = widths(' ').max(0.1);
+    let space = widths(" ").max(0.1);
     let mut rows = 0;
     let mut chars: Vec<(usize, f32, bool)> = Vec::new();
     let mut start_of_line = 0;
@@ -285,17 +321,18 @@ fn each_break(
         let at = start_of_line;
         start_of_line += line.len() + 1;
         let lead = gutter(line, numbers);
-        let lead_width: f32 = line[..lead].chars().map(&mut *widths).sum();
+        let lead_width: f32 = line[..lead].graphemes(true).map(&mut *widths).sum();
         chars.clear();
         let mut x = lead_width;
         let mut fits = true;
-        for (ix, c) in line[lead..].char_indices() {
-            let w = widths(c);
+        for (ix, cluster) in line[lead..].grapheme_indices(true) {
+            let w = widths(cluster);
+            let blank = cluster == " " || cluster == "\t";
             x += w;
-            if c != ' ' && x > width + SLACK {
+            if !blank && x > width + SLACK {
                 fits = false;
             }
-            chars.push((at + lead + ix, w, c == ' ' || c == '\t'));
+            chars.push((at + lead + ix, w, blank));
         }
         if fits {
             continue;
@@ -502,9 +539,14 @@ impl Element for SoftText {
 mod tests {
     use super::{Plan, rows};
 
-    /// Every character one wide, a wide one (漢) two.
-    fn cells(c: char) -> f32 {
-        if c == '漢' { 2. } else { 1. }
+    /// Every character one wide, a wide one (漢) two, an emoji of several
+    /// two.
+    fn cells(cluster: &str) -> f32 {
+        match cluster {
+            "漢" => 2.,
+            _ if cluster.chars().count() > 1 => 2.,
+            _ => 1.,
+        }
     }
 
     fn drawn(text: &str, width: f32, numbers: usize) -> String {
@@ -524,6 +566,12 @@ mod tests {
         // Spaces past the edge don't break a row.
         assert_eq!(drawn("abcd      ", 4., 0), "abcd      ");
         assert_eq!(drawn("漢漢漢", 4., 0), "漢漢\n漢");
+        // A cluster of characters drawn as one stays whole.
+        let coder = "\u{1F469}\u{200D}\u{1F4BB}";
+        assert_eq!(
+            drawn(&format!("000{coder}XYZ"), 4., 0),
+            format!("000\n{coder}XY\nZ")
+        );
     }
 
     #[test]

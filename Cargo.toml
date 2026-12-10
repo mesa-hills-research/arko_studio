@@ -59,6 +59,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Find matches accents however they're written (NFC).
 unicode-normalization = "0.1.25"
+unicode-segmentation = "1.13.3"
 # The IDs of the background jobs the app asks the engine to stop.
 uuid = "1"
 

@@ -122,3 +122,26 @@ fn a_files_long_lines_hang_under_their_code(cx: &mut TestAppContext) {
     }
     assert_eq!(*rows.last().unwrap(), "3  }");
 }
+
+/// An emoji of several characters stays whole where a row breaks before
+/// it in the app's fonts.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_row_breaks_between_clusters_in_the_apps_fonts() {
+    use gpui_kit::component::ActiveTheme as _;
+    let mut cx = super::height_tests::real::app();
+    cx.update(|cx| {
+        let theme = cx.theme();
+        let (family, features) = (
+            theme.mono_font_family.clone(),
+            theme.mono_font_features.clone(),
+        );
+        let mut widths = super::wrap::Widths::new(family, features, theme.mono_font_size, cx);
+        let coder = "\u{1F469}\u{200D}\u{1F4BB}";
+        let text = format!("{}{coder}XYZ", "0".repeat(30));
+        let width = 30. * widths.of('0') + widths.of('\u{1F469}') + 0.05;
+        let plan = super::wrap::Plan::new(&text, width, 0, &mut |c| widths.of_cluster(c));
+        assert!(plan.drawn.contains(coder), "{:?}", plan.drawn);
+        assert_eq!(plan.rows, 2, "{:?}", plan.drawn);
+    });
+}

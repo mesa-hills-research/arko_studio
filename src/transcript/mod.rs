@@ -2807,7 +2807,9 @@ impl TranscriptView {
             planned.used = frame;
             return planned.plan.clone();
         }
-        let plan = Rc::new(wrap::Plan::new(text, width, numbers, &mut |c| widths.of(c)));
+        let plan = Rc::new(wrap::Plan::new(text, width, numbers, &mut |c| {
+            widths.of_cluster(c)
+        }));
         if plans.len() >= PLANS
             && !plans.contains_key(&(entry, place))
             && let Some(oldest) = plans
@@ -2849,7 +2851,7 @@ impl TranscriptView {
             return planned.plan.rows;
         }
         let mut widths = self.widths(cx);
-        wrap::rows(text, width, numbers, &mut |c| widths.of(c))
+        wrap::rows(text, width, numbers, &mut |c| widths.of_cluster(c))
     }
 
     /// The rows the monospaced `text` takes as GPUI wraps it in `width`
