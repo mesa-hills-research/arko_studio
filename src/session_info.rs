@@ -39,6 +39,9 @@ use arko::workers;
 /// Why some settings can't change any more.
 pub const FIXED: &str = "Fixed once the conversation started.";
 
+/// Why the tools can't change while a turn works, as Arko says it.
+const TOOLS_AFTER_TURN: &str = "Change tools after the turn ends.";
+
 /// How long a switch or a segment shows the user's choice before the
 /// session's status does (the status comes about half a second after a
 /// change, and says why not when the session refused it).
@@ -799,6 +802,10 @@ impl Render for SessionInfo {
         };
         let agent = mode == Mode::Agent;
         let started = reading.models.started;
+        let working = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.read(cx).is_working());
         let settings = reading.settings.clone();
         // Choices the status now shows are held no more.
         self.held
@@ -976,6 +983,7 @@ impl Render for SessionInfo {
         };
         // While the session can change them, the tools of its current
         // conversation, or those it switches to, and what a change does.
+        // Arko takes a change only between turns.
         let tools = settings.tools.as_ref().map(|status| {
             let choose = Tools::ALL
                 .map(|tools| choose("tools", tools.name(), format!("/tools {}", tools.name())));
@@ -986,10 +994,12 @@ impl Render for SessionInfo {
             let group = ToggleGroup::new("tools")
                 .segmented()
                 .small()
+                .disabled(working)
                 .children(Tools::ALL.map(|tools| {
                     Toggle::new(SharedString::from(format!("tools-{}", tools.name())))
                         .label(tools_label(tools))
                         .checked(tools == current)
+                        .when(working, |this| this.tooltip(TOOLS_AFTER_TURN))
                 }))
                 .on_click(move |checks, window, cx| {
                     if let Some(ix) = clicked(checks, Tools::ALL.map(|tools| tools == current)) {
@@ -2750,8 +2760,9 @@ mod view_tests {
 
     /// The tools send the terminal's `/tools`, and show the choice at once,
     /// then the one the session's status says, which may be one its
-    /// conversation switches to at the next message. A session that can't
-    /// change its tools (a chat, or a build without code mode) shows none.
+    /// conversation switches to at the next message. They take no click
+    /// while a turn works. A session that can't change its tools (a chat,
+    /// or a build without code mode) shows none.
     #[gpui_kit::test]
     fn the_tools_send_the_terminals_command(cx: &mut TestAppContext) {
         use arko::code_mode::Tools;
@@ -2790,7 +2801,8 @@ mod view_tests {
         .unwrap();
         cx.run_until_parked();
         assert!(shows(window, cx, "session-info"));
-        assert!(!shows(window, cx, "tools"));
+        assert!(!shows(window, cx, "tools-classic"));
+        assert!(!shows(window, cx, "tools-about"));
         session.update(cx, |session, cx| {
             session.set_status(reading(Some(classic.clone())), Activity::default(), cx)
         });
@@ -2830,6 +2842,20 @@ mod view_tests {
         cx.run_until_parked();
         assert_eq!(checked(cx, "tools-code"), Some(true));
         assert_eq!(checked(cx, "tools-classic"), Some(false));
+        // While a turn works, Arko would refuse a change, so the choices
+        // take no click and keep showing the session's.
+        let working = Activity {
+            working: true,
+            ..Activity::default()
+        };
+        session.update(cx, |session, cx| {
+            session.set_status(reading(Some(switching.clone())), working, cx)
+        });
+        cx.run_until_parked();
+        click_in_info(window, cx, "tools-both");
+        assert_eq!(checked(cx, "tools-code"), Some(true));
+        assert_eq!(checked(cx, "tools-both"), Some(false));
+        assert_eq!(sent(&session, cx), ["/tools both", "/tools code"]);
     }
 
     /// The session's keep-warm shows with the cache timer's choices, which
