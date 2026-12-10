@@ -2764,7 +2764,7 @@ impl TranscriptView {
                 .child(whole)
         }));
         // The first lines of a long text show, and a button opens it all.
-        let door = |text: Arc<str>, key: &'static str, title: String| {
+        let door = |text: Arc<str>, key: &'static str, title: String, syntax: Option<Syntax>| {
             let label = show_all(&text)?;
             let title: SharedString = title.into();
             Some(
@@ -2773,7 +2773,7 @@ impl TranscriptView {
                     .xsmall()
                     .label(label)
                     .on_click(move |_, window, cx| {
-                        open_output(title.clone(), text.clone(), window, cx)
+                        open_output(title.clone(), text.clone(), syntax, window, cx)
                     }),
             )
         };
@@ -2810,11 +2810,17 @@ impl TranscriptView {
                     parameters.clone(),
                     "all-parameters",
                     format!("Parameters of {line}"),
+                    None,
                 ))
                 .when_some(output, |this, output| {
                     this.child(caption("Result"))
                         .child(block(&output, "output", Place::Output))
-                        .children(door(output, "all-output", format!("Result of {line}")))
+                        .children(door(
+                            output,
+                            "all-output",
+                            format!("Result of {line}"),
+                            None,
+                        ))
                 })
                 .into_any_element();
         }
@@ -2867,9 +2873,14 @@ impl TranscriptView {
                         .tooltip("Copy the code"),
                 )
         });
-        let code_door = code
-            .clone()
-            .and_then(|code| door(code, "all-code", format!("Code of {line}")));
+        let code_door = code.clone().and_then(|code| {
+            door(
+                code,
+                "all-code",
+                format!("Code of {line}"),
+                syntax_of(entry, Place::Code),
+            )
+        });
         let run_calls = code
             .is_some()
             .then(|| code_run::calls(item))
@@ -3006,9 +3017,14 @@ impl TranscriptView {
             .children(run_calls)
             .children(framed)
             .children(card)
-            .children(
-                output.and_then(|output| door(output, "all-output", format!("Output of {line}"))),
-            )
+            .children(output.and_then(|output| {
+                door(
+                    output,
+                    "all-output",
+                    format!("Output of {line}"),
+                    syntax_of(entry, Place::Output),
+                )
+            }))
             .into_any_element()
     }
 
@@ -4057,21 +4073,59 @@ impl TranscriptView {
 }
 
 /// Shows a command's whole output in a dialog, as a list that lays out only
-/// the lines on screen.
-fn open_output(title: SharedString, text: Arc<str>, window: &mut Window, cx: &mut App) {
-    open_output_at(title, text, None, window, cx);
+/// the lines on screen, coloured as `syntax` says.
+fn open_output(
+    title: SharedString,
+    text: Arc<str>,
+    syntax: Option<Syntax>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_output_at(title, text, None, syntax, window, cx);
+}
+
+/// How a whole text is coloured: as code in `language`, its lines each
+/// after a number `numbers` wide (a file's), or none (a code run's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Syntax {
+    pub language: &'static str,
+    pub numbers: usize,
+}
+
+/// The colouring of a call's content `place` (its code, or a file's lines
+/// in its output), if it has one.
+pub(super) fn syntax_of(entry: &super::model::Entry, place: Place) -> Option<Syntax> {
+    match place {
+        Place::Code => code_run::code(entry).map(|_| Syntax {
+            language: "javascript",
+            numbers: 0,
+        }),
+        Place::Output => {
+            let result = entry.result.as_ref()?;
+            if !matches!(result.content, Some(ContentKind::Lines | ContentKind::Diff)) {
+                return None;
+            }
+            let language = code_run::language_of(result.language.as_deref()?)?;
+            Some(Syntax {
+                language,
+                numbers: output_look(entry).0,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Shows a command's whole output in a dialog, at the bytes `at` (a match
-/// of a find), marked.
+/// of a find), marked, coloured as `syntax` says.
 pub(super) fn open_output_at(
     title: SharedString,
     text: Arc<str>,
     at: Option<std::ops::Range<usize>>,
+    syntax: Option<Syntax>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let viewer = cx.new(|cx| OutputViewer::new(text, at, cx));
+    let viewer = cx.new(|cx| OutputViewer::new(text, at, syntax, cx));
     window.open_dialog(cx, move |dialog, _, _| {
         let viewer = viewer.clone();
         dialog
@@ -4081,6 +4135,12 @@ pub(super) fn open_output_at(
     });
 }
 
+/// The largest text the viewer colours. Its colours come on a thread of
+/// their own, and take about 2.7 s a MiB in a debug build (0.4 s for 64
+/// KiB), so past this a huge file stays plain rather than keep a core
+/// busy for seconds.
+const COLOURED_BYTES: usize = 1024 * 1024;
+
 /// A long output, one row per line.
 struct OutputViewer {
     text: Arc<str>,
@@ -4088,10 +4148,18 @@ struct OutputViewer {
     list: ListState,
     /// The bytes of a match it opened at, marked.
     marked: Option<std::ops::Range<usize>>,
+    /// Its colours, in order, once they're worked out.
+    styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    _colouring: Option<Task<()>>,
 }
 
 impl OutputViewer {
-    fn new(text: Arc<str>, at: Option<std::ops::Range<usize>>, _: &mut Context<Self>) -> Self {
+    fn new(
+        text: Arc<str>,
+        at: Option<std::ops::Range<usize>>,
+        syntax: Option<Syntax>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut lines = Vec::new();
         let mut start = 0;
         for line in text.split_inclusive('\n') {
@@ -4109,12 +4177,55 @@ impl OutputViewer {
                 offset_in_item: px(0.),
             });
         }
+        // The colours are worked out off the window's thread, and the text
+        // shows plain until they come.
+        let colouring = syntax
+            .filter(|_| text.len() <= COLOURED_BYTES)
+            .map(|syntax| {
+                let (text, theme) = (text.clone(), cx.theme().highlight_theme.clone());
+                let styles = cx.background_spawn(async move {
+                    if syntax.numbers > 0 {
+                        code_run::lines_styles(&text, syntax.numbers, syntax.language, &theme)
+                    } else {
+                        code_run::styles_in(&text, syntax.language, &theme)
+                    }
+                });
+                cx.spawn(async move |this, cx| {
+                    let styles = styles.await;
+                    this.update(cx, |this, cx| {
+                        this.styles = styles;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+            });
         Self {
             text,
             lines,
             list,
             marked: at,
+            styles: Vec::new(),
+            _colouring: colouring,
         }
+    }
+
+    /// The colours of `line` of the text, from its start.
+    fn line_styles(
+        &self,
+        line: std::ops::Range<usize>,
+    ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+        let first = self
+            .styles
+            .partition_point(|(range, _)| range.end <= line.start);
+        self.styles[first..]
+            .iter()
+            .take_while(|(range, _)| range.start < line.end)
+            .filter_map(|(range, style)| {
+                let start = range.start.max(line.start);
+                let end = range.end.min(line.end);
+                (start < end).then(|| (start - line.start..end - line.start, *style))
+            })
+            .collect()
     }
 
     /// What Copy all copies: the output itself, shared, not a copy of it
@@ -4162,20 +4273,28 @@ impl Render for OutputViewer {
                                     at.start.max(range.start) - range.start
                                         ..at.end.min(range.end) - range.start
                                 });
+                            let styles = viewer.line_styles(range.clone());
                             let text = match marked {
                                 Some(marked) if line.get(marked.clone()).is_some() => {
                                     let (_, strong) = super::find::match_colors(cx);
+                                    let hit = HighlightStyle {
+                                        background_color: Some(strong),
+                                        ..HighlightStyle::default()
+                                    };
+                                    let mut styles =
+                                        super::find::around(styles, &[(marked.clone(), hit)]);
+                                    styles.push((marked, hit));
+                                    styles.sort_by_key(|(range, _)| range.start);
                                     StyledText::new(line)
-                                        .with_highlights([(
-                                            marked,
-                                            HighlightStyle {
-                                                background_color: Some(strong),
-                                                ..HighlightStyle::default()
-                                            },
-                                        )])
+                                        .with_highlights(styles)
+                                        .into_any_element()
+                                }
+                                _ if styles.is_empty() => {
+                                    SelectableText::new(("output-line", ix as u64), line)
                                         .into_any_element()
                                 }
                                 _ => SelectableText::new(("output-line", ix as u64), line)
+                                    .highlights(styles)
                                     .into_any_element(),
                             };
                             div().px_2().child(text).into_any_element()
@@ -4562,9 +4681,49 @@ mod tests {
     #[gpui_kit::test]
     fn the_output_dialogs_copy_shares_the_output(cx: &mut gpui_kit::TestAppContext) {
         let text: Arc<str> = "line\n".repeat(100_000).into();
-        let viewer = cx.new(|cx| OutputViewer::new(text.clone(), None, cx));
+        let viewer = cx.new(|cx| OutputViewer::new(text.clone(), None, None, cx));
         let copy = cx.read(|cx| viewer.read(cx).copy_value());
         assert_eq!(copy.as_ptr(), text.as_ptr());
+    }
+
+    /// Show all colours a code run's code and a file's lines, past their
+    /// numbers, once their colours come from their own thread, and leaves a
+    /// text past its size plain.
+    #[gpui_kit::test]
+    fn the_output_dialog_keeps_the_codes_colours(cx: &mut gpui_kit::TestAppContext) {
+        super::super::tests::start(cx);
+        let open = |text: &str, syntax, cx: &mut gpui_kit::TestAppContext| {
+            let text: Arc<str> = text.into();
+            let viewer = cx.new(|cx| OutputViewer::new(text, None, Some(syntax), cx));
+            cx.run_until_parked();
+            viewer
+        };
+        let code = super::Syntax {
+            language: "javascript",
+            numbers: 0,
+        };
+        let viewer = open("const a = 1;\nreturn a;", code, cx);
+        let first = cx.read(|cx| viewer.read(cx).line_styles(0..12));
+        assert!(!first.is_empty());
+        let second = cx.read(|cx| viewer.read(cx).line_styles(13..22));
+        assert!(
+            second.iter().any(|(range, _)| range.start == 0),
+            "{second:?}"
+        );
+        let lines = super::Syntax {
+            language: "rust",
+            numbers: 2,
+        };
+        let viewer = open(" 9  fn a() {}\n10  let b = 1;", lines, cx);
+        let styles = cx.read(|cx| viewer.read(cx).styles.clone());
+        assert!(!styles.is_empty());
+        assert!(
+            styles.iter().all(|(range, _)| range.start >= 4),
+            "{styles:?}"
+        );
+        let huge = "let a = 1;\n".repeat(super::COLOURED_BYTES / 10);
+        let viewer = open(&huge, code, cx);
+        assert!(cx.read(|cx| viewer.read(cx).styles.is_empty()));
     }
 
     #[test]

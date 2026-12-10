@@ -897,7 +897,11 @@ impl TranscriptView {
             Place::Code => format!("Code of {line}"),
             _ => format!("Output of {line}"),
         };
-        row::open_output_at(title.into(), text, Some(found.range), window, cx);
+        let syntax = self
+            .model
+            .entry(found.entry)
+            .and_then(|entry| row::syntax_of(entry, found.place));
+        row::open_output_at(title.into(), text, Some(found.range), syntax, window, cx);
     }
 
     /// Opens what hides the current match, scrolls to it if it isn't on
@@ -2250,7 +2254,7 @@ mod tests;
 
 /// `styles`, less what the `found` matches cover, which they paint
 /// themselves: a style a match falls in keeps its ink on either side of it.
-fn around(
+pub(super) fn around(
     styles: Vec<(Range<usize>, HighlightStyle)>,
     found: &[(Range<usize>, HighlightStyle)],
 ) -> Vec<(Range<usize>, HighlightStyle)> {
