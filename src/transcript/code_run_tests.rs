@@ -256,3 +256,55 @@ fn quiet_says_what_the_calls_did_in_the_order_they_came() {
     assert!(!code_run::calls_show(&running, false));
     assert!(code_run::calls_show(&running, true));
 }
+
+/// A run's Quiet row says how it runs, its count of calls and the call that
+/// runs, in the room its words leave, the call first to give way.
+#[gpui_kit::test]
+fn a_running_code_runs_row_says_how_it_runs_where_there_is_room(cx: &mut TestAppContext) {
+    use gpui_kit::{Bounds, Point, WindowBounds, WindowOptions, px, size};
+    start(cx);
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Quiet));
+    let feed = Feed::new("main");
+    feed.user("Run the tests.", Source::App, Delivery::Turn);
+    feed.turn_started();
+    run(
+        &feed,
+        "test",
+        "for (const name of [\"a\", \"b\"]) {\n  await tools.shell({ command: `cargo test -p ${name}` });\n}",
+        &[
+            (
+                "shell",
+                json!({ "command": "cargo test -p a" }),
+                Some((NestedCallOutcome::Finished, "exit code 0, 1.0 s\n")),
+            ),
+            ("shell", json!({ "command": "cargo test -p b" }), None),
+        ],
+        None,
+    );
+    let live = |width: f32, cx: &mut TestAppContext| {
+        let feed = feed.clone();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(width), px(400.)),
+            })),
+            ..Default::default()
+        };
+        let (window, view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| TranscriptView::new(&feed, AgentFilter::Main, window, cx))
+                })
+            })
+            .unwrap();
+        settle(cx, window);
+        let id = run_call(&view, cx);
+        cx.read(|cx| {
+            let view = view.read(cx);
+            view.live_shown(&view.quiet[&id])
+        })
+    };
+    assert_eq!(live(1300., cx), ["2 tool calls", "running cargo test -p b"]);
+    assert_eq!(live(560., cx), ["2 tool calls"]);
+    assert!(live(380., cx).is_empty());
+}

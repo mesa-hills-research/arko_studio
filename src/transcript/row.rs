@@ -3181,6 +3181,9 @@ impl TranscriptView {
             );
         }
         let mut note: Vec<String> = words.note.iter().cloned().collect();
+        // How it runs (a code run's count of calls, then the call that
+        // runs), in the room its words leave, its last part going first.
+        note.extend(self.live_shown(row));
         if let Some(running) = running {
             note.push(duration((self.clock)() - running.at));
         }
@@ -3215,9 +3218,40 @@ impl TranscriptView {
             .find(|item| item.kind == Kind::Call && item.status == Some(CallStatus::Running))
     }
 
+    /// The parts of how a Quiet row runs ([`quiet::Words::live`]) that fit
+    /// in the room its words and the rest of its line leave, from the
+    /// first. None where the line has no room to measure yet.
+    pub(super) fn live_shown(&self, row: &QuietRow) -> Vec<String> {
+        if row.words.live.is_empty() {
+            return Vec::new();
+        }
+        let Some((room, m)) = self.line_room(false) else {
+            return Vec::new();
+        };
+        let advance = m.mono.advance();
+        let mut left = room - self.row_width(row, room, m);
+        let mut shown = Vec::new();
+        for part in &row.words.live {
+            // (After " · ", and the gap before the note when it starts it.)
+            let width = (part.chars().count() + 3) as f32 * advance;
+            if width > left {
+                break;
+            }
+            left -= width;
+            shown.push(part.clone());
+        }
+        shown
+    }
+
     /// Whether a Quiet row cuts its words in `room` pixels. One that does
     /// opens to its call as written.
     pub(super) fn row_cut(&self, row: &QuietRow, room: f32, m: &Metrics) -> bool {
+        self.row_width(row, room, m) > room
+    }
+
+    /// How wide a Quiet row's line is with its words whole, in a line
+    /// `room` pixels wide, without how it runs ([`Self::live_shown`]).
+    fn row_width(&self, row: &QuietRow, room: f32, m: &Metrics) -> f32 {
         let words = &row.words;
         let advance = m.mono.advance();
         let mut after = 0.;
@@ -3246,7 +3280,7 @@ impl TranscriptView {
                 after += self.action_width(item, self.job_line(item).as_ref(), m);
             }
         }
-        words.text.chars().count() as f32 * advance + after + GAP * m.rem > room
+        words.text.chars().count() as f32 * advance + after + GAP * m.rem
     }
 
     /// A Quiet row, its marker and what its calls did in a few words, cut
