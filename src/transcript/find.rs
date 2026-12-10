@@ -1479,86 +1479,51 @@ impl TranscriptView {
         self.found(entry, place, selectable.highlights(highlights))
     }
 
-    /// [`Self::marked`], with the ranges `muted` of `text` (the numbers of a
-    /// file's lines) in `muted_color`, where no match covers them.
+    /// `text` of `place`, drawn as `plan` breaks it ([`super::wrap`]),
+    /// selectable as usual, with `styles` (its code's colours, a file's
+    /// numbers muted) and its matches painted on it, a match over a style
+    /// where it falls.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn marked_with(
+    pub(super) fn marked_soft(
         &self,
         id: impl Into<ElementId>,
         entry: u64,
         place: Place,
-        text: impl Into<SharedString>,
+        text: SharedString,
         ink: Ink,
-        muted: Vec<Range<usize>>,
-        muted_color: Hsla,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        plan: std::rc::Rc<super::wrap::Plan>,
         cx: &App,
     ) -> AnyElement {
-        let text = text.into();
-        let found = self.highlights(entry, place, &text, ink, cx);
-        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = muted
-            .into_iter()
-            .filter(|range| {
-                text.get(range.clone()).is_some()
-                    && !found
-                        .iter()
-                        .any(|(hit, _)| hit.start < range.end && range.start < hit.end)
-            })
-            .map(|range| {
-                (
-                    range,
-                    HighlightStyle {
-                        color: Some(muted_color),
-                        ..HighlightStyle::default()
-                    },
-                )
-            })
-            .collect();
-        let has_found = !found.is_empty();
-        highlights.extend(found);
-        highlights.sort_by_key(|(range, _)| range.start);
-        let selectable = self.selectable(id, entry, place, text);
-        if highlights.is_empty() {
-            return selectable.into_any_element();
-        }
-        let selectable = selectable.highlights(highlights);
-        if !has_found {
-            return selectable.into_any_element();
-        }
-        self.found(entry, place, selectable)
-    }
-
-    /// [`Self::marked`], over the colours `syntax` of code, which a match
-    /// covers where it falls.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn marked_code(
-        &self,
-        id: impl Into<ElementId>,
-        entry: u64,
-        place: Place,
-        text: impl Into<SharedString>,
-        ink: Ink,
-        syntax: Vec<(Range<usize>, HighlightStyle)>,
-        cx: &App,
-    ) -> AnyElement {
-        let text = text.into();
         let found = self.highlights(entry, place, &text, ink, cx);
         let has_found = !found.is_empty();
-        let syntax = syntax
+        let styles = styles
             .into_iter()
             .filter(|(range, _)| text.get(range.clone()).is_some())
             .collect();
-        let mut highlights = around(syntax, &found);
+        let mut highlights = around(styles, &found);
         highlights.extend(found);
         highlights.sort_by_key(|(range, _)| range.start);
-        let selectable = self.selectable(id, entry, place, text);
-        if highlights.is_empty() {
-            return selectable.into_any_element();
+        let highlights = plan.drawn_styles(highlights);
+        let at = |offset: usize| plan.drawn_at(offset);
+        let current = has_found
+            .then(|| {
+                let find = self.find.as_ref()?;
+                let key = find
+                    .current
+                    .filter(|key| key.entry == entry && key.place == place)?;
+                let found = self.current_match()?;
+                Some((key, at(found.range.start), find.plain_reveal.clone()))
+            })
+            .flatten();
+        let soft = self.soft_text(id, entry, place, text, plan.clone(), highlights);
+        match current {
+            Some((key, offset, reveal)) => {
+                plain::FoundText::new(soft, key, offset, reveal, self.list.handle())
+                    .into_any_element()
+            }
+            None => soft.into_any_element(),
         }
-        let selectable = selectable.highlights(highlights);
-        if !has_found {
-            return selectable.into_any_element();
-        }
-        self.found(entry, place, selectable)
     }
 
     /// Where in `place` of the entry `entry` the current match is, when it

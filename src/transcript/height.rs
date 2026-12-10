@@ -9,7 +9,8 @@
 //! - rows of fixed layout (a separator, a call's line, a footer, a worker's
 //!   card, a thumbnail) exactly, from the theme's sizes
 //! - code and a call's output as their lines, as many as the row shows,
-//!   times the code's line height
+//!   times the code's line height, a call's long lines broken as their
+//!   plans break them ([`super::wrap`]) in the code font's own widths
 //! - prose (a message, a paragraph, a heading, a list, a thinking's text)
 //!   as the lines its characters wrap to at the row's width, times the line
 //!   height, from the font's average character width.
@@ -235,77 +236,51 @@ impl Metrics {
     }
 }
 
-/// The rows a text in a monospaced font takes, `columns` characters wide,
-/// each of its hard lines wrapped as GPUI wraps text: at the start of a word
-/// after a space, or before a character that isn't part of a word, and in
-/// a word only where no such place came since the row began.
-pub(super) fn mono_rows(text: &str, columns: usize) -> usize {
+/// The rows a text in the code font takes in `width` pixels, each of its
+/// hard lines wrapped as GPUI wraps text: at the start of a word after a
+/// space, or before a character that isn't part of a word, and in a word
+/// only where no such place came since the row began. `widths` gives each
+/// character's width.
+pub(super) fn mono_rows(text: &str, width: f32, widths: &mut impl FnMut(char) -> f32) -> usize {
     text.split('\n')
-        .map(|line| wrapped_rows(line.trim_end_matches('\r'), columns.max(1)))
+        .map(|line| wrapped_rows(line.trim_end_matches('\r'), width, widths))
         .sum()
 }
 
 /// The rows one line takes ([`mono_rows`]), as
-/// `LineLayout::compute_wrap_boundaries` breaks it, in columns: a mark that
-/// combines with the character before it takes none, and a wide character
-/// two.
-fn wrapped_rows(line: &str, columns: usize) -> usize {
+/// `LineLayout::compute_wrap_boundaries` breaks it.
+fn wrapped_rows(line: &str, width: f32, widths: &mut impl FnMut(char) -> f32) -> usize {
     let mut rows = 1;
-    // The columns used so far, where the row starts and where it may
+    // How far the line has gone, where the row starts and where it may
     // break.
-    let mut used = 0;
-    let mut start = 0;
+    let mut used = 0.;
+    let mut start = 0.;
     let mut candidate = None;
     let mut seen_text = false;
     let mut prev = '\0';
     for c in line.chars() {
-        let width = columns_of(c);
+        let w = widths(c);
         if word_char(c) {
             if prev == ' ' && c != ' ' && seen_text {
                 candidate = Some(used);
             }
-        } else if c != ' ' && seen_text && width > 0 {
+        } else if c != ' ' && seen_text && w > 0. {
             candidate = Some(used);
         }
         if c != ' ' {
             seen_text = true;
         }
         let at = used;
-        used += width;
-        if used - start > columns && at > start {
+        used += w;
+        if used - start > width + 0.01 && at > start {
             start = candidate.take().unwrap_or(at);
             rows += 1;
         }
-        if width > 0 {
+        if w > 0. {
             prev = c;
         }
     }
     rows
-}
-
-/// The columns `c` takes in a monospaced line: none for a mark that
-/// combines with the character before it or a joiner, two for a wide
-/// (East Asian) character, else one.
-fn columns_of(c: char) -> usize {
-    match c {
-        '\u{0300}'..='\u{036F}'
-        | '\u{1AB0}'..='\u{1AFF}'
-        | '\u{1DC0}'..='\u{1DFF}'
-        | '\u{20D0}'..='\u{20FF}'
-        | '\u{FE00}'..='\u{FE0F}'
-        | '\u{FE20}'..='\u{FE2F}'
-        | '\u{200B}'..='\u{200D}' => 0,
-        '\u{1100}'..='\u{115F}'
-        | '\u{2E80}'..='\u{A4CF}'
-        | '\u{AC00}'..='\u{D7A3}'
-        | '\u{F900}'..='\u{FAFF}'
-        | '\u{FE30}'..='\u{FE4F}'
-        | '\u{FF00}'..='\u{FF60}'
-        | '\u{FFE0}'..='\u{FFE6}'
-        | '\u{1F300}'..='\u{1FAFF}'
-        | '\u{20000}'..='\u{3FFFD}' => 2,
-        _ => 1,
-    }
 }
 
 /// Whether GPUI keeps `c` with the word it's in when it wraps
@@ -495,11 +470,18 @@ fn list_marker(line: &str) -> Option<usize> {
 mod tests {
 
     /// Lines wrap as the window wraps them: at a word's start, a whole
-    /// word to the next row where it fits there, combining marks taking no
-    /// column and wide characters two.
+    /// word to the next row where it fits there, each character as wide as
+    /// the font draws it.
     #[test]
     fn monospaced_lines_wrap_a_word_at_a_time() {
-        use super::mono_rows;
+        let mono_rows = |text: &str, columns: usize| {
+            let mut cells = |c: char| match c {
+                '\u{301}' => 0.,
+                '漢' => 2.,
+                _ => 1.,
+            };
+            super::mono_rows(text, columns as f32, &mut cells)
+        };
         let word = "word".repeat(8);
         // "// " and three words of 32: each word to a row of its own at 50.
         let line = format!("// {word} {word} {word}");

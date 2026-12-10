@@ -246,6 +246,25 @@ pub(super) fn every_kind(feed: &Feed) {
     // A code run, with a line of code that wraps, a call of its code that
     // went well and one that failed, and its result.
     code_run(feed, words);
+    // Long lines that go on at their own indent: a command's output, one
+    // a word too long for a row, and a file's lines past their numbers.
+    let id = call(feed, "main", "shell", &[("command", "cargo build".into())]);
+    let output = format!(
+        "exit code 0\nwarning: unused\n    {}\n        {}\n",
+        words.repeat(2),
+        "x".repeat(150)
+    );
+    result(feed, "main", id, "shell", &output);
+    let id = call(feed, "main", "read_file", &[("path", "src/d.rs".into())]);
+    let file: String = (1..=12)
+        .map(|n| {
+            format!(
+                "{n} |     let value_{n} = compute({});\n",
+                "argument, ".repeat(n)
+            )
+        })
+        .collect();
+    result(feed, "main", id, "read_file", &file);
     // A thought that stays closed, on its line.
     think(feed, "A short thought.");
     feed.notice(Level::Warn, "rate limited, retrying in 2 s (attempt 1)");
@@ -384,6 +403,8 @@ fn height(view: &TranscriptView, ix: usize, cx: &gpui_kit::App) -> (RowKey, f32,
         _ => false,
     };
     let off = if prose { metrics.line + 1. } else { 1. };
+    // As a row not drawn yet is estimated, without the plans of its texts.
+    view.plans.borrow_mut().clear();
     (
         row.key,
         measured,
@@ -535,6 +556,80 @@ fn rows_are_estimated_at_the_height_they_measure_in_the_apps_fonts() {
             })
             .collect();
         assert_close(&heights, width);
+    }
+}
+
+/// A code run's code of wide characters, drawn in the app's fonts, which
+/// take their width from a fallback font, is estimated at the rows it
+/// draws, in Full and in Quiet.
+#[cfg(target_os = "linux")]
+#[test]
+fn wide_characters_are_estimated_at_the_width_they_draw_in_the_apps_fonts() {
+    use arko_agents::AgentEvent;
+    let mut cx = real::app();
+    let feed = Feed::new("main");
+    feed.user("Run it", Source::App, Delivery::Turn);
+    feed.turn_started();
+    let wide = "漢".repeat(32);
+    let code: String = (0..40)
+        .map(|_| format!("// {wide} {wide} {wide}\n"))
+        .collect();
+    let id = uuid::Uuid::new_v4();
+    let parameters = serde_json::json!({ "code": code, "purpose": "measure" });
+    let send = |agent_event| feed.event(&event("main", agent_event), None);
+    send(AgentEvent::ToolCallFormatted {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        parameters: parameters
+            .as_object()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .collect(),
+    });
+    send(AgentEvent::ToolResult {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        output: "12".into(),
+        receipt: None,
+    });
+    feed.turn_ended("1 s", None);
+    for view_kind in [prefs::TranscriptView::Full, prefs::TranscriptView::Quiet] {
+        cx.update(|cx| prefs::update(cx, |prefs| prefs.view = view_kind));
+        let (window, view) = real::open(&mut cx, &feed, (600., 600.), true);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let first = view.rows.iter().find_map(|row| match row.key {
+                    RowKey::Call(id) => Some((id, false)),
+                    RowKey::Group(id) => Some((id, true)),
+                    _ => None,
+                });
+                match first {
+                    Some((id, false)) => view.set_expanded(id, true, cx),
+                    Some((id, true)) => view.set_row_open(id, true, cx),
+                    None => panic!("no call's row"),
+                }
+            })
+        });
+        real::settle(&mut cx, window);
+        let count = cx.update(|cx| view.read(cx).rows.len());
+        let heights: Vec<_> = (0..count)
+            .map(|ix| {
+                cx.update(|cx| {
+                    view.update(cx, |view, cx| {
+                        view.list.scroll_to(ix, px(0.));
+                        cx.notify();
+                    })
+                });
+                real::settle(&mut cx, window);
+                cx.update(|cx| height(view.read(cx), ix, cx))
+            })
+            .collect();
+        assert!(
+            heights.iter().any(|(_, measured, _, _)| *measured > 1000.),
+            "{heights:?}"
+        );
+        assert_close(&heights, 600.);
     }
 }
 

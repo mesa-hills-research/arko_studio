@@ -43,6 +43,9 @@ mod stream_scroll_tests;
 #[cfg(test)]
 mod tests;
 mod tool;
+mod wrap;
+#[cfg(test)]
+mod wrap_tests;
 
 #[cfg(test)]
 #[path = "find_theme_tests.rs"]
@@ -335,7 +338,24 @@ struct Run {
     /// The text it was drawn with, which a selection that covers it copies
     /// while it isn't drawn.
     text: SharedString,
+    /// For a text drawn broken ([`wrap::Plan`]), what a copy of it takes,
+    /// and what keeps that current.
+    copy: Option<(Rc<RefCell<wrap::Copied>>, Subscription)>,
 }
+
+/// The plan a text of an entry was last drawn with, and what it was made
+/// for.
+struct Planned {
+    source: SharedString,
+    width: f32,
+    numbers: usize,
+    plan: Rc<wrap::Plan>,
+    /// The frame it was last used in.
+    used: usize,
+}
+
+/// The most plans kept, the least lately used let go first.
+const PLANS: usize = 48;
 
 /// Whether the rows of `item`'s text are small, and whether its first
 /// block has a line over it in the transcript `filter` ([`EntryUi::small`],
@@ -524,6 +544,10 @@ pub struct TranscriptView {
     metrics: Option<height::Metrics>,
     /// The list's width, as laid out in this frame before its rows.
     list_width: Rc<Cell<f32>>,
+    /// The code font's characters' widths, which monospaced text breaks
+    /// by, and the plans of the texts drawn broken, by entry and part.
+    widths: RefCell<Option<wrap::Widths>>,
+    plans: RefCell<HashMap<(u64, find::Place), Planned>>,
     /// The first line of each thought measured, and its width as drawn.
     thought_widths: RefCell<HashMap<u64, (String, f32)>>,
     /// The thoughts open by default that the rows show as their line,
@@ -700,6 +724,8 @@ impl TranscriptView {
             drawn_runs: RefCell::default(),
             metrics: None,
             list_width: Rc::default(),
+            widths: RefCell::default(),
+            plans: RefCell::default(),
             thought_widths: RefCell::default(),
             thought_lines: HashSet::new(),
             rows_for: None,
@@ -1177,6 +1203,8 @@ impl TranscriptView {
             drawn_runs: _,
             metrics: _,
             list_width: _,
+            widths: _,
+            plans,
             thought_widths,
             thought_lines,
             rows_for: _,
@@ -1215,6 +1243,7 @@ impl TranscriptView {
         sealed.retain(kept);
         counts_open.retain(kept);
         thought_widths.get_mut().retain(|id, _| kept(id));
+        plans.get_mut().clear();
         rows.clear();
         list.reset(0);
         quiet.clear();
@@ -1561,14 +1590,23 @@ impl TranscriptView {
         let Some(ui) = self.ui.get_mut(&key.entry()) else {
             return;
         };
+        // (The texts of an output's row and of a call's details are drawn
+        // broken where their lines are long.)
+        let broken = |place: Place| match place {
+            Place::Text => matches!(key, RowKey::Output(_)),
+            _ => matches!(key, RowKey::Call(_) | RowKey::Group(_)),
+        };
         let places = places.into_iter().flatten().chain(questions);
         for place in places {
             let run = ui.runs.entry(place).or_insert_with(|| {
                 self.runs_made += 1;
+                let handle = TextSelectionHandle::new("", cx);
+                let copy = broken(place).then(|| wrap::copy_source(&handle, cx));
                 Run {
-                    handle: TextSelectionHandle::new("", cx),
+                    handle,
                     drawn: frame,
                     text: SharedString::default(),
+                    copy,
                 }
             });
             run.drawn = frame;
@@ -2669,6 +2707,156 @@ impl TranscriptView {
             None => SelectableText::new(id, text),
         };
         run.document_position(self.document, self.selection_position(place))
+    }
+
+    /// The text `text` of the part `place` of the entry `entry`, drawn as
+    /// `plan` breaks it, with `highlights` (in the drawn text) painted on
+    /// it, in the window's selection as [`Self::selectable`] puts it, its
+    /// copies taking `text`.
+    fn soft_text(
+        &self,
+        id: impl Into<ElementId>,
+        entry: u64,
+        place: find::Place,
+        text: SharedString,
+        plan: Rc<wrap::Plan>,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+    ) -> wrap::SoftText {
+        let run = self.ui.get(&entry).and_then(|ui| ui.runs.get(&place));
+        let drawn = plan.drawn.clone();
+        let (selectable, copy) = match run {
+            Some(run) => {
+                self.drawn_runs
+                    .borrow_mut()
+                    .push((entry, place, text.clone()));
+                let copy = run
+                    .copy
+                    .as_ref()
+                    .map(|(copied, _)| (run.handle.clone(), copied.clone()));
+                (
+                    SelectableText::with_handle(id, run.handle.clone(), drawn),
+                    copy,
+                )
+            }
+            None => (SelectableText::new(id, drawn), None),
+        };
+        let mut selectable =
+            selectable.document_position(self.document, self.selection_position(place));
+        if plan.fixed {
+            // The plan's rows are the rows drawn.
+            selectable = selectable.text_style(TextStyleRefinement {
+                white_space: Some(WhiteSpace::Nowrap),
+                ..TextStyleRefinement::default()
+            });
+        }
+        let selectable = if highlights.is_empty() {
+            selectable
+        } else {
+            selectable.highlights(highlights)
+        };
+        wrap::SoftText::new(selectable, text, plan, copy)
+    }
+
+    /// The code font's widths, measured for the theme's code font.
+    fn widths(&self, cx: &App) -> std::cell::RefMut<'_, wrap::Widths> {
+        let theme = cx.theme();
+        let (family, features, size) = (
+            &theme.mono_font_family,
+            &theme.mono_font_features,
+            theme.mono_font_size,
+        );
+        let mut widths = self.widths.borrow_mut();
+        if !widths
+            .as_ref()
+            .is_some_and(|widths| widths.are_for(family, features, size))
+        {
+            *widths = Some(wrap::Widths::new(
+                family.clone(),
+                features.clone(),
+                size,
+                cx,
+            ));
+            self.plans.borrow_mut().clear();
+        }
+        std::cell::RefMut::map(widths, |widths| widths.as_mut().unwrap())
+    }
+
+    /// The plan of the text `text` of the part `place` of the entry
+    /// `entry`, broken to `width` pixels, a file's lines numbered `numbers`
+    /// wide, or as it is where `width` isn't known yet.
+    fn plan(
+        &self,
+        entry: u64,
+        place: find::Place,
+        text: &SharedString,
+        width: Option<f32>,
+        numbers: usize,
+        cx: &App,
+    ) -> Rc<wrap::Plan> {
+        let Some(width) = width else {
+            return Rc::new(wrap::Plan::unbroken(text));
+        };
+        let mut widths = self.widths(cx);
+        let mut plans = self.plans.borrow_mut();
+        let frame = self.renders;
+        if let Some(planned) = plans.get_mut(&(entry, place))
+            && planned.width == width
+            && planned.numbers == numbers
+            && planned.source == *text
+        {
+            planned.used = frame;
+            return planned.plan.clone();
+        }
+        let plan = Rc::new(wrap::Plan::new(text, width, numbers, &mut |c| widths.of(c)));
+        if plans.len() >= PLANS
+            && !plans.contains_key(&(entry, place))
+            && let Some(oldest) = plans
+                .iter()
+                .min_by_key(|(_, planned)| planned.used)
+                .map(|(key, _)| *key)
+        {
+            plans.remove(&oldest);
+        }
+        plans.insert(
+            (entry, place),
+            Planned {
+                source: text.clone(),
+                width,
+                numbers,
+                plan: plan.clone(),
+                used: frame,
+            },
+        );
+        plan
+    }
+
+    /// The rows the text `text` of the part `place` of the entry `entry`
+    /// draws, broken to `width` ([`Self::plan`]).
+    fn soft_rows(
+        &self,
+        entry: u64,
+        place: find::Place,
+        text: &str,
+        width: f32,
+        numbers: usize,
+        cx: &App,
+    ) -> usize {
+        if let Some(planned) = self.plans.borrow().get(&(entry, place))
+            && planned.width == width
+            && planned.numbers == numbers
+            && planned.source == text
+        {
+            return planned.plan.rows;
+        }
+        let mut widths = self.widths(cx);
+        wrap::rows(text, width, numbers, &mut |c| widths.of(c))
+    }
+
+    /// The rows the monospaced `text` takes as GPUI wraps it in `width`
+    /// pixels, in the code font.
+    fn mono_rows(&self, text: &str, width: f32, cx: &App) -> usize {
+        let mut widths = self.widths(cx);
+        height::mono_rows(text, width, &mut |c| widths.of(c))
     }
 
     /// Where line `n` of what a code run's calls did, in the row being

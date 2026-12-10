@@ -317,6 +317,41 @@ pub(super) fn room(width: f32, inner: bool, rem: f32) -> f32 {
     column - if inner { 2. * WORDS } else { WORDS } * rem
 }
 
+/// The reading column in a list `width` wide, inside its side padding, and
+/// on a rail (`inner`) past the open row's marker.
+pub(super) fn column_width(width: f32, inner: bool, rem: f32) -> f32 {
+    width.min(COLUMN * rem) - 2. * rem - if inner { WORDS * rem } else { 0. }
+}
+
+/// The width of what a line of work holds open, from its words.
+fn details_width(width: f32, inner: bool, rem: f32) -> f32 {
+    column_width(width, inner, rem) - WORDS * rem
+}
+
+/// The width of a code run's code in details `width` wide, inside its
+/// card's border and padding, beside the copy button.
+fn code_width(width: f32, rem: f32) -> f32 {
+    width - 2. - 1.5 * rem - 0.5 * rem - 1.25 * rem
+}
+
+/// The width of the text in a call's card (its output, what it notes) in
+/// details `width` wide, inside the card's border and padding.
+fn card_width(width: f32, rem: f32) -> f32 {
+    width - 2. - 1.5 * rem
+}
+
+/// The width of an old session's parameters or result in details `width`
+/// wide, in a block padded 0.5 rem each side.
+fn block_width(width: f32, rem: f32) -> f32 {
+    width - rem
+}
+
+/// The width of an output row's text in a `column`, inside its border and
+/// left padding.
+fn output_width(column: f32, rem: f32) -> f32 {
+    column - 0.75 * rem - 2.
+}
+
 /// The widest that what follows a line's words may be in `room` pixels.
 /// The words give way first, down to about 8 characters.
 pub(super) fn after_room(room: f32, m: &Metrics) -> f32 {
@@ -948,9 +983,7 @@ impl TranscriptView {
     ) -> f32 {
         let rem = m.rem;
         let inner = row.rail != Rail::No;
-        // The reading column, inside its side padding, and on a rail past
-        // the open row's marker.
-        let column = width.min(COLUMN * rem) - 2. * rem - if inner { WORDS * rem } else { 0. };
+        let column = column_width(width, inner, rem);
         let body = match row.key {
             RowKey::Separator(_) | RowKey::Turn(_) => m.line_xs,
             // Lines of work, and extra-small buttons.
@@ -963,13 +996,13 @@ impl TranscriptView {
             RowKey::Worker(_) => 1.5 * rem,
             RowKey::User(id) => self.user_height(id, column, m),
             RowKey::Group(first) => self.group_height(first, width, column, m, cx),
-            RowKey::Call(id) => self.call_height(id, width, inner, column, m, cx),
+            RowKey::Call(id) => self.call_height(id, width, inner, m, cx),
             RowKey::Notice(id) => self.notice_height(id, column, m),
             RowKey::Question(id) => self.question_height(id, column, m),
             RowKey::Output(id) => {
-                let lines = self.ui.get(&id).map_or(&[][..], |ui| &ui.lines);
-                // Inside its border and left padding.
-                m.mono.text_lines(lines, column - 0.75 * rem - 2.) * m.line_mono
+                let text = self.item(id).map_or("", |item| item.text.as_str());
+                let width = output_width(column, rem);
+                self.soft_rows(id, Place::Text, text, width, 0, cx) as f32 * m.line_mono
             }
             RowKey::Block {
                 id, block, source, ..
@@ -999,23 +1032,15 @@ impl TranscriptView {
     }
 
     /// The height of a call's row, its line and what shows under it, in
-    /// a list `width` wide, on a rail (`inner`) or not, in `column`.
-    fn call_height(
-        &self,
-        id: u64,
-        width: f32,
-        inner: bool,
-        column: f32,
-        m: &Metrics,
-        cx: &App,
-    ) -> f32 {
+    /// a list `width` wide, on a rail (`inner`) or not.
+    fn call_height(&self, id: u64, width: f32, inner: bool, m: &Metrics, cx: &App) -> f32 {
         let rem = m.rem;
         let Some(ui) = self.ui.get(&id) else {
             return 0.;
         };
         let mut height = LINE * rem;
         // The thumbnails and what it holds start at its words.
-        let inside = column - WORDS * rem;
+        let inside = details_width(width, inner, rem);
         if ui.images > 0 {
             height += 0.25 * rem + thumbnails_height(ui.images, inside, rem);
         }
@@ -1087,40 +1112,44 @@ impl TranscriptView {
         }
         let rem = m.rem;
         let item = &entry.item;
+        let id = item.id;
         // As GPUI wraps the monospaced lines, so the rows come out the same.
-        let mono = |text: &str, width: f32| {
-            let columns = ((width + 0.01) / m.mono.advance()).floor().max(1.) as usize;
-            super::height::mono_rows(text, columns) as f32 * m.line_mono
+        let mono = |text: &str, width: f32| self.mono_rows(text, width, cx) as f32 * m.line_mono;
+        // As the plans break them ([`super::wrap`]).
+        let soft = |place: Place, text: &str, width: f32, numbers: usize| {
+            self.soft_rows(id, place, text, width, numbers, cx) as f32 * m.line_mono
         };
         let door = |text: &str| preview(text).1.then_some(1.25 * rem);
         let given = shown_given(item);
         let output = shown_output(entry, says_outcome);
+        let numbers = output_look(entry).0;
         let mut parts = Vec::new();
         parts.extend(whole.map(|whole| mono(whole, width)));
         if let Some(Given::Parameters(parameters)) = &given {
             // Captions over blocks padded 0.5 rem each side.
-            let block = |text: &str| 0.75 * rem + mono(&preview(text).0, width - rem);
+            let block = |place: Place, text: &str| {
+                0.75 * rem + soft(place, &preview(text).0, block_width(width, rem), 0)
+            };
             parts.push(m.line_xs);
-            parts.push(block(parameters));
+            parts.push(block(Place::Parameters, parameters));
             parts.extend(door(parameters));
             if let Some(output) = &output {
                 parts.push(m.line_xs);
-                parts.push(block(output));
+                parts.push(block(Place::Output, output));
                 parts.extend(door(output));
             }
         } else {
             if let Some(code) = code_run::code(entry) {
-                // Inside its frame and padding, beside the copy button.
-                let text = width - 2. - 1.5 * rem - 0.5 * rem - 1.25 * rem;
                 let (shown, more) = preview(&code);
-                parts.push(2. + 0.75 * rem + mono(&shown, text).max(1.25 * rem));
+                let rows = soft(Place::Code, &shown, code_width(width, rem), 0);
+                parts.push(2. + 0.75 * rem + rows.max(1.25 * rem));
                 if more {
                     parts.push(1.25 * rem);
                 }
                 if let Some(calls) =
                     code_run::calls(item).filter(|calls| code_run::calls_show(calls, full))
                 {
-                    parts.push(self.run_calls_height(item.id, calls, full, width, m));
+                    parts.push(self.run_calls_height(item.id, calls, full, width, m, cx));
                 }
             }
             if let Some(diff) = self.ui.get(&item.id).and_then(|ui| ui.diff.clone()) {
@@ -1139,11 +1168,12 @@ impl TranscriptView {
             let inside = width - 2. - 1.5 * rem;
             let body = (noted.is_some() || output.is_some()).then(|| {
                 let mut lines = Vec::new();
+                let inside = card_width(width, rem);
                 if let Some(noted) = &noted {
-                    lines.push(mono(noted, inside));
+                    lines.push(soft(Place::Parameters, noted, inside, 0));
                 }
                 if let Some(output) = &output {
-                    lines.push(mono(&preview(output).0, inside));
+                    lines.push(soft(Place::Output, &preview(output).0, inside, numbers));
                 }
                 0.75 * rem + lines.iter().sum::<f32>() + 0.25 * rem * (lines.len() - 1) as f32
             });
@@ -1177,13 +1207,11 @@ impl TranscriptView {
         full: bool,
         width: f32,
         m: &Metrics,
+        cx: &App,
     ) -> f32 {
         let advance = m.mono.advance();
         let gap = AFTER * m.rem;
-        let wrapped = |text: &str, width: f32| {
-            let columns = ((width + 0.01) / advance).floor().max(1.) as usize;
-            super::height::mono_rows(text, columns) as f32 * m.line_mono
-        };
+        let wrapped = |text: &str, width: f32| self.mono_rows(text, width, cx) as f32 * m.line_mono;
         if full {
             // As [`Self::run_calls`] fits them, a line Find landed in whole
             // where its fit leaves the match out.
@@ -2773,6 +2801,9 @@ impl TranscriptView {
         let given = shown_given(item);
         let output = shown_output(entry, says_outcome);
         let diff = self.ui.get(&id).and_then(|ui| ui.diff.clone());
+        // The widths their monospaced texts break to, once known.
+        let room = self.drawing_details_width();
+        let within = |of: fn(f32, f32) -> f32| room.map(|(width, rem)| of(width, rem));
         let details = v_flex().w_full().gap_1().children(whole.map(|whole| {
             div()
                 .id(("whole", id))
@@ -2814,12 +2845,14 @@ impl TranscriptView {
                     .bg(theme.muted)
                     .code_font(theme)
                     .text_size(theme.mono_font_size)
-                    .child(self.marked(
+                    .child(self.mono_text(
                         (key, id),
                         id,
                         place,
                         shown,
+                        (within(block_width), 0),
                         Ink::on(theme.foreground, theme.muted),
+                        Vec::new(),
                         cx,
                     ))
             };
@@ -2857,42 +2890,44 @@ impl TranscriptView {
         // command's block is, highlighted, with its first lines and a copy
         // of all of it. Then what the calls of its code did.
         let code = code_run::code(entry);
-        let code_card = code.as_ref().map(|code| {
-            let (shown, _) = preview(code);
-            let shown: Arc<str> = shown.into();
-            let syntax = code_run::styles(&shown, &theme.highlight_theme);
-            h_flex()
-                .id(("run-code", id))
-                .test_support()
-                .w_full()
-                .items_start()
-                .gap_2()
-                .px_3()
-                .py_1p5()
-                .rounded(theme.radius)
-                .border_1()
-                .border_color(theme.border)
-                .bg(editor)
-                .code_font(theme)
-                .text_size(theme.mono_font_size)
-                .child(div().flex_1().min_w_0().text_color(theme.foreground).child(
-                    self.marked_code(
-                        ("code", id),
-                        id,
-                        Place::Code,
-                        shown.to_string(),
-                        Ink::on(theme.foreground, editor),
-                        syntax,
-                        cx,
-                    ),
-                ))
-                .child(
-                    Clipboard::new(("code-copy", id))
-                        .xsmall()
-                        .value(code.to_string())
-                        .tooltip("Copy the code"),
-                )
-        });
+        let code_card =
+            code.as_ref().map(|code| {
+                let (shown, _) = preview(code);
+                let shown: Arc<str> = shown.into();
+                let syntax = code_run::styles(&shown, &theme.highlight_theme);
+                h_flex()
+                    .id(("run-code", id))
+                    .test_support()
+                    .w_full()
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(editor)
+                    .code_font(theme)
+                    .text_size(theme.mono_font_size)
+                    .child(div().flex_1().min_w_0().text_color(theme.foreground).child(
+                        self.mono_text(
+                            ("code", id),
+                            id,
+                            Place::Code,
+                            shown.to_string(),
+                            (within(code_width), 0),
+                            Ink::on(theme.foreground, editor),
+                            syntax,
+                            cx,
+                        ),
+                    ))
+                    .child(
+                        Clipboard::new(("code-copy", id))
+                            .xsmall()
+                            .value(code.to_string())
+                            .tooltip("Copy the code"),
+                    )
+            });
         let code_door = code.clone().and_then(|code| {
             door(
                 code,
@@ -2924,12 +2959,14 @@ impl TranscriptView {
                 .text_size(theme.mono_font_size)
                 .when_some(noted, |this, noted| {
                     this.child(div().w_full().text_color(theme.muted_foreground).child(
-                        self.marked(
+                        self.mono_text(
                             ("detail", id),
                             id,
                             Place::Parameters,
                             noted.to_string(),
+                            (within(card_width), 0),
                             Ink::on(theme.muted_foreground, editor),
+                            Vec::new(),
                             cx,
                         ),
                     ))
@@ -2947,41 +2984,30 @@ impl TranscriptView {
                         })
                         .and_then(|result| result.language.as_deref())
                         .and_then(code_run::language_of);
-                    let text = match language {
-                        Some(language) => {
-                            let muted = HighlightStyle {
-                                color: Some(theme.muted_foreground),
-                                ..HighlightStyle::default()
-                            };
-                            let mut syntax: Vec<_> =
-                                gutters.into_iter().map(|range| (range, muted)).collect();
-                            syntax.extend(code_run::lines_styles(
-                                &shown,
-                                numbers,
-                                language,
-                                &theme.highlight_theme,
-                            ));
-                            self.marked_code(
-                                ("output", id),
-                                id,
-                                Place::Output,
-                                shown,
-                                Ink::on(ink, editor),
-                                syntax,
-                                cx,
-                            )
-                        }
-                        None => self.marked_with(
-                            ("output", id),
-                            id,
-                            Place::Output,
-                            shown,
-                            Ink::on(ink, editor),
-                            gutters,
-                            theme.muted_foreground,
-                            cx,
-                        ),
+                    let muted = HighlightStyle {
+                        color: Some(theme.muted_foreground),
+                        ..HighlightStyle::default()
                     };
+                    let mut styles: Vec<_> =
+                        gutters.into_iter().map(|range| (range, muted)).collect();
+                    if let Some(language) = language {
+                        styles.extend(code_run::lines_styles(
+                            &shown,
+                            numbers,
+                            language,
+                            &theme.highlight_theme,
+                        ));
+                    }
+                    let text = self.mono_text(
+                        ("output", id),
+                        id,
+                        Place::Output,
+                        shown,
+                        (within(card_width), numbers),
+                        Ink::on(ink, editor),
+                        styles,
+                        cx,
+                    );
                     this.child(
                         div()
                             .id(("call-output", id))
@@ -3046,6 +3072,39 @@ impl TranscriptView {
                 )
             }))
             .into_any_element()
+    }
+
+    /// The width of a call's details in the row being drawn, and the rem,
+    /// once the list's width and the fonts are known.
+    fn drawing_details_width(&self) -> Option<(f32, f32)> {
+        let m = self.metrics.as_ref()?;
+        let width = self.list_width.get();
+        let inner = self
+            .rows
+            .get(self.drawing_row.get())
+            .is_some_and(|row| row.rail != Rail::No);
+        (width > 0.).then(|| (details_width(width, inner, m.rem), m.rem))
+    }
+
+    /// The monospaced `text` of `place` of the entry `id`, broken to the
+    /// `width` of `room` with a file's lines numbered as wide as it says
+    /// ([`super::wrap`]), in `ink`, with `styles` (code's colours, a file's
+    /// numbers muted) and Find's matches.
+    #[allow(clippy::too_many_arguments)]
+    fn mono_text(
+        &self,
+        key: (&'static str, u64),
+        id: u64,
+        place: Place,
+        text: String,
+        (width, numbers): (Option<f32>, usize),
+        ink: Ink,
+        styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+        cx: &App,
+    ) -> AnyElement {
+        let text = SharedString::from(text);
+        let plan = self.plan(id, place, &text, width, numbers, cx);
+        self.marked_soft(key, id, place, text, ink, styles, plan, cx)
     }
 
     /// What the calls of a code run's code did, muted, under its code. In
@@ -3878,6 +3937,14 @@ impl TranscriptView {
             Some(Level::Warn) => theme.warning,
             _ => theme.border,
         };
+        let width = self.metrics.as_ref().and_then(|m| {
+            let width = self.list_width.get();
+            let inner = self
+                .rows
+                .get(self.drawing_row.get())
+                .is_some_and(|row| row.rail != Rail::No);
+            (width > 0.).then(|| output_width(column_width(width, inner, m.rem), m.rem))
+        });
         div()
             .w_full()
             .pl_3()
@@ -3885,12 +3952,14 @@ impl TranscriptView {
             .border_color(border)
             .code_font(theme)
             .text_size(theme.mono_font_size)
-            .child(self.marked(
+            .child(self.mono_text(
                 ("output-text", id),
                 id,
                 Place::Text,
                 item.text.clone(),
+                (width, 0),
                 Ink::new(theme.foreground),
+                Vec::new(),
                 cx,
             ))
             .into_any_element()
