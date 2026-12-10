@@ -31,7 +31,7 @@ code-mode = ["arko/code-mode"]
 # its own.
 gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.3", features = ["fonts", "tree-sitter-languages", "writing"] }
 # Arko's engine, as a library: no terminal crates, the web page's server kept.
-arko = { package = "arko-tui", version = "0.25.0", default-features = false, features = ["remote"] }
+arko = { package = "arko-tui", version = "0.26.0", default-features = false, features = ["remote"] }
 anyhow = "1.0"
 # arko's Prompter trait is an async trait.
 async-trait = "0.1"
@@ -66,15 +66,15 @@ uuid = "1"
 # The same GPUI Kit with GPUI's test harness, for tests that click and type
 # into real windows on a fake clock.
 gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.3", features = ["test-support"] }
-arko = { package = "arko-tui", version = "0.25.0", default-features = false, features = ["remote", "testing"] }
+arko = { package = "arko-tui", version = "0.26.0", default-features = false, features = ["remote", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 # The feed's events as arko gets them from the framework, for tests that
 # drive a feed the way a session does.
-arko_agents = "0.11.0"
-arko_workflows = "0.12.0"
+arko_agents = "0.12.0"
+arko_workflows = "0.13.0"
 # A session's saved conversation, for tests that reopen its transcript, and the
 # HTTP client sessions use, for the test that its TLS is post-quantum.
-arko_ai = "0.4.1"
+arko_ai = "0.5.0"
 # A TLS server for that test, with the provider arko_ai uses.
 rustls = { version = "0.23.27", default-features = false, features = ["aws_lc_rs", "std"] }
 # The time zone database built in, so tests of times in a named zone pass on any machine.
