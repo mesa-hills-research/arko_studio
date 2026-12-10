@@ -195,7 +195,8 @@ pub enum LiveEvent {
     ApprovalRequested,
     /// A request to the engine failed: the sentence to show.
     Refused(String),
-    /// A worker finished or failed.
+    /// A worker reported, failed, or stopped with a reason, unless the user
+    /// stopped it here.
     WorkerEnded(WorkerEnd),
 }
 
@@ -213,53 +214,69 @@ pub struct Sent {
 /// What a send settles here, the questions it answers or dismisses and
 /// the approval requests it answers, while its verdict is to come. They're
 /// hidden meanwhile, settled once it's accepted, and open again once it's
-/// refused.
+/// refused. A refused send stops none of the workers it names either.
 struct Pending {
     /// Which send it is.
     id: u64,
     questions: Vec<String>,
     approvals: Vec<String>,
+    stops: Vec<String>,
 }
 
-/// A worker that finished or failed, as a notification tells of it.
+/// How a worker's run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Reported,
+    Failed,
+    /// Stopped, by an error a message may get past (an expired login, a
+    /// usage limit), its lead, or the user.
+    Stopped,
+}
+
+/// A worker that reported, failed or stopped, as a notification tells of
+/// it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkerEnd {
     /// Its ID, such as `r2`.
     pub id: String,
     /// The worker that started it, when a worker did and not the main agent.
     pub parent: Option<String>,
-    /// Whether it failed, else it finished with a report.
-    pub failed: bool,
-    /// The first line of its report, or why it failed (its whole error is
-    /// read here, its first line is shown).
+    pub how: Ended,
+    /// The first line of its report, or why it failed or stopped (the whole
+    /// error or reason is read here, its first line is shown).
     pub detail: Option<String>,
 }
 
 impl WorkerEnd {
-    /// How `worker` ended, if it finished or failed.
+    /// How `worker` ended, if it reported, failed, or stopped with a reason.
+    /// A stop without one says nothing a notification could.
     fn of(worker: &WorkerSummary) -> Option<Self> {
-        let failed = match worker.state {
-            WorkerState::Finished => false,
-            WorkerState::Failed => true,
+        let how = match worker.state {
+            WorkerState::Finished => Ended::Reported,
+            WorkerState::Failed => Ended::Failed,
+            WorkerState::Stopped => Ended::Stopped,
             _ => return None,
         };
-        let detail = if failed {
-            // The error is whole, `last` is cut short.
-            worker.error.as_deref().or(worker.last.as_deref())
-        } else {
-            worker
+        let detail = match how {
+            Ended::Reported => worker
                 .report
                 .as_deref()
-                .and_then(|report| report.lines().find(|line| !line.trim().is_empty()))
-        };
+                .and_then(|report| report.lines().find(|line| !line.trim().is_empty())),
+            // The error is whole, `last` is cut short.
+            Ended::Failed => worker.error.as_deref().or(worker.last.as_deref()),
+            Ended::Stopped => worker.error.as_deref(),
+        }
+        .map(str::trim)
+        .filter(|detail| !detail.is_empty())
+        .map(str::to_string);
+        if how == Ended::Stopped && detail.is_none() {
+            return None;
+        }
         Some(Self {
             id: worker.id.clone(),
             parent: worker.parent.clone(),
-            failed,
-            detail: detail
-                .map(str::trim)
-                .filter(|detail| !detail.is_empty())
-                .map(str::to_string),
+            how,
+            detail,
         })
     }
 }
@@ -411,9 +428,10 @@ struct Drained {
     reading: Option<Arc<Reading>>,
     activity: Option<Activity>,
     workers: Vec<WorkerSummary>,
-    /// The IDs of the workers that ended, which the feed tells once, after
-    /// the summary of the end.
-    ended: Vec<String>,
+    /// The workers that ended, which the feed tells once, right after the
+    /// summary of the end, by ID with that summary. A summary of the same
+    /// worker going on may follow in the same batch.
+    ended: Vec<(String, Option<WorkerSummary>)>,
     quit_asks: Vec<arko::QuitAsk>,
 }
 
@@ -588,6 +606,9 @@ pub struct LiveSession {
     attempt: u64,
     /// What the sends whose verdicts are to come settle here.
     pending: Vec<Pending>,
+    /// The workers running that the user stopped from here, by ID, until
+    /// their end comes. That stop is no news.
+    stops: Vec<String>,
     /// Counts the sends, which [`Pending`] tells apart.
     sends: u64,
     /// The cache is kept warm with a short message: the next turn (or the
@@ -646,6 +667,7 @@ impl LiveSession {
             opened: 0,
             attempt: 0,
             pending: Vec::new(),
+            stops: Vec::new(),
             sends: 0,
             refresh_coming: false,
             refresh_running: false,
@@ -885,6 +907,13 @@ impl LiveSession {
                 // Subscribing copies the session's history so far: never on
                 // the UI thread.
                 let (snapshot, mut batches) = feed.subscribe_batched();
+                // Each worker's latest summary, in the feed's order, for the
+                // summary each end comes with.
+                let mut latest: HashMap<String, WorkerSummary> = snapshot
+                    .workers
+                    .iter()
+                    .map(|worker| (worker.id.clone(), worker.clone()))
+                    .collect();
                 {
                     let mut drained = lock(&drained);
                     drained.activity = Some(snapshot.activity);
@@ -898,8 +927,14 @@ impl LiveSession {
                     for update in batch {
                         match update {
                             Update::Activity => activity = Some(feed.activity()),
-                            Update::Worker(worker) => workers.push(worker),
-                            Update::WorkerEnded { id, .. } => ended.push(id),
+                            Update::Worker(worker) => {
+                                latest.insert(worker.id.clone(), worker.clone());
+                                workers.push(worker);
+                            }
+                            Update::WorkerEnded { id, .. } => {
+                                let summary = latest.get(&id).cloned();
+                                ended.push((id, summary));
+                            }
                             _ => {}
                         }
                     }
@@ -992,14 +1027,25 @@ impl LiveSession {
             }
         }
         // The feed tells of an end once, when it happens, and not of the
-        // workers that had ended when the session opened.
-        for id in drained.ended {
-            let end = self
-                .workers
-                .iter()
-                .find(|worker| worker.id == id)
+        // workers that had ended when the session opened. The summary it
+        // ended with says how, since the worker may go on in the same batch.
+        for (id, summary) in drained.ended {
+            let end = summary
+                .as_ref()
+                .or_else(|| self.workers.iter().find(|worker| worker.id == id))
                 .and_then(WorkerEnd::of);
-            if let Some(end) = end {
+            // A stop the user asked for here, or by closing the session, is
+            // no news.
+            let asked = match self.stops.iter().position(|stopped| *stopped == id) {
+                Some(at) => {
+                    self.stops.remove(at);
+                    true
+                }
+                None => matches!(self.phase, Phase::Closing | Phase::Ended),
+            };
+            if let Some(end) = end
+                && !(asked && end.how == Ended::Stopped)
+            {
                 cx.emit(LiveEvent::WorkerEnded(end));
             }
         }
@@ -1092,6 +1138,8 @@ impl LiveSession {
             // It describes the draft, which outlives the engine.
             message: _,
             pending,
+            // That engine's workers.
+            stops,
             refresh_coming,
             refresh_running,
             refreshed_last,
@@ -1116,6 +1164,7 @@ impl LiveSession {
         *devices = Devices::default();
         Arc::make_mut(reading).devices.clear();
         pending.clear();
+        stops.clear();
         // What that engine asked about quitting, and what the user agreed
         // to stop, name its jobs and workers.
         *quit_ask = None;
@@ -1283,7 +1332,7 @@ impl LiveSession {
         self.apply(
             Drained {
                 workers,
-                ended: ended.iter().map(|id| id.to_string()).collect(),
+                ended: ended.iter().map(|id| (id.to_string(), None)).collect(),
                 ..Drained::default()
             },
             cx,
@@ -1799,14 +1848,21 @@ impl LiveSession {
         self.sends += 1;
         let questions = Questions::settled_by(&input);
         let approvals = Approvals::answered_by(&input);
+        let stops = self.stopped_by(&input);
+        for id in &stops {
+            if !self.stops.contains(id) {
+                self.stops.push(id.clone());
+            }
+        }
         self.questions
             .attached
             .retain(|attached| !questions.contains(attached));
-        if !questions.is_empty() || !approvals.is_empty() {
+        if !questions.is_empty() || !approvals.is_empty() || !stops.is_empty() {
             self.pending.push(Pending {
                 id,
                 questions,
                 approvals,
+                stops,
             });
         }
         self.touched_at = crate::figures::now_ms();
@@ -1829,6 +1885,45 @@ impl LiveSession {
         })
     }
 
+    /// The workers running that `input` stops, when it is the terminal's
+    /// `/stop-workers`. Alone it stops them all, and with an ID that worker
+    /// and those under it.
+    fn stopped_by(&self, input: &arko::Input) -> Vec<String> {
+        let text = match input {
+            arko::Input::Message(message) => message.text.as_str(),
+            arko::Input::Line(line) => line.as_str(),
+            _ => return Vec::new(),
+        };
+        let mut words = text.split_whitespace();
+        if words.next() != Some("/stop-workers") {
+            return Vec::new();
+        }
+        let named = words.next();
+        let under = |worker: &WorkerSummary, named: &str| {
+            let mut at = Some(worker);
+            // (A worker has no more leads than there are workers.)
+            for _ in 0..=self.workers.len() {
+                let Some(worker) = at else {
+                    return false;
+                };
+                if worker.id == named {
+                    return true;
+                }
+                at = worker
+                    .parent
+                    .as_deref()
+                    .and_then(|parent| self.workers.iter().find(|known| known.id == parent));
+            }
+            false
+        };
+        self.workers
+            .iter()
+            .filter(|worker| worker.state.is_active())
+            .filter(|worker| named.is_none_or(|named| under(worker, named)))
+            .map(|worker| worker.id.clone())
+            .collect()
+    }
+
     /// Takes what became of the send `id` (`None` when the engine stopped
     /// before it said): what it settled here is settled once it's
     /// accepted, and open again once it's refused. Without a verdict, it
@@ -1841,8 +1936,12 @@ impl LiveSession {
         let Pending {
             questions,
             approvals,
+            stops,
             ..
         } = self.pending.remove(at);
+        if matches!(verdict, Some(arko::Verdict::Refused(_))) {
+            self.stops.retain(|stopped| !stops.contains(stopped));
+        }
         let (questions, approvals) = match (verdict, self.feed()) {
             (Some(arko::Verdict::Accepted { .. }), _) | (None, None) => (questions, approvals),
             (Some(arko::Verdict::Refused(_)), _) => (Vec::new(), Vec::new()),
@@ -2669,10 +2768,181 @@ mod tests {
             [LiveEvent::WorkerEnded(super::WorkerEnd {
                 id: "r1".into(),
                 parent: None,
-                failed: true,
+                how: super::Ended::Failed,
                 detail: Some(error.into()),
             })]
         );
+    }
+
+    /// A worker that stops with a reason, such as an error a message may get
+    /// past, is told of once with its whole reason, also when a message sets
+    /// it going again before the app draws its next frame. A stop without a
+    /// reason is told of by nothing.
+    #[gpui_kit::test]
+    fn a_stop_is_told_with_the_summary_it_ended_with(cx: &mut TestAppContext) {
+        use arko::remote::WorkerChange;
+
+        cx.executor().allow_parking();
+        cx.update(super::init);
+        let feed = arko::remote::Feed::new("main");
+        feed.turn_started();
+        feed.worker("r1", "Count", WorkerChange::Started);
+        feed.worker("r2", "Review", WorkerChange::Started);
+        let (_status, statuses) =
+            tokio::sync::watch::channel(std::sync::Arc::new(arko::remote::Reading::default()));
+        let (_quit, quit_asks) = tokio::sync::mpsc::unbounded_channel();
+        let session = cx.new(|cx| {
+            let mut session = LiveSession::blank(cx);
+            session.drain(feed.clone(), statuses, quit_asks, cx);
+            session
+        });
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let heard = heard.clone();
+            cx.subscribe(&session, move |_, event: &LiveEvent, _| {
+                heard.borrow_mut().push(event.clone())
+            })
+            .detach();
+        });
+        let frame = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            cx.executor().advance_clock(super::FRAME);
+            cx.run_until_parked();
+        };
+        frame(cx);
+        let reason = "OpenAI request failed (invalid_api_key, status 401): Incorrect API key provided.\nIt wasn't retried, since a retry would fail the same way.";
+        feed.worker("r1", "", WorkerChange::Stopped { reason });
+        feed.worker("r1", "", WorkerChange::Started);
+        feed.worker("r2", "", WorkerChange::Stopped { reason: "" });
+        frame(cx);
+        assert_eq!(
+            *heard.borrow(),
+            [LiveEvent::WorkerEnded(super::WorkerEnd {
+                id: "r1".into(),
+                parent: None,
+                how: super::Ended::Stopped,
+                detail: Some(reason.into()),
+            })]
+        );
+        let running = cx.read(|cx| {
+            session
+                .read(cx)
+                .workers()
+                .iter()
+                .find(|worker| worker.id == "r1")
+                .map(|worker| worker.state)
+        });
+        assert_eq!(running, Some(arko::remote::WorkerState::Running));
+    }
+
+    /// A stop the user asks for in the app, of a worker and the workers
+    /// under it, or of them all, is no news, nor is one of closing the
+    /// session. Another stop with a reason is, and so is the next stop of a
+    /// worker the user stopped before, or of one a refused send named.
+    #[gpui_kit::test]
+    fn a_stop_the_user_asked_for_here_is_no_news(cx: &mut TestAppContext) {
+        use arko::remote::{WorkerState, WorkerSummary};
+
+        cx.update(super::init);
+        let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        cx.update(|cx| {
+            let heard = heard.clone();
+            cx.subscribe(&session, move |_, event: &LiveEvent, _| {
+                if let LiveEvent::WorkerEnded(end) = event {
+                    heard.borrow_mut().push(end.id.clone());
+                }
+            })
+            .detach();
+        });
+        let worker = |id: &str, parent: Option<&str>, state, reason: Option<&str>| {
+            let mut worker = WorkerSummary::new(id);
+            worker.state = state;
+            worker.parent = parent.map(str::to_string);
+            worker.error = reason.map(str::to_string);
+            worker
+        };
+        let running =
+            |id: &str, parent: Option<&str>| worker(id, parent, WorkerState::Running, None);
+        let stopped = |id: &str, parent: Option<&str>, reason: &str| {
+            worker(id, parent, WorkerState::Stopped, Some(reason))
+        };
+        let workers = |cx: &mut TestAppContext, workers: Vec<WorkerSummary>, ended: &[&str]| {
+            session.update(cx, |session, cx| session.set_workers(workers, ended, cx));
+            cx.run_until_parked();
+        };
+        let send = |cx: &mut TestAppContext, text: &str| {
+            session
+                .update(cx, |session, cx| {
+                    let message = arko::Message {
+                        text: text.into(),
+                        ..Default::default()
+                    };
+                    session.send(arko::Input::Message(message), cx)
+                })
+                .unwrap();
+        };
+        const ERROR: &str =
+            "OpenAI request failed (invalid_api_key, status 401): Incorrect API key provided.";
+        workers(
+            cx,
+            vec![
+                running("r1", None),
+                running("r2", Some("r1")),
+                running("r3", None),
+            ],
+            &[],
+        );
+        // r1 and the worker under it.
+        send(cx, "/stop-workers r1");
+        workers(
+            cx,
+            vec![
+                stopped("r1", None, "the user stopped the worker"),
+                stopped("r2", Some("r1"), "its lead r1 was stopped"),
+                stopped("r3", None, ERROR),
+            ],
+            &["r1", "r2", "r3"],
+        );
+        assert_eq!(*heard.borrow(), ["r3"]);
+        // r1 goes on with a message, and stops at an error.
+        workers(cx, vec![running("r1", None)], &[]);
+        workers(cx, vec![stopped("r1", None, ERROR)], &["r1"]);
+        assert_eq!(*heard.borrow(), ["r3", "r1"]);
+        // All of them.
+        workers(cx, vec![running("r1", None), running("r4", None)], &[]);
+        send(cx, "/stop-workers");
+        workers(
+            cx,
+            vec![
+                stopped("r1", None, "the user stopped the workers"),
+                stopped("r4", None, "the user stopped the workers"),
+            ],
+            &["r1", "r4"],
+        );
+        assert_eq!(*heard.borrow(), ["r3", "r1"]);
+        // A send the session refused stopped nothing.
+        workers(cx, vec![running("r5", None)], &[]);
+        send(cx, "/stop-workers r5");
+        session.update(cx, |session, _| session.drop_queued());
+        cx.run_until_parked();
+        workers(cx, vec![stopped("r5", None, ERROR)], &["r5"]);
+        assert_eq!(*heard.borrow(), ["r3", "r1", "r5"]);
+        // Closing the session stops the workers running.
+        workers(cx, vec![running("r6", None)], &[]);
+        session.update(cx, |session, cx| {
+            let agreed = arko::QuitAsk {
+                jobs: Vec::new(),
+                workers: vec![("r6".into(), None)],
+            };
+            session.close(agreed, cx)
+        });
+        workers(
+            cx,
+            vec![stopped("r6", None, "the user stopped Arko")],
+            &["r6"],
+        );
+        assert_eq!(*heard.borrow(), ["r3", "r1", "r5"]);
     }
 
     #[test]
