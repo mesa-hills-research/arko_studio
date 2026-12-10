@@ -1409,3 +1409,22 @@ fn a_match_in_code_keeps_the_codes_colours_around_it() {
     // A match that covers a style whole leaves nothing of it.
     assert!(super::around(vec![(5..10, blue)], &[(4..11, hit)]).is_empty());
 }
+
+/// Many matches in dense code keep the colours between them, in one pass.
+#[test]
+fn many_matches_in_code_keep_the_colours_between_them() {
+    use gpui_kit::{HighlightStyle, hsla};
+    let ink = HighlightStyle {
+        color: Some(hsla(0.6, 0.5, 0.5, 1.)),
+        ..HighlightStyle::default()
+    };
+    let hit = HighlightStyle::default();
+    // "0+0+0+…": each "0" is a match, each "+" keeps its colour.
+    let styles: Vec<_> = (0..20_000).map(|at| (at..at + 1, ink)).collect();
+    let found: Vec<_> = (0..20_000).step_by(2).map(|at| (at..at + 1, hit)).collect();
+    let started = std::time::Instant::now();
+    let kept = super::around(styles, &found);
+    assert_eq!(kept.len(), 10_000);
+    assert!(kept.iter().all(|(range, _)| range.start % 2 == 1));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}

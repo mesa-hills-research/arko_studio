@@ -2254,28 +2254,33 @@ mod tests;
 
 /// `styles`, less what the `found` matches cover, which they paint
 /// themselves: a style a match falls in keeps its ink on either side of it.
+/// One pass through both in order.
 pub(super) fn around(
-    styles: Vec<(Range<usize>, HighlightStyle)>,
+    mut styles: Vec<(Range<usize>, HighlightStyle)>,
     found: &[(Range<usize>, HighlightStyle)],
 ) -> Vec<(Range<usize>, HighlightStyle)> {
-    let mut kept = Vec::with_capacity(styles.len());
+    if found.is_empty() {
+        return styles;
+    }
+    let mut hits: Vec<Range<usize>> = found.iter().map(|(hit, _)| hit.clone()).collect();
+    hits.sort_by_key(|hit| hit.start);
+    styles.sort_by_key(|(range, _)| range.start);
+    let mut kept = Vec::with_capacity(styles.len() + hits.len());
+    let mut first = 0;
     for (range, style) in styles {
-        let mut pieces = vec![range];
-        for (hit, _) in found {
-            pieces = pieces
-                .into_iter()
-                .flat_map(|piece| {
-                    if hit.end <= piece.start || piece.end <= hit.start {
-                        return vec![piece];
-                    }
-                    [piece.start..hit.start, hit.end..piece.end]
-                        .into_iter()
-                        .filter(|part| !part.is_empty())
-                        .collect()
-                })
-                .collect();
+        while hits.get(first).is_some_and(|hit| hit.end <= range.start) {
+            first += 1;
         }
-        kept.extend(pieces.into_iter().map(|piece| (piece, style)));
+        let mut start = range.start;
+        for hit in hits[first..].iter().take_while(|hit| hit.start < range.end) {
+            if hit.start > start {
+                kept.push((start..hit.start, style));
+            }
+            start = start.max(hit.end);
+        }
+        if start < range.end {
+            kept.push((start..range.end, style));
+        }
     }
     kept
 }
