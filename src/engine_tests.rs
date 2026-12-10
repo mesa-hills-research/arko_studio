@@ -918,6 +918,7 @@ fn a_session_offers_run_code_when_its_tools_ask_for_it(cx: &mut TestAppContext) 
 
 /// A new session takes the tools Settings › Sessions chose, here code,
 /// whose agents reach the shell only from code.
+#[cfg(feature = "code-mode")]
 #[gpui_kit::test]
 fn a_new_session_takes_the_tools_of_its_preferences(cx: &mut TestAppContext) {
     use arko::code_mode::{RUN_CODE, Tools};

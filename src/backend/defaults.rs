@@ -105,7 +105,10 @@ impl SessionDefaults {
             worker_models: new.worker_models,
             worker_billing: new.worker_billing,
             api_budget: new.api_budget,
-            tools: new.tools,
+            // A build without code mode has no Tools setting, and leaves
+            // the choice to Arko, so a choice saved by a build with it
+            // can't take a session's file tools away.
+            tools: new.tools.filter(|_| cfg!(feature = "code-mode")),
             worker_depth: arko::workers::check_depth(new.worker_depth).ok(),
             worker_retry_cap: new.worker_retry_cap,
             message_copies: new.message_copies,
@@ -595,6 +598,7 @@ mod tests {
     /// The tools chosen reach a new agent session, and a new chat for when
     /// it switches to Agent. Left unchosen they are Arko's, and a resumed
     /// session keeps its own.
+    #[cfg(feature = "code-mode")]
     #[test]
     fn the_tools_chosen_reach_new_sessions() {
         use arko::code_mode::Tools;
@@ -611,6 +615,19 @@ mod tests {
         }
         let mut options = new_options();
         defaults.apply(&mut options, None);
+        assert_eq!(options.tools, None);
+    }
+
+    /// A build without code mode leaves the tools to Arko, whatever a build
+    /// with it chose.
+    #[cfg(not(feature = "code-mode"))]
+    #[test]
+    fn without_code_mode_the_tools_are_arkos() {
+        use arko::code_mode::Tools;
+        let mut prefs = Prefs::default();
+        prefs.new_sessions.tools = Some(Tools::Code);
+        let mut options = new_options();
+        SessionDefaults::from_prefs(&prefs).apply(&mut options, Some(Mode::Agent));
         assert_eq!(options.tools, None);
     }
 
