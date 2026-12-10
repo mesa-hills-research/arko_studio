@@ -5069,6 +5069,12 @@ fn session_info(mode: ThemeMode) -> Screenshot {
     // Auto, with an hour's prompt cache.
     reading.settings.monitor_wakes_within = Some(3_240);
     reading.settings.text_replies = true;
+    reading.settings.tools = Some(arko::remote::ToolsStatus {
+        session: arko::code_mode::Tools::Both,
+        current: Some(arko::code_mode::Tools::Both),
+        about: "Adds run_code for calling tools from JavaScript. A change rereads the conversation without the prompt cache.".into(),
+        ..Default::default()
+    });
     reading.settings.worker_project_instructions = true;
     reading.settings.message_copies = true;
     reading.models.started = true;

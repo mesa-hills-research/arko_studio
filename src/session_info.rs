@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use arko::code_mode::Tools;
 use arko::details::{HandoverFacts, IndexFacts, IndexWatch, McpFacts, SessionFacts, SkillsFacts};
 use arko::kept_notes::{KeptNotes, Note};
 use arko::remote::Reading;
@@ -59,7 +60,20 @@ fn current(control: &str, settings: &arko::remote::LiveSettings) -> Option<Strin
         "worker-depth" => Some(settings.worker_depth.to_string()),
         "message-copies" => switch(settings.message_copies),
         "worker-retry-cap" => switch(settings.worker_retry_cap.is_some()),
+        "tools" => settings
+            .tools
+            .as_ref()
+            .map(|tools| tools.chosen().name().to_string()),
         _ => None,
+    }
+}
+
+/// Which tools the agents are offered, as a control's choice says it.
+pub fn tools_label(tools: Tools) -> &'static str {
+    match tools {
+        Tools::Classic => "Classic",
+        Tools::Both => "Both",
+        Tools::Code => "Code",
     }
 }
 
@@ -960,6 +974,37 @@ impl Render for SessionInfo {
                     }
                 })
         };
+        // While the session can change them, the tools of its current
+        // conversation, or those it switches to, and what a change does.
+        let tools = settings.tools.as_ref().map(|status| {
+            let choose = Tools::ALL
+                .map(|tools| choose("tools", tools.name(), format!("/tools {}", tools.name())));
+            let current = Tools::ALL
+                .into_iter()
+                .find(|tools| tools.name() == shown("tools"))
+                .unwrap_or_else(|| status.chosen());
+            let group = ToggleGroup::new("tools")
+                .segmented()
+                .small()
+                .children(Tools::ALL.map(|tools| {
+                    Toggle::new(SharedString::from(format!("tools-{}", tools.name())))
+                        .label(tools_label(tools))
+                        .checked(tools == current)
+                }))
+                .on_click(move |checks, window, cx| {
+                    if let Some(ix) = clicked(checks, Tools::ALL.map(|tools| tools == current)) {
+                        choose[ix](window, cx)
+                    }
+                });
+            v_flex().gap_1().child(group).child(
+                div()
+                    .id("tools-about")
+                    .test_support()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(curly(&status.about)),
+            )
+        });
         let worker_depth = {
             let depths: [u32; workers::MAX_DEPTH as usize] =
                 std::array::from_fn(|ix| ix as u32 + 1);
@@ -1117,6 +1162,9 @@ impl Render for SessionInfo {
                     ),
                     cx,
                 ))
+                .when_some(tools, |this, tools| {
+                    this.child(row(narrow, "Tools", tools, cx))
+                })
                 .child(row(
                     narrow,
                     "Claude Code compaction",
@@ -2664,6 +2712,124 @@ mod view_tests {
         assert_eq!(checked(cx, "worker-depth-4"), Some(true));
         assert_eq!(checked(cx, "message-copies"), Some(false));
         assert_eq!(checked(cx, "worker-retry-cap"), Some(false));
+    }
+
+    /// Clicks `id` in the info, scrolled into sight first.
+    fn click_in_info(window: AnyWindowHandle, cx: &mut TestAppContext, id: &'static str) {
+        for _ in 0..40 {
+            let toward = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let info = window.find("session-info").bounds();
+                    let found = window.find(id).bounds();
+                    if found.top() < info.top() {
+                        120.
+                    } else if found.bottom() > info.bottom() {
+                        -120.
+                    } else {
+                        0.
+                    }
+                })
+                .unwrap();
+            if toward == 0. {
+                break;
+            }
+            act(cx, window, |window, cx| {
+                window.scroll(
+                    "session-info",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                        gpui_kit::px(0.),
+                        gpui_kit::px(toward),
+                    )),
+                    cx,
+                )
+            });
+        }
+        act(cx, window, |window, cx| window.click(id, cx));
+    }
+
+    /// The tools send the terminal's `/tools`, and show the choice at once,
+    /// then the one the session's status says, which may be one its
+    /// conversation switches to at the next message. A session that can't
+    /// change its tools (a chat, or a build without code mode) shows none.
+    #[gpui_kit::test]
+    fn the_tools_send_the_terminals_command(cx: &mut TestAppContext) {
+        use arko::code_mode::Tools;
+        use arko::remote::ToolsStatus;
+
+        start(cx);
+        let (window, workspace) = open(cx, 1300.);
+        let reading = |tools: Option<ToolsStatus>| Reading {
+            settings: LiveSettings {
+                tools,
+                ..LiveSettings::default()
+            },
+            models: Models {
+                started: true,
+                ..Models::default()
+            },
+            ..Reading::default()
+        };
+        let classic = ToolsStatus {
+            session: Tools::Classic,
+            current: Some(Tools::Classic),
+            about: "Calls tools one at a time. A change rereads the conversation without the prompt cache.".into(),
+            ..ToolsStatus::default()
+        };
+        let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
+        session.update(cx, |session, cx| {
+            session.set_status(reading(None), Activity::default(), cx)
+        });
+        let title_bar = cx.read(|cx| workspace.read(cx).title_bar().clone());
+        cx.update_window(window, |_, window, cx| {
+            title_bar.update(cx, |bar, cx| {
+                bar.set_live_session(Some(session.clone()), window, cx);
+                bar.toggle_info(cx);
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(shows(window, cx, "session-info"));
+        assert!(!shows(window, cx, "tools"));
+        session.update(cx, |session, cx| {
+            session.set_status(reading(Some(classic.clone())), Activity::default(), cx)
+        });
+        cx.run_until_parked();
+        let checked = |cx: &mut TestAppContext, id: &'static str| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find(id).and_then(|found| found.checked())
+            })
+            .unwrap()
+        };
+        assert_eq!(checked(cx, "tools-classic"), Some(true));
+        assert_eq!(checked(cx, "tools-both"), Some(false));
+        assert!(shows(window, cx, "tools-about"));
+        click_in_info(window, cx, "tools-both");
+        assert_eq!(checked(cx, "tools-both"), Some(true));
+        assert_eq!(checked(cx, "tools-classic"), Some(false));
+        // The one chosen already sends nothing.
+        click_in_info(window, cx, "tools-both");
+        click_in_info(window, cx, "tools-code");
+        assert_eq!(sent(&session, cx), ["/tools both", "/tools code"]);
+        for command in sent(&session, cx) {
+            assert!(arko::commands::find(&command).is_some(), "{command}");
+        }
+        // The session's own status shows once it comes: the conversation
+        // switches at its next message.
+        let switching = ToolsStatus {
+            pending: Some(Tools::Code),
+            session: Tools::Code,
+            about: "Uses run_code for files, the shell and search. Currently classic. The next message reads the whole conversation again without the prompt cache.".into(),
+            ..classic
+        };
+        session.update(cx, |session, cx| {
+            session.set_status(reading(Some(switching.clone())), Activity::default(), cx)
+        });
+        cx.executor().advance_clock(super::HOLD);
+        cx.run_until_parked();
+        assert_eq!(checked(cx, "tools-code"), Some(true));
+        assert_eq!(checked(cx, "tools-classic"), Some(false));
     }
 
     /// The session's keep-warm shows with the cache timer's choices, which
