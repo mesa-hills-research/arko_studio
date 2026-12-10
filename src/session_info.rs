@@ -63,10 +63,6 @@ fn current(control: &str, settings: &arko::remote::LiveSettings) -> Option<Strin
         "worker-depth" => Some(settings.worker_depth.to_string()),
         "message-copies" => switch(settings.message_copies),
         "worker-retry-cap" => switch(settings.worker_retry_cap.is_some()),
-        "tools" => settings
-            .tools
-            .as_ref()
-            .map(|tools| tools.chosen().name().to_string()),
         _ => None,
     }
 }
@@ -991,13 +987,18 @@ impl Render for SessionInfo {
         // While the session can change them, the tools of its current
         // conversation, or those it switches to, and what a change does.
         // Arko takes a change only between turns.
+        // They show only what the status says, since its words go with the
+        // choice and a command typed in the composer may change it too.
+        let tools_view = cx.entity().downgrade();
         let tools = settings.tools.as_ref().map(|status| {
-            let choose = Tools::ALL
-                .map(|tools| choose("tools", tools.name(), format!("/tools {}", tools.name())));
-            let current = Tools::ALL
-                .into_iter()
-                .find(|tools| tools.name() == shown("tools"))
-                .unwrap_or_else(|| status.chosen());
+            let choose = Tools::ALL.map(|tools| {
+                let (view, command) = (tools_view.clone(), format!("/tools {}", tools.name()));
+                move |window: &mut Window, cx: &mut App| {
+                    view.update(cx, |this, cx| this.send(command.clone(), window, cx))
+                        .ok();
+                }
+            });
+            let current = status.chosen();
             let group = ToggleGroup::new("tools")
                 .segmented()
                 .small()
@@ -2765,11 +2766,11 @@ mod view_tests {
         act(cx, window, |window, cx| window.click(id, cx));
     }
 
-    /// The tools send the terminal's `/tools`, and show the choice at once,
-    /// then the one the session's status says, which may be one its
-    /// conversation switches to at the next message. They take no click
-    /// while a turn works. A session that can't change its tools (a chat,
-    /// or a build without code mode) shows none.
+    /// The tools send the terminal's `/tools`, and show the choice the
+    /// session's status says, which may be one its conversation switches to
+    /// at the next message. They take no click while a turn works. A
+    /// session that can't change its tools (a chat, or a build without code
+    /// mode) shows none.
     #[gpui_kit::test]
     fn the_tools_send_the_terminals_command(cx: &mut TestAppContext) {
         use arko::code_mode::Tools;
@@ -2824,48 +2825,41 @@ mod view_tests {
         assert_eq!(checked(cx, "tools-classic"), Some(true));
         assert_eq!(checked(cx, "tools-both"), Some(false));
         assert!(shows(window, cx, "tools-about"));
-        click_in_info(window, cx, "tools-both");
-        assert_eq!(checked(cx, "tools-both"), Some(true));
-        assert_eq!(checked(cx, "tools-classic"), Some(false));
-        // The one chosen already sends nothing.
-        click_in_info(window, cx, "tools-both");
+        // A click sends /tools, and the choice shows once the session's
+        // status says it, with the words that go with it.
         click_in_info(window, cx, "tools-code");
-        assert_eq!(sent(&session, cx), ["/tools both", "/tools code"]);
-        for command in sent(&session, cx) {
-            assert!(arko::commands::find(&command).is_some(), "{command}");
-        }
-        // The session's own status shows once it comes: the conversation
-        // switches at its next message.
+        assert_eq!(sent(&session, cx), ["/tools code"]);
+        assert_eq!(checked(cx, "tools-classic"), Some(true));
         let switching = ToolsStatus {
             pending: Some(Tools::Code),
             session: Tools::Code,
             about: "Uses run_code for files, the shell and search. Currently classic. The next message reads the whole conversation again without the prompt cache.".into(),
-            ..classic
+            ..classic.clone()
         };
         session.update(cx, |session, cx| {
             session.set_status(reading(Some(switching.clone())), Activity::default(), cx)
         });
-        cx.executor().advance_clock(super::HOLD);
         cx.run_until_parked();
         assert_eq!(checked(cx, "tools-code"), Some(true));
         assert_eq!(checked(cx, "tools-classic"), Some(false));
-        // A choice held for the session's answer gives way at once to any
-        // new status, such as one a command typed in the composer brought.
-        click_in_info(window, cx, "tools-classic");
-        assert_eq!(checked(cx, "tools-classic"), Some(true));
-        let typed = ToolsStatus {
-            pending: Some(Tools::Both),
-            session: Tools::Both,
-            ..switching.clone()
-        };
+        // The one chosen sends nothing.
+        click_in_info(window, cx, "tools-code");
+        assert_eq!(sent(&session, cx), ["/tools code"]);
+        // A change made some other way, such as /tools typed in the
+        // composer, shows as the status says it, back to classic too.
+        click_in_info(window, cx, "tools-both");
         session.update(cx, |session, cx| {
-            session.set_status(reading(Some(typed)), Activity::default(), cx)
+            session.set_status(reading(Some(classic.clone())), Activity::default(), cx)
         });
         cx.run_until_parked();
-        assert_eq!(checked(cx, "tools-both"), Some(true));
-        assert_eq!(checked(cx, "tools-classic"), Some(false));
+        assert_eq!(checked(cx, "tools-classic"), Some(true));
+        assert_eq!(checked(cx, "tools-both"), Some(false));
+        assert_eq!(sent(&session, cx), ["/tools code", "/tools both"]);
+        for command in sent(&session, cx) {
+            assert!(arko::commands::find(&command).is_some(), "{command}");
+        }
         // While a turn works, Arko would refuse a change, so the choices
-        // take no click and keep showing the session's.
+        // take no click.
         let working = Activity {
             working: true,
             ..Activity::default()
@@ -2876,11 +2870,7 @@ mod view_tests {
         cx.run_until_parked();
         click_in_info(window, cx, "tools-both");
         assert_eq!(checked(cx, "tools-code"), Some(true));
-        assert_eq!(checked(cx, "tools-both"), Some(false));
-        assert_eq!(
-            sent(&session, cx),
-            ["/tools both", "/tools code", "/tools classic"]
-        );
+        assert_eq!(sent(&session, cx), ["/tools code", "/tools both"]);
     }
 
     /// The session's keep-warm shows with the cache timer's choices, which
