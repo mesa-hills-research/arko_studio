@@ -694,6 +694,22 @@ impl SessionInfo {
         }
     }
 
+    /// Sends the command that sets the context window of `model` to `size`,
+    /// while the session's status still offers that. The main agent's model
+    /// is still `model` then, and `size` one of its sizes other than the one
+    /// it has.
+    fn choose_window(&self, model: &str, size: usize, window: &mut Window, cx: &mut App) {
+        let Some(setting) = self.reading(cx).settings.chatgpt_window.clone() else {
+            return;
+        };
+        if setting.model == model
+            && setting.tokens != size
+            && window_sizes(&setting).contains(&size)
+        {
+            self.send(window_command(&setting, size), window, cx);
+        }
+    }
+
     /// Sends `command`, which sets `control` to `value`, and shows that
     /// value at once.
     fn choose(
@@ -1103,7 +1119,7 @@ impl Render for SessionInfo {
             let sizes = window_sizes(&setting);
             let about = window_about(&setting);
             let shown = handover_value(setting.tokens);
-            let menu_setting = setting.clone();
+            let (model, tokens) = (setting.model.clone(), setting.tokens);
             let choose = Button::new("context-window")
                 .outline()
                 .small()
@@ -1113,33 +1129,37 @@ impl Render for SessionInfo {
                 .accessibility_label(format!("Context window, {shown}"))
                 .dropdown_menu(move |mut menu, _, _| {
                     for size in &sizes {
-                        let chosen = *size == menu_setting.tokens;
-                        let (view, command) =
-                            (window_view.clone(), window_command(&menu_setting, *size));
+                        let (view, model, size) = (window_view.clone(), model.clone(), *size);
                         menu = menu.item(
-                            PopupMenuItem::new(handover_value(*size))
-                                .checked(chosen)
+                            PopupMenuItem::new(handover_value(size))
+                                .checked(size == tokens)
                                 .on_click(move |_, window, cx| {
-                                    // The size it has sends nothing.
-                                    if !chosen {
-                                        view.update(cx, |this, cx| {
-                                            this.send(command.clone(), window, cx)
-                                        })
-                                        .ok();
-                                    }
+                                    view.update(cx, |this, cx| {
+                                        this.choose_window(&model, size, window, cx)
+                                    })
+                                    .ok();
                                 }),
                         );
                     }
                     menu
                 });
-            v_flex().gap_1().child(h_flex().child(choose)).child(
-                div()
-                    .id("context-window-about")
-                    .test_support()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(about),
-            )
+            // A menu opened before the status said a new window closes, as
+            // its sizes and its mark are of the window before.
+            let status = SharedString::from(format!(
+                "context-window-of-{}-{}",
+                setting.model, setting.tokens
+            ));
+            v_flex()
+                .gap_1()
+                .child(h_flex().id(status).child(choose))
+                .child(
+                    div()
+                        .id("context-window-about")
+                        .test_support()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(about),
+                )
         });
         // The window's own row says how big it is.
         let of_window = reading.context_window.filter(|_| context_window.is_none());
@@ -3113,6 +3133,86 @@ mod view_tests {
                 "/context-window gpt-6.2-astra default",
             ]
         );
+    }
+
+    /// A menu of sizes open when the status says a new window, of another
+    /// model or another size, closes, and a choice from it made as the
+    /// status changed sends nothing. The window is the model's in every
+    /// session, so a size for the model before would change the wrong one.
+    #[gpui_kit::test]
+    fn a_menu_of_sizes_follows_the_status(cx: &mut TestAppContext) {
+        use arko::remote::WindowSetting;
+
+        start(cx);
+        let (window, workspace) = open(cx, 1300.);
+        let setting = |model: &str, tokens| WindowSetting {
+            model: model.into(),
+            tokens,
+            default: 272_000,
+            max: 872_000,
+        };
+        let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
+        let status = |cx: &mut TestAppContext, setting: WindowSetting| {
+            let reading = Reading {
+                settings: LiveSettings {
+                    chatgpt_window: Some(setting),
+                    ..LiveSettings::default()
+                },
+                ..Reading::default()
+            };
+            session.update(cx, |session, cx| {
+                session.set_status(reading, Activity::default(), cx)
+            });
+            cx.run_until_parked();
+        };
+        status(cx, setting("gpt-6.2-astra", 272_000));
+        let title_bar = cx.read(|cx| workspace.read(cx).title_bar().clone());
+        cx.update_window(window, |_, window, cx| {
+            title_bar.update(cx, |bar, cx| {
+                bar.set_live_session(Some(session.clone()), window, cx);
+                bar.toggle_info(cx);
+            })
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let menu_open = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.try_find("popup-menu").is_some()
+            })
+            .unwrap()
+        };
+        let open_menu = |cx: &mut TestAppContext| {
+            act(cx, window, |window, cx| window.click("context-window", cx));
+            assert!(menu_open(cx));
+        };
+        // Another model.
+        open_menu(cx);
+        status(cx, setting("gpt-6-luna", 272_000));
+        assert!(!menu_open(cx));
+        // Another size, set from the composer, say.
+        open_menu(cx);
+        status(cx, setting("gpt-6-luna", 500_000));
+        assert!(!menu_open(cx));
+        assert!(shows(window, cx, "session-info"));
+        // A choice the status no longer offers sends nothing.
+        let info = cx.read(|cx| title_bar.read(cx).info().clone());
+        cx.update_window(window, |_, window, cx| {
+            info.update(cx, |info, cx| {
+                info.choose_window("gpt-6.2-astra", 872_000, window, cx);
+                info.choose_window("gpt-6-luna", 500_000, window, cx);
+                info.choose_window("gpt-6-luna", 450_000, window, cx);
+            })
+        })
+        .unwrap();
+        assert!(sent(&session, cx).is_empty());
+        cx.update_window(window, |_, window, cx| {
+            info.update(cx, |info, cx| {
+                info.choose_window("gpt-6-luna", 872_000, window, cx)
+            })
+        })
+        .unwrap();
+        assert_eq!(sent(&session, cx), ["/context-window gpt-6-luna max"]);
     }
 
     /// The session's keep-warm shows with the cache timer's choices, which
