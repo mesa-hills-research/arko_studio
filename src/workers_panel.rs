@@ -966,7 +966,8 @@ impl WorkersPanel {
 
     /// What the pointer resting on worker `id`'s row shows, a line each for
     /// its state, its setup in full, the handover size set for it or its
-    /// model, what it cost alone and with its workers, and why it failed.
+    /// model, what it cost alone and with its workers, and why it failed or
+    /// stopped.
     fn row_tip(&self, id: &str) -> Option<String> {
         let worker = self.worker(id)?;
         let mut lines = vec![workers::state_label(worker.state).to_string()];
@@ -979,7 +980,7 @@ impl WorkersPanel {
         });
         lines.extend(self.handover_line(id));
         lines.extend(workers::costs_label(worker));
-        lines.extend(workers::failure(worker).map(str::to_string));
+        lines.extend(workers::end_reason(worker).map(str::to_string));
         Some(lines.join("\n"))
     }
 

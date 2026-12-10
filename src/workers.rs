@@ -493,9 +493,9 @@ pub fn state_label(state: WorkerState) -> &'static str {
     }
 }
 
-/// Why a worker failed, whole, when it did and Arko says.
-pub fn failure(worker: &WorkerSummary) -> Option<&str> {
-    (worker.state == WorkerState::Failed)
+/// Why a worker failed or stopped, whole, when it did and Arko says.
+pub fn end_reason(worker: &WorkerSummary) -> Option<&str> {
+    matches!(worker.state, WorkerState::Failed | WorkerState::Stopped)
         .then_some(worker.error.as_deref())
         .flatten()
         .map(str::trim)
@@ -513,10 +513,12 @@ pub fn last_line(worker: &WorkerSummary) -> Option<String> {
         .then_some(worker.report.as_deref())
         .flatten()
         .and_then(first);
-    let error = failure(worker).and_then(first);
+    let error = end_reason(worker)
+        .filter(|_| worker.state == WorkerState::Failed)
+        .and_then(first);
     report
         .or(error)
-        .or(worker.last.as_deref())
+        .or(worker.last.as_deref().and_then(first))
         .map(|line| line.trim().to_string())
         .filter(|line| !line.is_empty())
 }
@@ -1128,11 +1130,33 @@ mod tests {
             Some("the model failed after 3 tries")
         );
         assert_eq!(
-            failure(&failed),
+            end_reason(&failed),
             Some("the model failed after 3 tries\nThe last was a 429.")
         );
         // An error left over from a run that went on isn't shown.
         failed.state = WorkerState::Running;
-        assert_eq!(failure(&failed), None);
+        assert_eq!(end_reason(&failed), None);
+    }
+
+    /// A worker stopped by an error, such as an expired login, keeps the
+    /// whole of it, and its line says it stopped, in one line.
+    #[test]
+    fn a_stopped_worker_keeps_its_whole_reason() {
+        let mut stopped = worker("r1", WorkerState::Stopped, Some(0), Some(1));
+        stopped.last = Some("stopped (Claude Code could not authenticate.\nRun claude".into());
+        stopped.error = Some(
+            "Claude Code could not authenticate.\nRun claude auth login, then send r1 a message."
+                .into(),
+        );
+        assert_eq!(
+            last_line(&stopped).as_deref(),
+            Some("stopped (Claude Code could not authenticate.")
+        );
+        assert_eq!(
+            end_reason(&stopped),
+            Some(
+                "Claude Code could not authenticate.\nRun claude auth login, then send r1 a message."
+            )
+        );
     }
 }
