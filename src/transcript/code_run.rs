@@ -17,8 +17,8 @@ use super::model::Entry;
 /// The language the kit highlights a run's code in (Mesquite's grammar).
 const LANGUAGE: &str = "javascript";
 
-/// The highlightings kept, by the code they were made for, for each thread.
-const KEPT: usize = 64;
+/// The codes whose colours are kept, for each thread.
+const KEPT_CODES: usize = 64;
 
 /// A code run's code, whole, once Arko has sent it.
 pub(super) fn code(entry: &Entry) -> Option<Arc<str>> {
@@ -81,29 +81,95 @@ pub(super) fn after(line: &CallLine) -> (Option<bool>, String) {
     }
 }
 
-/// The highlight names that cover each stretch of a code.
-type Names = Arc<Vec<(Range<usize>, SharedString)>>;
+/// The colours of a code in a theme, in ranges that don't overlap.
+type Styles = Arc<Vec<(Range<usize>, HighlightStyle)>>;
+
+/// A code by its language, its text and the theme's name.
+type CodeKey = (&'static str, Arc<str>, String);
 
 thread_local! {
-    static KEPT_NAMES: RefCell<HashMap<Arc<str>, Names>> = RefCell::new(HashMap::new());
+    /// The colours of the codes drawn lately.
+    static KEPT: RefCell<HashMap<CodeKey, Styles>> = RefCell::new(HashMap::new());
 }
 
-/// The highlight names of `code` as JavaScript, kept for the next frame.
-fn names(code: &Arc<str>) -> Names {
-    if let Some(names) = KEPT_NAMES.with(|kept| kept.borrow().get(code).cloned()) {
-        return names;
+/// The colours of `code` in `language` in `theme`, kept for the next frame.
+fn kept_styles(code: &Arc<str>, language: &'static str, theme: &HighlightTheme) -> Styles {
+    let key = (language, code.clone(), theme.name.clone());
+    if let Some(styles) = KEPT.with(|kept| kept.borrow().get(&key).cloned()) {
+        return styles;
     }
-    let mut highlighter = SyntaxHighlighter::new(LANGUAGE);
+    let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(code), None);
-    let names = Arc::new(highlighter.highlight_names(&(0..code.len())));
-    KEPT_NAMES.with(|kept| {
+    let names = highlighter.highlight_names(&(0..code.len()));
+    let styles = Arc::new(resolve(code, &names, theme));
+    KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if kept.len() >= KEPT {
+        if kept.len() >= KEPT_CODES {
             kept.clear();
         }
-        kept.insert(code.clone(), names.clone());
+        kept.insert(key, styles.clone());
     });
-    names
+    styles
+}
+
+/// The colours the highlight `names` of `code` take in `theme`, where a
+/// later name covers an earlier one it overlaps, in ranges that don't
+/// overlap. It goes through the names once in order, keeping those that
+/// cover the stretch it is at, which are few as names nest.
+fn resolve(
+    code: &str,
+    names: &[(Range<usize>, SharedString)],
+    theme: &HighlightTheme,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let len = code.len();
+    let styled: Vec<(Range<usize>, HighlightStyle)> = names
+        .iter()
+        .filter_map(|(range, name)| {
+            let range = range.start.min(len)..range.end.min(len);
+            (!range.is_empty())
+                .then(|| theme.style(name).map(|style| (range, style)))
+                .flatten()
+        })
+        .collect();
+    let mut bounds: Vec<usize> = styled
+        .iter()
+        .flat_map(|(range, _)| [range.start, range.end])
+        .collect();
+    bounds.sort_unstable();
+    bounds.dedup();
+    let mut by_start: Vec<usize> = (0..styled.len()).collect();
+    by_start.sort_by_key(|&ix| styled[ix].0.start);
+    let mut next = 0;
+    let mut active: Vec<usize> = Vec::new();
+    let mut styles: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    for pair in bounds.windows(2) {
+        let segment = pair[0]..pair[1];
+        active.retain(|&ix| styled[ix].0.end > segment.start);
+        while let Some(&ix) = by_start.get(next) {
+            if styled[ix].0.start > segment.start {
+                break;
+            }
+            if styled[ix].0.end > segment.start {
+                active.push(ix);
+            }
+            next += 1;
+        }
+        if active.is_empty() || code.get(segment.clone()).is_none() {
+            continue;
+        }
+        // (In the names' order, so a later one covers an earlier one.)
+        active.sort_unstable();
+        let style = active.iter().fold(HighlightStyle::default(), |style, &ix| {
+            style.highlight(styled[ix].1)
+        });
+        match styles.last_mut() {
+            Some((last, last_style)) if last.end == segment.start && *last_style == style => {
+                last.end = segment.end;
+            }
+            _ => styles.push((segment, style)),
+        }
+    }
+    styles
 }
 
 /// The colours of `code` as JavaScript in the theme's highlighting, where a
@@ -113,38 +179,15 @@ pub(super) fn styles(
     code: &Arc<str>,
     theme: &HighlightTheme,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
-    let names = names(code);
-    let mut bounds: Vec<usize> = names
-        .iter()
-        .flat_map(|(range, _)| [range.start, range.end])
-        .filter(|at| *at <= code.len())
-        .collect();
-    bounds.sort_unstable();
-    bounds.dedup();
-    let mut styles: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    for pair in bounds.windows(2) {
-        let segment = pair[0]..pair[1];
-        if code.get(segment.clone()).is_none() {
-            continue;
-        }
-        let mut style = HighlightStyle::default();
-        for (range, name) in names.iter() {
-            if range.start <= segment.start
-                && segment.end <= range.end
-                && let Some(named) = theme.style(name)
-            {
-                style = style.highlight(named);
-            }
-        }
-        if style == HighlightStyle::default() {
-            continue;
-        }
-        match styles.last_mut() {
-            Some((last, last_style)) if last.end == segment.start && *last_style == style => {
-                last.end = segment.end;
-            }
-            _ => styles.push((segment, style)),
-        }
-    }
-    styles
+    styles_in(code, LANGUAGE, theme)
+}
+
+/// The colours of `code` in `language`, where a later name covers an
+/// earlier one it overlaps, in ranges that don't overlap.
+pub(super) fn styles_in(
+    code: &Arc<str>,
+    language: &'static str,
+    theme: &HighlightTheme,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    kept_styles(code, language, theme).to_vec()
 }
