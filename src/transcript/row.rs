@@ -2906,22 +2906,58 @@ impl TranscriptView {
                 .when_some(output.clone(), |this, output| {
                     let (shown, _) = preview(&output);
                     let gutters = numbered_gutters(&shown, numbers);
+                    // A file's lines in their language, as the file's
+                    // extension says it.
+                    let language = entry
+                        .result
+                        .as_ref()
+                        .filter(|result| {
+                            matches!(result.content, Some(ContentKind::Lines | ContentKind::Diff))
+                        })
+                        .and_then(|result| result.language.as_deref())
+                        .and_then(code_run::language_of);
+                    let text = match language {
+                        Some(language) => {
+                            let muted = HighlightStyle {
+                                color: Some(theme.muted_foreground),
+                                ..HighlightStyle::default()
+                            };
+                            let mut syntax: Vec<_> =
+                                gutters.into_iter().map(|range| (range, muted)).collect();
+                            syntax.extend(code_run::lines_styles(
+                                &shown,
+                                numbers,
+                                language,
+                                &theme.highlight_theme,
+                            ));
+                            self.marked_code(
+                                ("output", id),
+                                id,
+                                Place::Output,
+                                shown,
+                                Ink::on(ink, editor),
+                                syntax,
+                                cx,
+                            )
+                        }
+                        None => self.marked_with(
+                            ("output", id),
+                            id,
+                            Place::Output,
+                            shown,
+                            Ink::on(ink, editor),
+                            gutters,
+                            theme.muted_foreground,
+                            cx,
+                        ),
+                    };
                     this.child(
                         div()
                             .id(("call-output", id))
                             .test_support()
                             .w_full()
                             .text_color(ink)
-                            .child(self.marked_with(
-                                ("output", id),
-                                id,
-                                Place::Output,
-                                shown,
-                                Ink::on(ink, editor),
-                                gutters,
-                                theme.muted_foreground,
-                                cx,
-                            )),
+                            .child(text),
                     )
                 })
         });

@@ -308,3 +308,34 @@ fn a_running_code_runs_row_says_how_it_runs_where_there_is_room(cx: &mut TestApp
     assert_eq!(live(560., cx), ["2 tool calls"]);
     assert!(live(380., cx).is_empty());
 }
+
+/// A file's lines take their colours in their language at their places
+/// past their numbers, and a line that isn't the file's (a note) takes none.
+#[gpui_kit::test]
+fn a_files_lines_are_highlighted_past_their_numbers(cx: &mut TestAppContext) {
+    start(cx);
+    assert_eq!(code_run::language_of("RS"), Some("rust"));
+    assert_eq!(code_run::language_of("unknown"), None);
+    let shown = " 9  fn a() {}\n10  let x = 1;\n[Lines 9-10 of 10.]";
+    let styles = cx.read(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        code_run::lines_styles(shown, 2, "rust", &cx.theme().highlight_theme)
+    });
+    assert!(!styles.is_empty());
+    let note = shown.find('[').unwrap();
+    for (range, _) in &styles {
+        let text = &shown[range.clone()];
+        assert!(!text.contains('\n'), "{text:?}");
+        assert!(range.start >= 4, "past the first number: {range:?}");
+        assert!(range.end <= note, "not the note: {range:?}");
+        assert!(
+            !(13..17).contains(&range.start),
+            "not the second number: {range:?}"
+        );
+    }
+    // The keywords are coloured where they stand.
+    let fn_at = shown.find("fn").unwrap();
+    let let_at = shown.find("let").unwrap();
+    assert!(styles.iter().any(|(range, _)| range.start == fn_at));
+    assert!(styles.iter().any(|(range, _)| range.start == let_at));
+}

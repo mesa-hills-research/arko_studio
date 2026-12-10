@@ -182,6 +182,48 @@ pub(super) fn styles(
     styles_in(code, LANGUAGE, theme)
 }
 
+/// The language the kit highlights a file whose name ends in `extension`
+/// in ("rs", as Arko gives a file's lines), if it has one.
+pub(super) fn language_of(extension: &str) -> Option<&'static str> {
+    let extension = extension.to_ascii_lowercase();
+    let language = KNOWN
+        .iter()
+        .find(|(_, extensions)| extensions.contains(&extension.as_str()))
+        .map(|(language, _)| *language)?;
+    gpui_kit::component::highlighter::LanguageRegistry::singleton()
+        .language(language)
+        .is_some()
+        .then_some(language)
+}
+
+/// The languages a file's lines are highlighted in, by their extensions.
+const KNOWN: &[(&str, &[&str])] = &[
+    ("rust", &["rs"]),
+    ("python", &["py", "pyi"]),
+    ("javascript", &["js", "jsx", "mjs", "cjs"]),
+    ("typescript", &["ts", "mts", "cts"]),
+    ("tsx", &["tsx"]),
+    ("json", &["json", "jsonc", "json5"]),
+    ("toml", &["toml"]),
+    ("yaml", &["yaml", "yml"]),
+    ("bash", &["sh", "bash", "zsh"]),
+    ("c", &["c", "h"]),
+    ("cpp", &["cpp", "cc", "cxx", "hpp", "hh", "hxx"]),
+    ("csharp", &["cs"]),
+    ("go", &["go"]),
+    ("java", &["java"]),
+    ("kotlin", &["kt", "kts"]),
+    ("swift", &["swift"]),
+    ("ruby", &["rb"]),
+    ("php", &["php"]),
+    ("lua", &["lua"]),
+    ("css", &["css", "scss"]),
+    ("html", &["html", "htm"]),
+    ("sql", &["sql"]),
+    ("markdown", &["md", "mdx"]),
+    ("make", &["mk"]),
+];
+
 /// The colours of `code` in `language`, where a later name covers an
 /// earlier one it overlaps, in ranges that don't overlap.
 pub(super) fn styles_in(
@@ -190,4 +232,62 @@ pub(super) fn styles_in(
     theme: &HighlightTheme,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     kept_styles(code, language, theme).to_vec()
+}
+
+/// The colours of a file's lines as a content shows them in `shown`, each
+/// line its number in `numbers` columns (a diff's mark among them), two
+/// spaces and its text, highlighted together in `language`, at their
+/// places in `shown`. A line without a number (a note) isn't code.
+pub(super) fn lines_styles(
+    shown: &str,
+    numbers: usize,
+    language: &'static str,
+    theme: &HighlightTheme,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    // Each line's code: where it starts in `shown` and in the code, and how
+    // long it is.
+    let mut code = String::new();
+    let mut places: Vec<(usize, usize, usize)> = Vec::new();
+    let mut at = 0;
+    for (index, line) in shown.split('\n').enumerate() {
+        let numbered = numbers > 0
+            && line.get(..numbers).is_some_and(|gutter| {
+                gutter
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || b" +-".contains(&byte))
+                    && gutter.bytes().any(|byte| byte.is_ascii_digit())
+            })
+            && line[numbers..].starts_with("  ");
+        if index > 0 {
+            code.push('\n');
+        }
+        if numbered {
+            let text = &line[numbers + 2..];
+            places.push((at + numbers + 2, code.len(), text.len()));
+            code.push_str(text);
+        }
+        at += line.len() + 1;
+    }
+    if places.is_empty() {
+        return Vec::new();
+    }
+    let code: Arc<str> = code.into();
+    let mut styles = Vec::new();
+    for (range, style) in kept_styles(&code, language, theme).iter() {
+        // The lines it covers, from the one it starts in.
+        let first = places
+            .partition_point(|(_, code_at, len)| code_at + len <= range.start)
+            .min(places.len());
+        for &(shown_at, code_at, len) in &places[first..] {
+            if code_at >= range.end {
+                break;
+            }
+            let start = range.start.max(code_at);
+            let end = range.end.min(code_at + len);
+            if start < end {
+                styles.push((shown_at + start - code_at..shown_at + end - code_at, *style));
+            }
+        }
+    }
+    styles
 }
