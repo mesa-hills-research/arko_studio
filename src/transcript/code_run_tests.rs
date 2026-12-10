@@ -501,8 +501,26 @@ fn a_line_find_landed_in_shows_the_match() {
     let (fitted, wraps) = code_run::shown_line(&line, 40, Some(needle..needle + 6));
     assert!(wraps);
     assert_eq!(fitted.text, format!("{text} · ✓ 1 line"));
-    // A match the fit shows leaves it as it is.
-    let leaf = text.find("leaf").unwrap();
-    let (_, wraps) = code_run::shown_line(&line, 40, Some(leaf..leaf + 4));
+    // So does one the fit shows only part of, a folder and the name.
+    let path = "src/generated/languages/queries/keep_this.rs";
+    let text = format!("read {path}");
+    let line = CallLine {
+        text: text.clone(),
+        path: Some((5, text.len())),
+        status: CallStatus::Ok,
+        outcome: "2 lines".into(),
+        failed: String::new(),
+    };
+    let at = text.find("queries/").unwrap();
+    let (fitted, wraps) = code_run::shown_line(&line, 31, Some(at..text.len()));
+    assert!(wraps);
+    assert!(
+        fitted.text.contains("queries/keep_this.rs"),
+        "{}",
+        fitted.text
+    );
+    // A match the fit shows whole leaves it as it is.
+    let name = text.find("keep_this").unwrap();
+    let (_, wraps) = code_run::shown_line(&line, 31, Some(name..name + 9));
     assert!(!wraps);
 }

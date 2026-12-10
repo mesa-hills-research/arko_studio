@@ -467,8 +467,8 @@ pub(super) fn fit(line: &CallLine, room: usize) -> Fitted {
 
 /// A call's Full line as it shows in `room` characters ([`fit`]), and
 /// whether it wraps whole: a failed call's does, and so does one Find
-/// landed in (`landed`, in the line) where its fit would leave the match
-/// out.
+/// landed in (`landed`, in the line) where its fit would leave any of the
+/// match out.
 pub(super) fn shown_line(
     line: &CallLine,
     room: usize,
@@ -476,7 +476,12 @@ pub(super) fn shown_line(
 ) -> (Fitted, bool) {
     let fitted = fit(line, room);
     let failed = after(line).0 == Some(false);
-    if !failed && landed.is_some_and(|landed| fitted.shown(landed).is_empty()) {
+    // (A match the fit shows only part of shows whole too.)
+    let hides = |landed: Range<usize>| {
+        let shown: usize = fitted.shown(landed.clone()).iter().map(Range::len).sum();
+        shown < landed.len()
+    };
+    if !failed && landed.is_some_and(hides) {
         let whole = fit(line, usize::MAX);
         return (whole, true);
     }
