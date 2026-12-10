@@ -2671,6 +2671,13 @@ impl TranscriptView {
         run.document_position(self.document, self.selection_position(place))
     }
 
+    /// Where line `n` of what a code run's calls did, in the row being
+    /// drawn, is in the transcript's document for the window's selection,
+    /// between its code and its output.
+    fn line_position(&self, n: usize) -> u64 {
+        self.drawing_row.get() as u64 * PARTS + (3 + n as u64).min(PARTS - 3)
+    }
+
     /// Where the part `place` of the row being drawn is in the transcript's
     /// document for the window's selection. Positions rise in reading order,
     /// by row, then by part of a call's details. They come from the rows'
@@ -2681,7 +2688,9 @@ impl TranscriptView {
         let part = match place {
             Place::Parameters => 1,
             Place::Code => 2,
-            Place::Output => 3,
+            // (The lines of the calls, each a part, come between.)
+            Place::Calls => 3,
+            Place::Output => PARTS - 2,
             // A card's questions, in order (an agent asks a few at a time),
             // each with what became of it, then their answers in the bubble
             // under it.

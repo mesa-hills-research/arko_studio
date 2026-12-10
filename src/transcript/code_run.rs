@@ -261,3 +261,154 @@ pub(super) fn lines_styles(
     }
     styles
 }
+
+/// What a run's calls say, as Find searches it and the lines show it: each
+/// line whole, in order, with where it is in the text. In Full a call's
+/// line ("read a.rs · ✓ 2 lines", "$ cargo test …" while it runs), in
+/// Quiet the summary and each failed call's line.
+pub(super) fn calls_text(calls: &Calls, full: bool) -> (String, Vec<Range<usize>>) {
+    let lines: Vec<String> = if full {
+        calls
+            .lines
+            .iter()
+            .map(|line| match after(line) {
+                (Some(ok), outcome) => {
+                    let mark = if ok { "✓" } else { "✗" };
+                    format!("{} · {mark} {outcome}", line.text)
+                        .trim_end()
+                        .to_string()
+                }
+                (None, outcome) => format!("{} {outcome}", line.text),
+            })
+            .collect()
+    } else {
+        quiet_lines(calls)
+            .into_iter()
+            .map(|line| match line {
+                QuietLine::Summary(text) | QuietLine::Failed(text) => text.to_string(),
+            })
+            .collect()
+    };
+    let mut text = String::new();
+    let mut ranges = Vec::new();
+    for line in lines {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        ranges.push(text.len()..text.len() + line.len());
+        text.push_str(&line);
+    }
+    (text, ranges)
+}
+
+/// A call's line as it shows in a line `room` characters wide: its parts
+/// from the line's text, each where it is in the line, and what stands in
+/// for what it leaves out.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Fitted {
+    pub text: String,
+    /// Each part of `text` taken as it is from the line, and where it
+    /// starts there.
+    pub parts: Vec<(Range<usize>, usize)>,
+}
+
+impl Fitted {
+    /// `text` whole.
+    pub fn of(text: &str) -> Self {
+        Self::whole(text)
+    }
+
+    fn whole(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            parts: vec![(0..text.len(), 0)],
+        }
+    }
+
+    fn push(&mut self, line: &str, from: Range<usize>) {
+        let at = self.text.len();
+        self.text.push_str(&line[from.clone()]);
+        if !from.is_empty() {
+            self.parts.push((at..self.text.len(), from.start));
+        }
+    }
+
+    /// `range` of the line, where it shows in `text`, a part for each part
+    /// it falls in.
+    pub fn shown(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        self.parts
+            .iter()
+            .filter_map(|(shown, from)| {
+                let len = shown.len();
+                let start = range.start.max(*from);
+                let end = range.end.min(from + len);
+                (start < end).then(|| shown.start + start - from..shown.start + end - from)
+            })
+            .collect()
+    }
+}
+
+/// The Full line of a call of the code, fitted to `room` characters, as
+/// Arko fits it: what follows its words keeps its mark and gives way first,
+/// then a file's folders a whole folder at a time ("read …/a.rs · ✓"),
+/// keeping its name. Beyond that the row cuts the end.
+pub(super) fn fit(line: &CallLine, room: usize) -> Fitted {
+    let (mark, outcome) = after(line);
+    let words = line.text.as_str();
+    let full = match mark {
+        Some(ok) => {
+            let mark = if ok { "✓" } else { "✗" };
+            format!("{words} · {mark} {outcome}").trim_end().to_string()
+        }
+        None => format!("{words} {outcome}"),
+    };
+    let chars = |text: &str| text.chars().count();
+    if chars(&full) <= room || mark == Some(false) {
+        return Fitted::whole(&full);
+    }
+    // What stays of what follows the words: the mark, or "…" while it runs.
+    let kept_after = match mark {
+        Some(_) => words.len()..words.len() + " · ✓".len(),
+        None => words.len()..full.len(),
+    };
+    let after_chars = chars(&full[kept_after.clone()]);
+    let mut fitted = Fitted {
+        text: String::new(),
+        parts: Vec::new(),
+    };
+    let finish = |mut fitted: Fitted| {
+        fitted.push(&full, kept_after.clone());
+        fitted
+    };
+    if chars(words) + after_chars <= room {
+        fitted.push(&full, 0..words.len());
+        return finish(fitted);
+    }
+    let Some((start, end)) = line.path.filter(|(start, end)| {
+        start < end && *end <= words.len() && words.is_char_boundary(*start)
+    }) else {
+        fitted.push(&full, 0..words.len());
+        return finish(fitted);
+    };
+    // The folders, by where each starts after a "/".
+    let path = &words[start..end];
+    let name_at = path.rfind('/').map_or(start, |slash| start + slash + 1);
+    let mut cut_to = start;
+    loop {
+        let ellipsis = if cut_to > start { 2 } else { 0 };
+        let shown = chars(&words[..start]) + ellipsis + chars(&words[cut_to..]) + after_chars;
+        if shown <= room || cut_to >= name_at {
+            break;
+        }
+        cut_to = match words[cut_to..name_at].find('/') {
+            Some(slash) => cut_to + slash + 1,
+            None => name_at,
+        };
+    }
+    fitted.push(&full, 0..start);
+    if cut_to > start {
+        fitted.text.push_str("…/");
+    }
+    fitted.push(&full, cut_to..words.len());
+    finish(fitted)
+}

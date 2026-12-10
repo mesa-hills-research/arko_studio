@@ -3020,45 +3020,63 @@ impl TranscriptView {
     fn run_calls(&self, id: u64, calls: &arko::remote::Calls, full: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let ink = Ink::on(muted, theme.background);
+        let size = f32::from(theme.mono_font_size);
+        let advance = self
+            .metrics
+            .as_ref()
+            .map_or(size * 0.6, |m| m.mono.advance());
+        let mark_style = |color: Hsla| HighlightStyle {
+            color: Some(color),
+            ..HighlightStyle::default()
+        };
+        // Find searches the lines whole, and each draws as it fits.
+        let (text, ranges) = code_run::calls_text(calls, full);
+        let line_of =
+            |n: usize,
+             fitted: &code_run::Fitted,
+             styles: Vec<(std::ops::Range<usize>, HighlightStyle)>| {
+                self.marked_fitted(
+                    ("run-call-text", (id as usize) << 16 | n),
+                    id,
+                    Place::Calls,
+                    (&text, ranges[n].clone(), n),
+                    fitted,
+                    ink,
+                    styles,
+                    cx,
+                )
+            };
         let lines: Vec<AnyElement> = if full {
             // Each line after a dot, its words a column in, so a failed
-            // call's whole line wraps under its words.
-            let size = f32::from(theme.mono_font_size);
-            let advance = self
-                .metrics
-                .as_ref()
-                .map_or(size * 0.6, |m| m.mono.advance());
-            let mark_style = |color: Hsla| HighlightStyle {
-                color: Some(color),
-                ..HighlightStyle::default()
-            };
+            // call's whole line wraps under its words. The others fit to
+            // the room on the rail.
+            let room = self.line_room(true).map_or(usize::MAX, |(room, _)| {
+                ((room - 2. * advance) / advance).floor().max(1.) as usize
+            });
             calls
                 .lines
                 .iter()
                 .enumerate()
-                .map(|(ix, line)| {
-                    let (mark, outcome) = code_run::after(line);
-                    let text = match mark {
-                        Some(ok) => {
-                            let mark = if ok { "✓" } else { "✗" };
-                            format!("{} · {mark} {outcome}", line.text)
-                        }
-                        None => format!("{} {outcome}", line.text),
-                    };
-                    let text = text.trim_end().to_string();
-                    let at = line.text.len() + " · ".len();
-                    let words = match mark {
-                        Some(ok) => {
-                            let mark = if ok { "✓" } else { "✗" };
-                            let color = if ok { theme.success } else { theme.danger };
-                            StyledText::new(text)
-                                .with_highlights([(at..at + mark.len(), mark_style(color))])
-                        }
-                        None => StyledText::new(text),
-                    };
+                .map(|(n, line)| {
+                    let (mark, _) = code_run::after(line);
                     let failed = mark == Some(false);
+                    let fitted = code_run::fit(line, room);
+                    let styles = mark
+                        .map(|ok| {
+                            let glyph = if ok { "✓" } else { "✗" };
+                            let at = line.text.len() + " · ".len();
+                            let color = if ok { theme.success } else { theme.danger };
+                            fitted
+                                .shown(at..at + glyph.len())
+                                .into_iter()
+                                .map(|range| (range, mark_style(color)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let words = line_of(n, &fitted, styles);
                     h_flex()
-                        .id(("run-call", ix))
+                        .id(("run-call", n))
                         .w_full()
                         .min_w_0()
                         .items_start()
@@ -3075,15 +3093,13 @@ impl TranscriptView {
             code_run::quiet_lines(calls)
                 .into_iter()
                 .enumerate()
-                .map(|(ix, line)| match line {
-                    code_run::QuietLine::Summary(summary) => div()
-                        .id(("run-summary", ix))
-                        .w_full()
-                        .truncate()
-                        .child(summary.to_string())
+                .map(|(n, line)| match line {
+                    code_run::QuietLine::Summary(summary) => cut(div().w_full())
+                        .id(("run-summary", n))
+                        .child(line_of(n, &code_run::Fitted::of(summary), Vec::new()))
                         .into_any_element(),
                     code_run::QuietLine::Failed(failed) => h_flex()
-                        .id(("run-failed", ix))
+                        .id(("run-failed", n))
                         .w_full()
                         .items_start()
                         .gap(rems(AFTER))
@@ -3092,7 +3108,7 @@ impl TranscriptView {
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(theme.foreground)
-                                .child(failed.to_string()),
+                                .child(line_of(n, &code_run::Fitted::of(failed), Vec::new())),
                         )
                         .child(div().flex_none().text_color(theme.danger).child("✗"))
                         .into_any_element(),

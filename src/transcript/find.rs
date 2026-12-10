@@ -48,6 +48,9 @@ pub(crate) enum Place {
     Parameters,
     /// A code run's code, as its block shows it (all of it).
     Code,
+    /// What the calls of a code run's code did, as the lines under its code
+    /// say it, whole ([`super::code_run::calls_text`]).
+    Calls,
     /// A call's output, as its details show them (all of it).
     Output,
     /// An entry's Markdown before its rows are ready: its source.
@@ -837,6 +840,13 @@ impl TranscriptView {
                 }
                 if let Some(code) = super::code_run::code(entry) {
                     texts.push((Place::Code, code.to_string()));
+                    // As Quiet or Full shows them, whichever the row is.
+                    let full = !self.quiet.contains_key(&item.id);
+                    if let Some(calls) = super::code_run::calls(item)
+                        .filter(|calls| super::code_run::calls_show(calls, full))
+                    {
+                        texts.push((Place::Calls, super::code_run::calls_text(calls, full).0));
+                    }
                 }
                 if let Some(output) = row::shown_output(entry, says_outcome) {
                     texts.push((Place::Output, output.to_string()));
@@ -1042,7 +1052,8 @@ impl TranscriptView {
             needs.push(Opening::Group(first));
         }
         match (entry.item.kind, found.place) {
-            (Kind::Thinking, _) | (Kind::Call, Place::Parameters | Place::Code | Place::Output) => {
+            (Kind::Thinking, _)
+            | (Kind::Call, Place::Parameters | Place::Code | Place::Calls | Place::Output) => {
                 needs.push(Opening::Entry(found.entry))
             }
             _ => {}
@@ -1545,6 +1556,73 @@ impl TranscriptView {
             return selectable.into_any_element();
         }
         self.found(entry, place, selectable)
+    }
+
+    /// The line `line` of `place`'s text `text` as `fitted` shows it,
+    /// selectable on its own as line `n` of its row's details, with the
+    /// matches in it and `styles` (in `fitted`'s text) painted on it.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn marked_fitted(
+        &self,
+        id: impl Into<ElementId>,
+        entry: u64,
+        place: Place,
+        (text, line, n): (&str, Range<usize>, usize),
+        fitted: &super::code_run::Fitted,
+        ink: Ink,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        cx: &App,
+    ) -> AnyElement {
+        let inside = |range: &Range<usize>| line.start <= range.start && range.end <= line.end;
+        let found: Vec<(Range<usize>, HighlightStyle)> = self
+            .highlights(entry, place, text, ink, cx)
+            .into_iter()
+            .filter(|(range, _)| inside(range))
+            .flat_map(|(range, style)| {
+                fitted
+                    .shown(range.start - line.start..range.end - line.start)
+                    .into_iter()
+                    .map(move |shown| (shown, style))
+            })
+            .collect();
+        let mut highlights: Vec<(Range<usize>, HighlightStyle)> = styles
+            .into_iter()
+            .filter(|(range, _)| {
+                !found
+                    .iter()
+                    .any(|(hit, _)| hit.start < range.end && range.start < hit.end)
+            })
+            .collect();
+        highlights.extend(found);
+        highlights.sort_by_key(|(range, _)| range.start);
+        let selectable = SelectableText::new(id, SharedString::from(fitted.text.clone()))
+            .document_position(self.document, self.line_position(n));
+        let selectable = if highlights.is_empty() {
+            selectable
+        } else {
+            selectable.highlights(highlights)
+        };
+        if let Some(find) = &self.find
+            && let Some(key) = find
+                .current
+                .filter(|key| key.entry == entry && key.place == place)
+            && let Some(current) = self.current_match()
+            && inside(&current.range)
+            && let Some(at) = fitted
+                .shown(current.range.start - line.start..current.range.end - line.start)
+                .first()
+                .map(|shown| shown.start)
+        {
+            return plain::FoundText::new(
+                selectable,
+                key,
+                at,
+                find.plain_reveal.clone(),
+                self.list.handle(),
+            )
+            .into_any_element();
+        }
+        selectable.into_any_element()
     }
 
     /// The part `part` of `place`'s text `text`, selectable on its own, with

@@ -367,3 +367,97 @@ fn code_takes_the_colours_of_the_theme_it_is_drawn_in() {
     assert_ne!(code_run::styles(&code, &edited), before);
     assert_eq!(code_run::styles(&code, &light), before);
 }
+
+/// A call's Full line keeps its mark, its outcome giving way first, then a
+/// file's folders a whole folder at a time, keeping the file's name.
+#[test]
+fn a_calls_line_keeps_its_mark_and_its_files_name() {
+    let path = "src/generated/languages/queries/keep_this.rs";
+    let text = format!("read {path}");
+    let line = CallLine {
+        text: text.clone(),
+        path: Some((5, text.len())),
+        status: CallStatus::Ok,
+        outcome: "2 lines".into(),
+        failed: String::new(),
+    };
+    let shown = |room| code_run::fit(&line, room).text;
+    assert_eq!(shown(80), format!("{text} · ✓ 2 lines"));
+    assert_eq!(shown(text.chars().count() + 4), format!("{text} · ✓"));
+    assert_eq!(shown(38), "read …/queries/keep_this.rs · ✓");
+    assert_eq!(shown(20), "read …/keep_this.rs · ✓");
+    // Each part shows where it was in the line.
+    let fitted = code_run::fit(&line, 20);
+    let name = text.find("keep_this").unwrap();
+    let name_shown = "read …/".len().."read …/keep_this".len();
+    assert_eq!(
+        fitted.shown(name..name + "keep_this".len()),
+        vec![name_shown]
+    );
+    assert!(fitted.shown(5..9).is_empty(), "the folders it left out");
+    // A call that runs keeps its "…", and a failed one stays whole to wrap.
+    let running = CallLine {
+        status: CallStatus::Running,
+        outcome: String::new(),
+        ..line.clone()
+    };
+    assert_eq!(code_run::fit(&running, 20).text, "read …/keep_this.rs …");
+    let failed = CallLine {
+        status: CallStatus::Failed,
+        outcome: "No such file".into(),
+        ..line
+    };
+    assert_eq!(
+        code_run::fit(&failed, 20).text,
+        format!("{text} · ✗ No such file")
+    );
+}
+
+/// Find reaches what the calls of a run did, as Full lists them, and as
+/// Quiet says them.
+#[gpui_kit::test]
+fn find_reaches_what_a_runs_calls_did(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
+    let feed = Feed::new("main");
+    feed.user("Count them.", Source::App, Delivery::Turn);
+    feed.turn_started();
+    run(
+        &feed,
+        "count TODO comments",
+        "return 1;",
+        &[
+            (
+                "read_file",
+                json!({ "path": "src/a.rs" }),
+                Some((NestedCallOutcome::Finished, "1 | a\n")),
+            ),
+            (
+                "read_file",
+                json!({ "path": "src/nested_only.rs" }),
+                Some((NestedCallOutcome::Failed, "No such file")),
+            ),
+        ],
+        Some("1"),
+    );
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 900.);
+    let id = run_call(&view, cx);
+    let status = view.update(cx, |view, cx| view.find("nested_only", cx));
+    settle(cx, window);
+    assert_eq!(status.total, 1);
+    assert_eq!(
+        cx.read(|cx| view.read(cx).match_ranges(id, Place::Calls))
+            .len(),
+        1
+    );
+    assert!(shows(window, cx, ("run-calls", id)));
+    // Quiet says it in the failed call's line.
+    cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Quiet));
+    settle(cx, window);
+    let status = view.update(cx, |view, cx| view.find("nested_only", cx));
+    settle(cx, window);
+    assert_eq!(status.total, 1);
+    let status = view.update(cx, |view, cx| view.find("Read 1 file", cx));
+    settle(cx, window);
+    assert_eq!(status.total, 1);
+}
