@@ -65,6 +65,15 @@ copy of your messages to it (**Message copies**, off by default), along with the
 new sessions. Until you set worker billing or the budget there, Arko's `ARKO_WORKER_BILLING` and
 `ARKO_API_BUDGET` settings decide.
 
+**Tools** in Settings › Sessions chooses what new sessions' agents are offered. **Classic** calls
+tools one at a time. **Both** adds `run_code`, which runs the agent's JavaScript to call its tools,
+and **Code** has the agents reach files, the shell and search only from code. Until you set it,
+Arko's `ARKO_TOOLS` decides, else Classic. An open session changes its own in Session info, or with
+`/tools classic`, `/tools both` or `/tools code` in the message field. See
+[Arko's code mode guide](https://github.com/mesa-hills-research/arko/blob/master/docs/code-mode.md).
+The code runs in a child process, which is Arko Studio itself started with the argument
+`code-runner`.
+
 Under **Names**, **Session names** chooses how a new session is named. **First words** uses the start
 of its first message, cut to 30 display columns. **Named by a model** asks a model in the background,
 and the first message goes to the provider that runs it. The ways are Haiku 5.5 on your Claude plan,
