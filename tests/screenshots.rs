@@ -650,6 +650,8 @@ fn settings_names_window(mode: ThemeMode, ways: &[arko_studio::backend::Way]) ->
 
 /// The names group with a model naming sessions: the ways in order, each
 /// with its checkbox and arrows, and the sample's missing keys said.
+// (Its goldens show Tools, which a build with code mode has.)
+#[cfg(feature = "code-mode")]
 #[test]
 fn settings_sessions_names_light() {
     use arko_studio::backend::Way;
@@ -659,6 +661,8 @@ fn settings_sessions_names_light() {
     );
 }
 
+// (Its goldens show Tools, which a build with code mode has.)
+#[cfg(feature = "code-mode")]
 #[test]
 fn settings_sessions_names_dark() {
     use arko_studio::backend::Way;
