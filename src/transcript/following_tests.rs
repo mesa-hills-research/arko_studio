@@ -872,6 +872,78 @@ fn a_cap_ends_where_its_call_line_fits() {
     assert_eq!(run.marker(), None);
 }
 
+/// A worker's view in the workers panel, docked or a sheet over the session,
+/// and back: a follower comes back to the end with what the main agent
+/// wrote meanwhile, and one a fold capped comes back to its cap.
+#[test]
+fn a_follower_comes_back_from_a_workers_view() {
+    for (width, capped) in [(1400., false), (1400., true), (800., false), (800., true)] {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, ((width, 640.), 1.), 4, &mut meter);
+        run.feed.user("Please w9761", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.feed
+            .worker("r1", "Fix the parser", arko::remote::WorkerChange::Started);
+        say(&run.feed, "r1", "Reading the parser.");
+        run.reply_of(2);
+        let tall = capped.then(|| {
+            let (tall, toggle) = run.command(60);
+            run.toggle_it(&toggle);
+            assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))));
+            tall
+        });
+        let card = super::super::tests::item_ids(&run.feed)
+            .into_iter()
+            .find(|(_, kind)| *kind == arko::remote::Kind::WorkerLine)
+            .map(|(id, _)| id)
+            .unwrap();
+        let workspace = run.workspace.clone();
+        run.cx
+            .update_window(run.window, |_, window, cx| {
+                let view = workspace.read(cx).session_view().clone();
+                view.update(cx, |_, cx| {
+                    cx.emit(crate::session_view::SessionViewEvent::OpenWorker(
+                        "r1".into(),
+                    ))
+                });
+                let _ = window;
+            })
+            .unwrap();
+        let _ = card;
+        run.calm();
+        let open = run.cx.update(|cx| {
+            workspace
+                .read(cx)
+                .workers_panel()
+                .read(cx)
+                .open_worker()
+                .cloned()
+        });
+        assert_eq!(open.as_deref(), Some("r1"), "at {width}");
+        // The main agent writes on, and the worker too.
+        run.reply_of(3);
+        say(&run.feed, "r1", "Found it.");
+        run.calm();
+        run.cx
+            .update_window(run.window, |_, window, cx| {
+                window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
+            })
+            .unwrap();
+        run.calm();
+        match tall {
+            Some(tall) => {
+                assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {width}");
+                assert_eq!(run.top(), (RowKey::Call(tall), px(0.)), "at {width}");
+            }
+            None => {
+                assert!(run.following(), "at {width}");
+                assert!(run.end_shows(), "at {width}");
+                assert_eq!(run.marker(), None, "at {width}");
+            }
+        }
+    }
+}
+
 /// Row 7: sending a message goes to the end, for a reader too.
 #[test]
 fn sending_a_message_goes_to_the_end() {
