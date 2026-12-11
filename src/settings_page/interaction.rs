@@ -1531,7 +1531,7 @@ fn the_choices_stay_inside_their_rows(cx: &mut TestAppContext) {
 fn a_group_shows_a_preference_changed_elsewhere(cx: &mut TestAppContext) {
     start_with(cx, prefs::Prefs::default());
     // Notifications: When a turn ends, When a question arrives, When a
-    // worker reports or fails, Cache reminders, Sound.
+    // worker reports, fails or stops, Cache reminders, Sound.
     let (window, _, _) = settings_window(cx, NOTIFICATIONS_PAGE, 900.);
     let sound = |cx: &mut TestAppContext| {
         let mut checked = None;

@@ -71,6 +71,20 @@ impl Mock {
         })
     }
 
+    /// As [`configure`](Self::configure), with OpenAI's models reached over
+    /// a ChatGPT login.
+    pub fn configure_chatgpt(&self) -> Configure {
+        let client = Arc::new(self.server.as_ref().unwrap().chatgpt_client());
+        let configure = self.configure();
+        Arc::new(move |options: &mut arko::Options| {
+            configure(options);
+            options.client = Some(arko::testing::GivenClient(client.clone()));
+            if options.session == arko::SessionChoice::New {
+                options.openai_auth = Some(arko::OpenAiAuth::ChatGpt);
+            }
+        })
+    }
+
     /// Whether a request body contained `text`.
     pub fn was_sent(&self, text: &str) -> bool {
         self.bodies

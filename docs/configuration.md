@@ -30,7 +30,10 @@ Arko Studio adds these files inside the shared folder.
 **Settings** controls appearance, input and defaults for new sessions. Click an open session's
 title to change its live settings in **Session info**, such as whether the agent that started a
 worker gets a copy of your messages to it. It also lists the notes the main agent keeps for the
-session, and you can remove one.
+session, and you can remove one. On the ChatGPT login, its **Context window** raises the window of
+the main agent's OpenAI model, up to 872k tokens on GPT-5.6 and GPT-6 models, for every session, as
+`/context-window` does. See
+[Arko's guide to ChatGPT logins](https://github.com/mesa-hills-research/arko/blob/master/docs/chatgpt-logins.md#context-window).
 
 **Settings › Models & accounts** shows discovered credentials and lets you add or replace keys.
 Keys saved there go in your system's keyring (the Keychain, Credential Manager, or the Secret
@@ -109,9 +112,12 @@ history, even when the window was in front and nothing popped up. Open the histo
 count in the status bar, **View › Notifications** or Ctrl+Shift+M (Cmd+Shift+M on macOS). The
 latest 200 are kept across restarts. A notification is unread until you open its session.
 
-A session that finished a turn, asked a question, or had a worker report or fail while you looked at
-another one has a dot in the sidebar until you open it, also when those notifications are off. A
-closed folder shows the dot too while a session inside has one.
+A worker that stops notifies with the reason it stopped, such as an expired login or a usage limit,
+unless you stopped it in Arko Studio or closed its session.
+
+A session that finished a turn, asked a question, or had a worker report, fail or stop while you
+looked at another one has a dot in the sidebar until you open it, also when those notifications are
+off. A closed folder shows the dot too while a session inside has one.
 
 **Settings › Web page** controls sharing. A session's link lets anyone who has it read the
 conversation, send messages and commands, answer questions and stop turns. The page is not

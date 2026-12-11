@@ -1042,13 +1042,15 @@ fn notifications_page(cx: &App) -> SettingPage {
             )
             .keywords(["ask_user", "answer", "notify", "unfocused"]),
             switch(
-                "When a worker reports or fails",
-                "A notification from your system while Arko Studio is in the background. A worker that another worker started notifies only when it fails.",
+                "When a worker reports, fails or stops",
+                "A notification from your system while Arko Studio is in the background. A worker that another worker started notifies only when it fails or stops.",
                 |prefs| prefs.notifications.workers,
                 |prefs, on| prefs.notifications.workers = on,
                 defaults.workers,
             )
-            .keywords(["subagent", "report", "failed", "error", "notify", "unfocused"]),
+            .keywords([
+                "subagent", "report", "failed", "stopped", "error", "notify", "unfocused",
+            ]),
             switch(
                 "Cache reminders",
                 "5 minutes before a session’s prompt cache expires (for a cache of 15 minutes or more), and at 1 minute with a countdown and Refresh.",
