@@ -14,12 +14,14 @@
 //! never down. Scrolled up, no line moves. A fold the reader opens or
 //! closes moves neither its line nor any line above it, up or down, but one
 //! a follower opens, which moves the lines up as a following frame does, to
-//! keep the end in view. Three moves are allowed. "Working…" and the notes
+//! keep the end in view. Four moves are allowed. "Working…" and the notes
 //! waiting at the end go down as what comes above them takes their place,
 //! into the blank space below the end. A taller view moves the lines down by
 //! what a shorter one moved them up. Closing the fold that capped a
-//! follower's view goes to the end. The reader's own moves (a scroll,
-//! another view) aren't counted.
+//! follower's view goes to the end. An end in sight that gets shorter stays
+//! on the bottom edge while rows are hidden above, a follower's and one a
+//! fold closed, and the lines come down with it. The reader's own moves (a
+//! scroll, another view) aren't counted.
 //!
 //! `SHIFT_METER_SEEDS` plays that many sessions at more sizes, and
 //! `SHIFT_METER_OUT` names a file for the tables of every step and view.
@@ -296,6 +298,9 @@ enum Allowed {
     /// A follower closed the fold that capped the view, which goes to the
     /// end.
     CapCloses,
+    /// An end in sight got shorter on the bottom edge, as a follower's does
+    /// and as a fold closed leaves it, and the lines came down with it.
+    EndShorter,
 }
 
 /// What the sessions measured.
@@ -450,6 +455,7 @@ impl Meter {
                 Allowed::Room => "the end makes room",
                 Allowed::GiveBack => "a taller view gives back",
                 Allowed::CapCloses => "the fold that capped the view closes",
+                Allowed::EndShorter => "the end got shorter on the bottom edge",
             };
             let _ = writeln!(out, "| {kind} | {} | {} |", step.name(), cells.join(" | "));
         }
@@ -738,6 +744,8 @@ struct Shot {
     followed: bool,
     /// A fold the follower opened caps the view.
     capped: bool,
+    /// The end shows, with no device pixel row of it below the bottom edge.
+    end_shows: bool,
     /// Blank space below the end, in device pixels.
     blank: i32,
     /// The transcript's start shows at its top.
@@ -1040,6 +1048,7 @@ impl<'m> Run<'m> {
                 following: true,
                 followed: true,
                 capped: false,
+                end_shows: true,
                 blank: 0,
                 start: true,
                 end: i32::MAX,
@@ -1110,6 +1119,7 @@ impl<'m> Run<'m> {
                 following: view.is_following(cx),
                 followed: view.list.followed(),
                 capped: view.list.cap().is_some(),
+                end_shows: view.list.end_shows(),
                 blank,
                 start,
                 end,
@@ -1183,6 +1193,17 @@ impl<'m> Run<'m> {
                 .add(moved.room);
         }
         let mut px = moved.px;
+        // An end in sight that got shorter, followed or with a fold closed,
+        // stays on the bottom edge while rows are hidden above, and the lines
+        // come down with it.
+        if px > 0 && last.end_shows && shot.end_shows && shot.blank == 0 && !shot.start {
+            self.meter
+                .allowed
+                .entry((Allowed::EndShorter, step, self.view))
+                .or_default()
+                .add(px);
+            px = 0;
+        }
         // A line whose text stays keeps its column.
         let side = moved.side;
         // A shorter view takes, and a taller one gives back what shorter ones

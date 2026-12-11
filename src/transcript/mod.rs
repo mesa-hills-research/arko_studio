@@ -831,8 +831,8 @@ impl TranscriptView {
         self.list.is_following()
     }
 
-    /// Esc where nothing else takes it. The reader follows from where they
-    /// are where the end shows, and at the end where it doesn't.
+    /// Esc where nothing else takes it. The reader follows, with the end on
+    /// the bottom edge.
     pub fn follow_here(&mut self, cx: &mut Context<Self>) {
         self.list.follow_here();
         cx.notify();
@@ -2155,6 +2155,9 @@ impl TranscriptView {
             return;
         }
         self.list.keep_top(ix, by);
+        // (A fold closed leaves no blank below the end while rows are hidden
+        // above. Every line comes down by the blank it would leave.)
+        self.list.close_blank();
         if self.list.cap().is_some_and(|cap| cap.fold() == fold) {
             self.list.scroll_to_end();
         }

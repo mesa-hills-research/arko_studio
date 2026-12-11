@@ -4,12 +4,14 @@
 //! read, and the hold of a press. The list owns where the lines are and
 //! reports what each move did, from which [`Following`] sets the choice.
 //!
-//! The lines never move down by themselves. When the end gets shorter,
-//! blank space opens below it and stays until what comes fills it. A scroll
-//! up that moves the lines reads, a scroll down that leaves the end in sight
-//! follows, and End, Esc, the marker and sending follow again. Every frame
-//! of a follower follows, unless a press holds the view or a fold the
-//! follower opened caps it ([`Cap`]).
+//! Every frame of a follower follows, unless a press holds the view or a
+//! fold the follower opened caps it ([`Cap`]). A follower's end stays on
+//! the bottom edge, unless the whole transcript fits, so when it gets
+//! shorter the lines come down with it. A reader's lines never move down by
+//! themselves. When their end gets shorter, blank space opens below it and
+//! stays until what comes fills it. A scroll up that moves the lines reads,
+//! a scroll down that leaves the end in sight follows, and End, Esc, the
+//! marker and sending follow again.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -162,7 +164,6 @@ impl Following {
     /// the top caps it there. The cap ends where the end shows, and with the
     /// choice to read.
     fn decide(&mut self, frame: &ListFrame<'_>) -> Follow {
-        let was = self.follow;
         // (The moves of the folds a follower opened are the list's, not the
         // reader's.)
         let mut ours = vec![false; frame.moves.len()];
@@ -228,15 +229,12 @@ impl Following {
             _ if !self.follow || frame.end_shows => self.cap = None,
             _ => {}
         }
-        // (Following that starts again by a move, a scroll down to the end or
-        // End, gives nothing back that earlier shorter views took.)
-        let again = self.follow && !was;
+        // (A follower's end stays on the bottom edge, unless the whole
+        // transcript fits, so lines come down by what the end lost.)
         self.followed = self.follow && self.hold.is_none() && self.cap.is_none();
-        match () {
-            _ if !self.followed => Follow::No,
-            _ if frame.width_changed => Follow::ToEnd,
-            _ if again => Follow::Again,
-            _ => Follow::Yes,
+        match self.followed {
+            true => Follow::ToEnd,
+            false => Follow::No,
         }
     }
 }
@@ -374,15 +372,9 @@ impl RowList {
         self.state.queue_move(ListMove::ToStart);
     }
 
-    /// Follows from where the reader is where the end shows, and at the end
-    /// where it doesn't, as Esc asks. It never closes the blank below the
-    /// end, and what a taller view gives back stays (rule 7).
+    /// Follows, with the end on the bottom edge, as Esc asks.
     pub fn follow_here(&self) {
-        if self.end_shows() {
-            self.following.borrow_mut().follow = true;
-        } else {
-            self.scroll_to_end();
-        }
+        self.scroll_to_end();
     }
 
     /// The reader's scroll by `distance`, down when positive, as Page Up and
@@ -395,7 +387,8 @@ impl RowList {
     }
 
     /// Where blank shows below the end and rows are hidden above, the end
-    /// comes down to the bottom edge, as after another view (rule 9).
+    /// comes down to the bottom edge, as after another view (rule 9) and a
+    /// fold closed.
     pub fn close_blank(&self) {
         self.state.queue_move(ListMove::CloseBlank);
     }

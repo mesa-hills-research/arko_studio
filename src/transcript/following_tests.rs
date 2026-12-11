@@ -188,64 +188,17 @@ impl Run<'_> {
         )
     }
 
-    /// Blank below the end, from a command at the end, open in the Full view
-    /// with its output, closed by the reader while following.
-    fn blank_by_fold(&mut self) {
-        let command = format!("cargo test {}", self.words(1));
-        let id = call(&self.feed, "main", "shell", &[("command", command.into())]);
-        let output: Vec<String> = (0..8).map(|_| format!("{} ok", self.words(2))).collect();
-        result(
-            &self.feed,
-            "main",
-            id,
-            "shell",
-            &format!("exit code 0, 1.0 s\n{}", output.join("\n")),
-        );
-        self.calm();
-        let item = super::super::tests::item_ids(&self.feed)
-            .into_iter()
-            .rev()
-            .find(|(_, kind)| *kind == arko::remote::Kind::Call)
-            .map(|(id, _)| id)
-            .expect("the call shows");
-        let toggle = ElementId::from(("call-toggle", item));
-        let open = |run: &mut Self| {
-            let toggle = toggle.clone();
-            run.cx
-                .update_window(run.window, |_, window, _| {
-                    window.try_find(toggle).and_then(|found| found.expanded())
-                })
-                .ok()
-                .flatten()
-                .unwrap_or(false)
-        };
-        // (It opens first where it doesn't show open, and the view goes to
-        // the end below it.)
-        if !open(self) {
-            let at = self.toggle_at(&toggle).expect("the command's line shows");
-            self.click(at);
-            self.calm();
-            let transcript = self.transcript().unwrap();
-            self.cx
-                .update(|cx| transcript.update(cx, |view, cx| view.scroll_to_end(cx)));
-            self.calm();
-        }
-        let at = self.toggle_at(&toggle).expect("the command's line shows");
-        self.click(at);
-        self.calm();
-        assert!(!open(self), "the command shows open");
+    /// Blank below the end in sight of a reader, who read with the end a
+    /// device pixel below the bottom edge as "Working…" showed there, and
+    /// the end then got shorter as it went.
+    fn blank_while_reading(&mut self) {
+        self.working_shows();
+        self.wheel_device(1.);
+        assert!(!self.following(), "a device pixel up reads");
+        self.working_goes();
         if self.blank() == 0 {
-            let transcript = self.transcript().unwrap();
-            let (report, rows, top) = self.cx.update(|cx| {
-                let view = transcript.read(cx);
-                (
-                    view.list.handle().report(),
-                    view.rows.len(),
-                    view.list.top(),
-                )
-            });
             panic!(
-                "the fold closed with no blank below the end: {report:?}, {rows} rows, top {top:?}\n{}",
+                "the end got shorter with no blank below it\n{}",
                 self.last
                     .as_ref()
                     .unwrap()
@@ -307,12 +260,19 @@ impl Run<'_> {
         })
     }
 
-    /// The end gets shorter while "Working…" goes, as text comes after a
-    /// pause (a reply, a pause with "Working…", and the reply going on with
-    /// a word).
-    fn working_goes(&mut self) {
+    /// A short line of the reply, after which the agent pauses and
+    /// "Working…" shows below it.
+    fn working_shows(&mut self) {
+        let text = format!("\n\n{}", self.words(2));
+        say(&self.feed, "main", &text);
+        self.calm();
         self.wait(2_500);
         self.calm();
+    }
+
+    /// The end gets shorter as "Working…" goes, when the reply's line goes
+    /// on with a word.
+    fn working_goes(&mut self) {
         let more = format!(" {}", self.words(1));
         say(&self.feed, "main", &more);
         self.calm();
@@ -326,11 +286,14 @@ fn each_scale(test: impl Fn(f32)) {
     }
 }
 
-/// Rule 1 and row 25: "Working…" going leaves blank below the end, and no
-/// line moves. A scroll down then moves nothing and follows from there
-/// (row 2), and what comes fills the blank first.
+/// Following, the end stays on the bottom edge: when "Working…" goes and
+/// the end gets shorter, every line comes down by the space it lost, and no
+/// blank shows below the end while rows are hidden above. Reading with the
+/// end in sight, the lines stay and blank opens below the end, and a scroll
+/// down follows and brings the end down to the bottom edge, every line with
+/// it.
 #[test]
-fn a_shorter_end_leaves_blank_and_a_scroll_down_moves_nothing() {
+fn a_followers_end_stays_on_the_bottom_edge_as_it_gets_shorter() {
     each_scale(|scale| {
         let mut meter = Meter::default();
         let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
@@ -338,29 +301,31 @@ fn a_shorter_end_leaves_blank_and_a_scroll_down_moves_nothing() {
             .user("Please w9001 w9002", Source::App, Delivery::Turn);
         run.feed.turn_started();
         run.reply_of(3);
+        // "Working…" shows, then goes as the text goes on.
+        run.working_shows();
+        let before = rows(&run);
         run.working_goes();
         assert!(run.following(), "at {scale}");
-        let before = rows(&run);
-        let blank = run.blank();
-        // "Working…" shows, then goes as the text goes on.
-        run.wait(2_500);
-        run.calm();
-        let more = format!(" {}", run.words(1));
-        say(&run.feed, "main", &more);
-        run.calm();
-        let after = rows(&run);
-        let down: Vec<_> = moved(&before, &after)
-            .into_iter()
-            .filter(|(_, from, to)| to > from)
-            .collect();
-        assert!(down.is_empty(), "at {scale}: lines went down {down:?}");
-        assert!(run.blank() >= blank, "at {scale}");
+        assert_eq!(run.blank(), 0, "at {scale}");
+        assert!(run.end_shows(), "at {scale}");
+        let down = moved(&before, &rows(&run));
+        assert!(
+            !down.is_empty() && down.iter().all(|(_, from, to)| to > from),
+            "at {scale}: {down:?}"
+        );
         assert_eq!(run.marker(), None, "at {scale}");
-        // A scroll down moves nothing and follows.
-        let still = rows(&run);
+        // Reading with the end in sight, blank opens below it.
+        run.blank_while_reading();
+        let read = rows(&run);
+        // A scroll down follows, and the end comes down to the bottom edge.
         run.wheel_device(-30.);
-        assert_eq!(rows(&run), still, "at {scale}");
         assert!(run.following(), "at {scale}");
+        assert_eq!(run.blank(), 0, "at {scale}");
+        let down = moved(&read, &rows(&run));
+        assert!(
+            !down.is_empty() && down.iter().all(|(_, from, to)| to > from),
+            "at {scale}: {down:?}"
+        );
     });
 }
 
@@ -400,7 +365,41 @@ fn a_scroll_up_reads_and_the_marker_counts_only_lines_below() {
     });
 }
 
-/// Row 4 and 5: Esc follows from where the end shows, and keeps the blank.
+/// A fold a reader closes with the end in sight leaves no blank below the
+/// end while rows are hidden above. Every line comes down by the blank it
+/// would leave, and the reader reads on.
+#[test]
+fn a_fold_a_reader_closes_leaves_no_blank_below_the_end() {
+    each_scale(|scale| {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
+        run.feed.user("Please w9211", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.reply_of(2);
+        let (_, toggle) = run.command(8);
+        run.toggle_it(&toggle);
+        run.wheel_device(1.);
+        assert!(!run.following(), "at {scale}");
+        let before = rows(&run);
+        run.toggle_it(&toggle);
+        assert!(!run.following(), "at {scale}");
+        assert_eq!(run.blank(), 0, "at {scale}");
+        assert!(run.end_shows(), "at {scale}");
+        // (The session's words. "Working…" at the end comes up by the
+        // device pixel the reader scrolled.)
+        let down: Vec<_> = moved(&before, &rows(&run))
+            .into_iter()
+            .filter(|(id, _, _)| id.starts_with("w:"))
+            .collect();
+        assert!(
+            !down.is_empty() && down.iter().all(|(_, from, to)| to > from),
+            "at {scale}: {down:?}"
+        );
+    });
+}
+
+/// Row 4 and 5: Esc follows, and brings the end down to the bottom edge
+/// from where blank showed below it.
 #[test]
 fn esc_follows_from_where_the_end_shows() {
     each_scale(|scale| {
@@ -409,19 +408,14 @@ fn esc_follows_from_where_the_end_shows() {
         run.feed.user("Please w9201", Source::App, Delivery::Turn);
         run.feed.turn_started();
         run.reply_of(2);
-        run.blank_by_fold();
-        assert!(run.following(), "a fold leaves the choice, at {scale}");
-        run.wheel_device(2.);
-        assert!(!run.following(), "at {scale}");
-        let before = rows(&run);
-        let blank = run.blank();
+        run.blank_while_reading();
         let transcript = run.transcript().unwrap();
         run.cx
             .update(|cx| transcript.update(cx, |view, cx| view.follow_here(cx)));
         run.calm();
         assert!(run.following(), "at {scale}");
-        assert_eq!(rows(&run), before, "at {scale}");
-        assert_eq!(run.blank(), blank, "at {scale}");
+        assert_eq!(run.blank(), 0, "at {scale}");
+        assert!(run.end_shows(), "at {scale}");
     });
 }
 
@@ -861,10 +855,10 @@ fn sending_a_message_goes_to_the_end() {
 }
 
 /// Row 12 and PX10: a fold the reader opens or closes keeps its clicked line
-/// and every line above it on their device pixel rows. Following, with blank
-/// below the end or with the end on the bottom edge, a fold opened pushes
-/// them up instead, as far as it takes to keep the end in view, or to its
-/// line at the top.
+/// and every line above it on their device pixel rows, reading with blank
+/// below the end in sight and reading further up. Following, a fold opened
+/// pushes them up instead, as far as it takes to keep the end in view, or to
+/// its line at the top.
 #[test]
 fn a_fold_keeps_its_clicked_line_on_its_row() {
     each_scale(|scale| {
@@ -878,7 +872,7 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
             }
             run.reply_of(1);
             match state {
-                0 => run.blank_by_fold(),
+                0 => run.blank_while_reading(),
                 1 => {}
                 _ => run.wheel_device(30.),
             }
@@ -902,8 +896,8 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
             run.calm();
             let after = rows(&run);
             let opened = run.row_height(key) > height;
-            assert_eq!(run.following(), state < 2, "at {scale}, state {state}");
-            if opened && state < 2 {
+            assert_eq!(run.following(), state == 1, "at {scale}, state {state}");
+            if opened && state == 1 {
                 assert!(
                     run.end_shows() || run.top().0 == key,
                     "at {scale}, state {state}: the end left the screen"
@@ -933,8 +927,8 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
 }
 
 /// Rows 16 and 17, rule 7: the composer grows by three lines and shrinks
-/// again, and the approval tray opens and closes, with blank below the end
-/// and without, and every line comes back to its row.
+/// again, and the approval tray opens and closes, following and reading with
+/// blank below the end, and every line comes back to its row.
 #[test]
 fn what_opens_and_closes_puts_every_line_back() {
     each_scale(|scale| {
@@ -945,7 +939,7 @@ fn what_opens_and_closes_puts_every_line_back() {
             run.feed.turn_started();
             run.reply_of(2);
             if blank {
-                run.blank_by_fold();
+                run.blank_while_reading();
             }
             let before = rows(&run);
             run.change(kind, true);
@@ -953,7 +947,7 @@ fn what_opens_and_closes_puts_every_line_back() {
             run.change(kind, false);
             run.calm();
             assert_eq!(rows(&run), before, "at {scale}, {kind}, blank {blank}");
-            assert!(run.following(), "at {scale}");
+            assert_eq!(run.following(), !blank, "at {scale}");
         }
     });
 }
@@ -1017,7 +1011,7 @@ fn a_followers_scroll_down_as_output_comes_keeps_following() {
 }
 
 /// Row 18: another text size wraps the rows again with a follower's end on
-/// the bottom edge, and the blank below it closes.
+/// the bottom edge.
 #[test]
 fn another_text_size_brings_a_followers_end_to_the_bottom_edge() {
     each_scale(|scale| {
@@ -1026,8 +1020,6 @@ fn another_text_size_brings_a_followers_end_to_the_bottom_edge() {
         run.feed.user("Please w9801", Source::App, Delivery::Turn);
         run.feed.turn_started();
         run.reply_of(2);
-        run.blank_by_fold();
-        assert!(run.blank() > 0, "at {scale}");
         run.cx
             .update(|cx| prefs::update(cx, |prefs| prefs.appearance.zoom = 0.75));
         run.calm();
