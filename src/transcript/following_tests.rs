@@ -720,6 +720,91 @@ fn a_cap_holds_through_other_views() {
     });
 }
 
+/// A cap holds through a view where the end shows, where the follower
+/// follows, and back in the fold's view it caps there again, until the
+/// reader moves.
+#[test]
+fn a_cap_holds_through_a_view_where_the_end_shows() {
+    each_scale(|scale| {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
+        run.feed.user("Please w9731", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.reply_of(1);
+        let (tall, toggle) = run.command(60);
+        run.toggle_it(&toggle);
+        assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {scale}");
+        run.cx
+            .update(|cx| prefs::update(cx, |prefs| prefs.view = View::Messages));
+        run.calm();
+        assert!(run.end_shows(), "at {scale}");
+        assert_eq!(run.cap(), None, "at {scale}");
+        run.cx
+            .update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
+        run.calm();
+        assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {scale}");
+        assert_eq!(run.top(), (RowKey::Call(tall), px(0.)), "at {scale}");
+        // End moves, and the views follow at their ends from there.
+        let transcript = run.transcript().unwrap();
+        run.cx
+            .update(|cx| transcript.update(cx, |view, cx| view.scroll_to_end(cx)));
+        run.calm();
+        for view in [View::Messages, View::Full] {
+            run.cx
+                .update(|cx| prefs::update(cx, |prefs| prefs.view = view));
+            run.calm();
+        }
+        assert_eq!(run.cap(), None, "at {scale}");
+        assert!(run.end_shows(), "at {scale}");
+    });
+}
+
+/// A thought a follower opened in Full caps the view, and the cap holds in
+/// Quiet, where thoughts keep their own state and this one shows closed.
+#[test]
+fn a_thoughts_cap_holds_in_a_view_of_the_other_kind() {
+    each_scale(|scale| {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
+        run.feed.user("Please w9741", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        let text: Vec<String> = (0..30).map(|_| run.some(12, 8)).collect();
+        think(&run.feed, &text.join("\n\n"));
+        let text = format!("{}\n\n", run.some(4, 4));
+        say(&run.feed, "main", &text);
+        run.calm();
+        let thought = super::super::tests::item_ids(&run.feed)
+            .into_iter()
+            .find(|(_, kind)| *kind == arko::remote::Kind::Thinking)
+            .map(|(id, _)| id)
+            .expect("the thought shows");
+        run.toggle_it(&ElementId::from(("thinking-toggle", thought)));
+        assert_eq!(
+            run.cap(),
+            Some(Cap::Fold(Fold::Entry(thought))),
+            "at {scale}"
+        );
+        run.reply_of(25);
+        run.cx
+            .update(|cx| prefs::update(cx, |prefs| prefs.view = View::Quiet));
+        run.calm();
+        assert!(
+            matches!(run.cap(), Some(Cap::Block { by: Fold::Entry(by), .. }) if by == thought),
+            "at {scale}: {:?}",
+            run.cap()
+        );
+        assert!(!run.end_shows(), "at {scale}");
+        run.cx
+            .update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
+        run.calm();
+        assert_eq!(
+            run.cap(),
+            Some(Cap::Fold(Fold::Entry(thought))),
+            "at {scale}"
+        );
+    });
+}
+
 /// Row 7: sending a message goes to the end, for a reader too.
 #[test]
 fn sending_a_message_goes_to_the_end() {

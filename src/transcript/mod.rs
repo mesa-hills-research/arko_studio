@@ -625,11 +625,18 @@ impl TranscriptView {
                 // the same block across switches while the lines stay where
                 // the last switch put them (rule 9).
                 // (A follower whose view a fold caps keeps their block, as a
-                // reader does, and the cap with it.)
-                let following = this.list.followed();
-                let cap = this.list.cap();
+                // reader does, and the cap with it, also through a view where
+                // the end shows, until they move.)
+                let mut following = this.list.followed();
+                let mut cap = this.list.cap();
                 if switched {
                     this.check_view_anchor();
+                    if let Some(kept) = this.view_anchor.and_then(|anchor| anchor.cap)
+                        && this.list.is_following()
+                    {
+                        cap = cap.or(Some(kept));
+                        following = false;
+                    }
                     if following {
                         this.view_anchor = None;
                     } else if let Some(anchor) = &mut this.view_anchor {
@@ -639,6 +646,7 @@ impl TranscriptView {
                             key,
                             offset,
                             left: None,
+                            cap,
                         });
                     }
                 }
@@ -1913,7 +1921,7 @@ impl TranscriptView {
         if let Some(anchor) = &mut self.view_anchor {
             match anchor.left {
                 None => anchor.left = top,
-                Some(left) if Some(left) != top => self.view_anchor = None,
+                Some(left) if Some(left) != top && anchor.cap.is_none() => self.view_anchor = None,
                 Some(_) => {}
             }
         }
@@ -2735,9 +2743,25 @@ impl TranscriptView {
         Some(list::Cap::Block { key, by: fold })
     }
 
-    /// Whether the reader holds the fold `fold` open, of an entry the
-    /// transcript still has.
+    /// Whether the reader holds the fold `fold` open in its own view, of an
+    /// entry the transcript still has. A thought keeps its state in the
+    /// views of the other kind (Full or the rest) apart.
     fn fold_open(&self, fold: list::Fold) -> bool {
+        let elsewhere = |id: u64| {
+            self.ui
+                .get(&id)
+                .is_some_and(|ui| ui.expanded_elsewhere == Some(true))
+                && self.model.entry(id).is_some()
+        };
+        match fold {
+            list::Fold::Entry(id) => self.fold_open_here(fold) || elsewhere(id),
+            _ => self.fold_open_here(fold),
+        }
+    }
+
+    /// Whether the reader holds the fold `fold` open in the view showing,
+    /// of an entry the transcript still has.
+    fn fold_open_here(&self, fold: list::Fold) -> bool {
         let ui = |id: u64| self.ui.get(&id).filter(|_| self.model.entry(id).is_some());
         match fold {
             list::Fold::Entry(id) => ui(id).is_some_and(|ui| ui.expanded == Some(true)),
@@ -2751,7 +2775,7 @@ impl TranscriptView {
 
     /// Whether the fold `fold` shows open in the rows, with its control.
     fn fold_shows(&self, fold: list::Fold) -> bool {
-        if !self.fold_open(fold) {
+        if !self.fold_open_here(fold) {
             return false;
         }
         self.rows.iter().any(|row| match (fold, row.key) {
@@ -2841,6 +2865,10 @@ struct ViewAnchor {
     /// The top row and the place in it where the last switch put the lines,
     /// once drawn. The block holds while they stay there.
     left: Option<(RowKey, Pixels)>,
+    /// The cap that held a follower on the block, which holds them there
+    /// again in the views where its fold keeps the end off the screen. The
+    /// block holds then until the reader moves.
+    cap: Option<list::Cap>,
 }
 
 /// What the last frame that followed the end showed, which the reader has
