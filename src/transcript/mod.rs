@@ -569,6 +569,9 @@ pub struct TranscriptView {
     /// in the window, by entry and part, with the render that drew it. A
     /// door keeps its place as it opens and closes.
     doors: Doors,
+    /// The colours of calls' long texts, worked out off the window's thread,
+    /// by entry and part.
+    coloured: RefCell<HashMap<(u64, find::Place), row::Coloured>>,
     /// The thoughts open by default that the rows show as their line,
     /// since it holds all of each.
     thought_lines: HashSet<u64>,
@@ -766,6 +769,7 @@ impl TranscriptView {
             thought_widths: RefCell::default(),
             code_controls: Rc::default(),
             doors: Rc::default(),
+            coloured: RefCell::default(),
             thought_lines: HashSet::new(),
             rows_for: None,
             measuring: None,
@@ -1305,6 +1309,7 @@ impl TranscriptView {
             thought_widths,
             code_controls,
             doors,
+            coloured,
             thought_lines,
             rows_for: _,
             measuring: _,
@@ -1344,6 +1349,7 @@ impl TranscriptView {
         thought_widths.get_mut().retain(|id, _| kept(id));
         code_controls.borrow_mut().clear();
         doors.borrow_mut().clear();
+        coloured.get_mut().clear();
         plans.get_mut().clear();
         rows.clear();
         list.reset(0);

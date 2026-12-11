@@ -63,6 +63,56 @@ pub(super) const CACHE_REFRESHED: &str = "Cache refreshed";
 const REGENERATE_ROOM: f32 = 1.75;
 /// Lines of a call's output shown before its door ("… 12 more lines").
 pub(super) const OUTPUT_LINES: usize = 40;
+/// The most bytes of a call's code or a file's lines coloured as their row
+/// draws. Longer ones are coloured off the window's thread.
+const COLOURED_NOW: usize = 8 * 1024;
+
+/// Colours of a text, by the bytes they're of.
+type Styles = Vec<(std::ops::Range<usize>, HighlightStyle)>;
+
+/// How a call's text is coloured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Colouring {
+    /// A code run's code.
+    Code,
+    /// A file's lines, numbered so many columns wide, in a language.
+    Lines(usize, &'static str),
+}
+
+impl Colouring {
+    fn work(
+        self,
+        text: &str,
+        theme: &Arc<gpui_kit::component::highlighter::HighlightTheme>,
+    ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+        match self {
+            Colouring::Code => code_run::styles(&Arc::from(text), theme),
+            Colouring::Lines(numbers, language) => {
+                code_run::lines_styles(text, numbers, language, theme)
+            }
+        }
+    }
+}
+
+impl Coloured {
+    /// The colours, once they've come.
+    #[cfg(test)]
+    pub(super) fn styles(&self) -> Option<&[(std::ops::Range<usize>, HighlightStyle)]> {
+        self.styles.as_deref().map(Vec::as_slice)
+    }
+}
+
+/// A call's long text's colours, worked out off the window's thread for the
+/// text and the theme they're of.
+pub(super) struct Coloured {
+    text: SharedString,
+    colouring: Colouring,
+    theme: usize,
+    /// None until they come.
+    styles: Option<Arc<Styles>>,
+    _task: Task<()>,
+}
+
 /// The most lines a call's text unfolds to in place. A longer one opens in
 /// a window of its own, which lays out only the lines in sight.
 pub(super) const UNFOLD_LINES: usize = 2_500;
@@ -2985,7 +3035,13 @@ impl TranscriptView {
                 } else {
                     shown.as_ref().into()
                 };
-                let syntax = code_run::styles(&source, &theme.highlight_theme);
+                let syntax = self.colours(
+                    (id, Place::Code),
+                    &SharedString::from(source.clone()),
+                    Colouring::Code,
+                    view,
+                    cx,
+                );
                 h_flex()
                     .id(("run-code", id))
                     .test_support()
@@ -3083,11 +3139,12 @@ impl TranscriptView {
                     let mut styles: Vec<_> =
                         gutters.into_iter().map(|range| (range, muted)).collect();
                     if let Some(language) = language {
-                        styles.extend(code_run::lines_styles(
+                        styles.extend(self.colours(
+                            (id, Place::Output),
                             &shown,
-                            numbers,
-                            language,
-                            &theme.highlight_theme,
+                            Colouring::Lines(numbers, language),
+                            view,
+                            cx,
                         ));
                     }
                     let text = self.mono_text(
@@ -3178,6 +3235,64 @@ impl TranscriptView {
 
     /// What of a call's text `text` of `place` shows: all of it where the
     /// reader unfolded it, else its preview.
+    /// The colours of `text`, the part `key` of an entry, as `colouring`
+    /// says. A short text's are worked out now. A long one's are worked out
+    /// off the window's thread, and it shows plain until they come, which
+    /// moves nothing as colours don't change sizes.
+    pub(super) fn colours(
+        &self,
+        key: (u64, Place),
+        text: &SharedString,
+        colouring: Colouring,
+        view: &Entity<Self>,
+        cx: &App,
+    ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+        let theme = &cx.theme().highlight_theme;
+        if text.len() <= COLOURED_NOW {
+            return colouring.work(text, theme);
+        }
+        let theme_id = Arc::as_ptr(theme) as usize;
+        if let Some(coloured) = self.coloured.borrow().get(&key)
+            && coloured.text == *text
+            && coloured.colouring == colouring
+            && coloured.theme == theme_id
+        {
+            return coloured
+                .styles
+                .as_ref()
+                .map(|styles| styles.to_vec())
+                .unwrap_or_default();
+        }
+        let (owned, theme) = (text.clone(), theme.clone());
+        let job = cx
+            .background_executor()
+            .spawn(async move { colouring.work(&owned, &theme) });
+        let (view, text_now) = (view.downgrade(), text.clone());
+        let task = cx.spawn(async move |cx| {
+            let styles = job.await;
+            view.update(cx, |this, cx| {
+                if let Some(coloured) = this.coloured.borrow_mut().get_mut(&key)
+                    && coloured.text == text_now
+                {
+                    coloured.styles = Some(Arc::new(styles));
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.coloured.borrow_mut().insert(
+            key,
+            Coloured {
+                text: text.clone(),
+                colouring,
+                theme: theme_id,
+                styles: None,
+                _task: task,
+            },
+        );
+        Vec::new()
+    }
+
     pub(super) fn shown_part(&self, id: u64, place: Place, text: &Arc<str>) -> SharedString {
         if self.unfolded(id, place) && unfolds(text) {
             SharedString::from(text.clone())

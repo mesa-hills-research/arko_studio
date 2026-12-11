@@ -267,6 +267,80 @@ fn a_door_cut_at_the_top_keeps_its_place(cx: &mut TestAppContext) {
     assert_eq!(door_top(cx, window, id), f32::from(door.top()));
 }
 
+/// A code run's long code, unfolded, shows plain at once and takes its
+/// colours when they've been worked out off the window's thread, which
+/// moves nothing. Its first lines are coloured as they draw.
+#[gpui_kit::test]
+fn long_code_unfolds_plain_and_takes_its_colours_after(cx: &mut TestAppContext) {
+    use arko_agents::AgentEvent;
+    start(cx);
+    let feed = Feed::new("main");
+    feed.user("Run it", Source::App, Delivery::Turn);
+    feed.turn_started();
+    let code: String = (1..=400)
+        .map(|n| format!("const value_{n} = {n}; // the {n}th\n"))
+        .collect();
+    assert!(code.len() > 8 * 1024);
+    let id = uuid::Uuid::new_v4();
+    let parameters = serde_json::json!({ "code": code, "purpose": "count" });
+    let send = |event| feed.event(&super::tests::event("main", event), None);
+    send(AgentEvent::ToolCallFormatted {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        parameters: parameters
+            .as_object()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .collect(),
+    });
+    send(AgentEvent::ToolResult {
+        tool_call_id: id,
+        tool_name: arko::code_mode::RUN_CODE.into(),
+        output: "400".into(),
+        receipt: None,
+    });
+    feed.turn_ended("1 s", None);
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+    let id = item_ids(&feed)
+        .into_iter()
+        .find(|(_, kind)| *kind == Kind::Call)
+        .unwrap()
+        .0;
+    view.update(cx, |view, cx| view.set_expanded(id, true, cx));
+    settle(cx, window);
+    let coloured = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            view.read(cx)
+                .coloured
+                .borrow()
+                .get(&(id, Place::Code))
+                .map(|coloured| coloured.styles().is_some_and(|styles| !styles.is_empty()))
+        })
+    };
+    // (Its first lines' colours came as they drew.)
+    assert_eq!(coloured(cx), None);
+    view.update(cx, |view, cx| view.unfold(id, Place::Code, true, cx));
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    assert_eq!(coloured(cx), Some(false));
+    let height = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let view = view.read(cx);
+            let ix = view
+                .rows
+                .iter()
+                .position(|row| row.key == RowKey::Call(id))
+                .unwrap();
+            view.list.height(ix)
+        })
+    };
+    let plain = height(cx);
+    settle(cx, window);
+    assert_eq!(coloured(cx), Some(true));
+    assert_eq!(height(cx), plain);
+}
+
 /// 2,500 lines unfold in place.
 #[gpui_kit::test]
 fn an_output_of_2500_lines_unfolds_in_place(cx: &mut TestAppContext) {
