@@ -373,7 +373,7 @@ fn the_thought_opened_at_the_top_of_the_screen_stays_there(cx: &mut TestAppConte
         .position(|key| *key == RowKey::Thinking(thought))
         .unwrap();
     view.update(cx, |view, cx| {
-        view.list.scroll_to(ix, gpui_kit::px(0.));
+        view.list.read_at(ix, gpui_kit::px(0.));
         cx.notify();
     });
     settle(cx, window);

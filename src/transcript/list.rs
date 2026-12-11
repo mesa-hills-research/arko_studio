@@ -7,7 +7,9 @@
 //! The lines never move down by themselves. When the end gets shorter,
 //! blank space opens below it and stays until what comes fills it. A scroll
 //! up that moves the lines reads, a scroll down that leaves the end in sight
-//! follows, and End, Esc, the marker and sending follow again.
+//! follows, and End, Esc, the marker and sending follow again. Every frame
+//! of a follower follows, unless a press holds the view or a fold the
+//! follower opened caps it ([`Cap`]).
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -23,6 +25,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::model::RowKey;
+
 /// Rows laid out past the screen's edges, for smooth scrolling.
 const OVERDRAW: Pixels = px(400.);
 /// The space, in rem, above the first row and below the last.
@@ -31,13 +35,19 @@ const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
 /// How far a press may move before it is a drag, which keeps its place.
 const DRAG: Pixels = px(4.);
 
-/// What the transcript keeps of following, the reader's choice and the hold.
+/// What the transcript keeps of following, the reader's choice, the hold
+/// and the cap.
 #[derive(Debug)]
 pub(super) struct Following {
     /// The reader's choice to follow the end (or read where they are).
     follow: bool,
     /// The left button is down in the transcript.
     hold: Option<Hold>,
+    /// What holds a follower's view above the end, if anything does.
+    cap: Option<Cap>,
+    /// The folds a follower opened, whose moves wait for the next frame
+    /// ([`RowList::keep_opened`]).
+    opening: Vec<Opening>,
     /// Whether the last frame followed.
     followed: bool,
     /// The reader scrolled, or asked for the end or the start, since the
@@ -45,11 +55,82 @@ pub(super) struct Following {
     reader_moved: bool,
 }
 
+/// A fold a reader opens in a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fold {
+    /// A call's details or a thought's text, by its entry.
+    Entry(u64),
+    /// A Quiet row, by its first call.
+    Group(u64),
+    /// A turn's count (Messages), by its first call.
+    Count(u64),
+    /// The lines of a code block past its first ones, by its entry and its
+    /// block.
+    Code(u64, usize),
+}
+
+/// What holds a follower's view above the end, so its frames stay rather
+/// than follow. A fold the follower opened would have pushed its line above
+/// the top, so the line stays at the top. The cap lasts while the fold is
+/// open, until the end shows again, and through other views.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Cap {
+    /// The fold the follower opened.
+    Fold(Fold),
+    /// The row the follower's block was put on in another view, where the
+    /// fold that capped it (`by`) doesn't show, while the fold is open in its
+    /// own view.
+    Block { key: RowKey, by: Fold },
+}
+
+impl Cap {
+    /// The fold that capped the view.
+    pub fn fold(self) -> Fold {
+        match self {
+            Cap::Fold(fold) | Cap::Block { by: fold, .. } => fold,
+        }
+    }
+}
+
+/// A fold a follower opened, and the moves that find whether it caps the
+/// view: its row kept, the end brought to the bottom edge where it went
+/// below, and the row brought back to the top edge where it went above
+/// (and its control `line` into it, where it's inside it).
+#[derive(Debug, Clone, Copy)]
+struct Opening {
+    ix: usize,
+    fold: Fold,
+    line: bool,
+}
+
+impl Opening {
+    /// How many moves it queued.
+    fn len(&self) -> usize {
+        if self.line { 4 } else { 3 }
+    }
+
+    /// Whether `moves` start with its moves.
+    fn starts(&self, moves: &[MoveEffect]) -> bool {
+        let what: Vec<ListMove> = moves.iter().take(self.len()).map(|e| e.what).collect();
+        match what.as_slice() {
+            [
+                ListMove::KeepTop { ix, .. },
+                ListMove::Thumb { to: None },
+                ListMove::Reveal(revealed),
+                rest @ ..,
+            ] if *ix == self.ix && *revealed == self.ix => match rest {
+                [] => !self.line,
+                [ListMove::Scroll { .. }] => self.line,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+}
+
 /// A press in the transcript, until its release.
 #[derive(Debug, Clone, Copy)]
 struct Hold {
-    /// The frame at the press followed.
-    followed: bool,
     at: Point<Pixels>,
     dragged: bool,
     /// The press was the second or third of a double or triple click.
@@ -61,6 +142,8 @@ impl Following {
         Self {
             follow: true,
             hold: None,
+            cap: None,
+            opening: Vec::new(),
             followed: true,
             reader_moved: false,
         }
@@ -72,13 +155,30 @@ impl Following {
     /// that leaves the end in sight follows, also when nothing moved, and so
     /// do the thumb at the bottom of its track and the end asked for. The
     /// moves act in order, so the last that sets the choice wins. A frame
-    /// follows when the choice is follow, nothing holds the view and the end
-    /// shows. Where no move moved the lines down or put them somewhere, an
-    /// end that showed in the last frame still shows, though output grew it
-    /// in this one.
+    /// follows when the choice is follow and nothing holds or caps the view.
+    /// A fold a follower opened whose line its moves had to bring back to
+    /// the top caps it there. The cap ends where the end shows, and with the
+    /// choice to read.
     fn decide(&mut self, frame: &ListFrame<'_>) -> Follow {
         let was = self.follow;
-        for effect in frame.moves {
+        // (The moves of the folds a follower opened are the list's, not the
+        // reader's.)
+        let mut ours = vec![false; frame.moves.len()];
+        let mut capping = None;
+        for opening in std::mem::take(&mut self.opening) {
+            let Some(at) =
+                (0..frame.moves.len()).find(|&at| !ours[at] && opening.starts(&frame.moves[at..]))
+            else {
+                continue;
+            };
+            let last = at + opening.len() - 1;
+            ours[at + 1..=last].fill(true);
+            capping = (!frame.moves[last].end_shows).then_some(opening.fold);
+        }
+        for (effect, ours) in frame.moves.iter().zip(ours) {
+            if ours {
+                continue;
+            }
             if matches!(
                 effect.what,
                 ListMove::Scroll { .. }
@@ -121,25 +221,15 @@ impl Following {
                 _ => {}
             }
         }
-        let placed = frame.moves.iter().any(|effect| {
-            effect.moved > 0
-                || matches!(
-                    effect.what,
-                    ListMove::KeepTop { .. }
-                        | ListMove::To(_)
-                        | ListMove::ToStart
-                        | ListMove::Reveal(_)
-                )
-        });
-        let shows = if placed {
-            frame.end_shows
-        } else {
-            frame.end_showed || frame.end_shows
-        };
+        match capping {
+            Some(fold) if self.follow && !frame.end_shows => self.cap = Some(Cap::Fold(fold)),
+            _ if !self.follow || frame.end_shows => self.cap = None,
+            _ => {}
+        }
         // (Following that starts again by a move, a scroll down to the end or
         // End, gives nothing back that earlier shorter views took.)
         let again = self.follow && !was;
-        self.followed = self.follow && self.hold.is_none() && shows;
+        self.followed = self.follow && self.hold.is_none() && self.cap.is_none();
         match () {
             _ if !self.followed => Follow::No,
             _ if frame.width_changed => Follow::ToEnd,
@@ -210,8 +300,25 @@ impl RowList {
     /// Starts over with `count` rows, following the end.
     pub fn reset(&self, count: usize) {
         self.state.reset(count);
-        self.following.borrow_mut().follow = true;
+        let mut following = self.following.borrow_mut();
+        following.follow = true;
+        following.cap = None;
+        following.opening.clear();
         self.state.queue_move(ListMove::ToEnd);
+    }
+
+    /// What caps the follower's view, if anything does.
+    pub fn cap(&self) -> Option<Cap> {
+        self.following.borrow().cap
+    }
+
+    /// Puts the cap on the row `key` of another view, or back on its fold,
+    /// or ends it (`None`), as the transcript finds what shows of it.
+    pub fn set_cap(&self, cap: Option<Cap>) {
+        let mut following = self.following.borrow_mut();
+        if following.follow {
+            following.cap = cap;
+        }
     }
 
     pub fn splice(&self, old: Range<usize>, count: usize) {
@@ -298,13 +405,49 @@ impl RowList {
         self.state.queue_move(ListMove::KeepTop { ix, by });
     }
 
+    /// Keeps row `ix` as [`Self::keep_top`] does, for the fold `fold` opened
+    /// in it, whose control is `line` into the row. For a follower that
+    /// nothing holds or caps, every line goes up as far as it takes to keep
+    /// the end in view, but the control no higher than the top edge, where
+    /// the fold caps the view until it closes.
+    pub fn keep_opened(&self, ix: usize, by: Pixels, fold: Fold, line: Pixels) {
+        self.keep_top(ix, by);
+        let mut following = self.following.borrow_mut();
+        // (A frame held while the button was down follows once it's up.)
+        if !following.follow || following.hold.is_some() || following.cap.is_some() {
+            return;
+        }
+        // (Over blank below the end, a row whose top was above the screen
+        // keeps its line only, as the row brought to the top would bring
+        // every line down.)
+        let viewport = self.state.viewport_bounds();
+        let above = self
+            .state
+            .bounds_for_item(ix)
+            .is_none_or(|bounds| bounds.top() < viewport.top());
+        if self.below() < px(0.) && above {
+            return;
+        }
+        self.state.queue_move(ListMove::Thumb { to: None });
+        self.state.queue_move(ListMove::Reveal(ix));
+        let inside = line > px(0.);
+        if inside {
+            self.state.queue_move(ListMove::Scroll {
+                delta: line,
+                gesture: ScrollGesture::step(),
+            });
+        }
+        following.opening.push(Opening {
+            ix,
+            fold,
+            line: inside,
+        });
+    }
+
     /// The left button went down at `at` in the transcript, the `clicks`th
     /// press of a click, and the view holds until its release.
     pub fn press(&self, at: Point<Pixels>, clicks: usize) {
-        let mut following = self.following.borrow_mut();
-        let followed = following.followed;
-        following.hold = Some(Hold {
-            followed,
+        self.following.borrow_mut().hold = Some(Hold {
             at,
             dragged: false,
             repeated: clicks > 1,
@@ -323,21 +466,17 @@ impl RowList {
 
     /// The hold ends, as the button came up or the window lost the focus.
     /// A press that made the selection there is (`selected`, a drag or a
-    /// double or triple click) reads, so the selection stays where it is. A
-    /// plain click by a follower, during which output took the end off the
-    /// screen, goes to the end. Returns whether the hold ended.
+    /// double or triple click) reads, so the selection stays where it is.
+    /// After any other press a follower catches up with the end that output
+    /// took off the screen meanwhile. Returns whether the hold ended.
     pub fn release(&self, selected: bool) -> bool {
-        let hold = self.following.borrow_mut().hold.take();
-        let Some(hold) = hold else {
+        let mut following = self.following.borrow_mut();
+        let Some(hold) = following.hold.take() else {
             return false;
         };
         if selected && (hold.dragged || hold.repeated) {
-            self.following.borrow_mut().follow = false;
-            return true;
-        }
-        let catch_up = hold.followed && !hold.dragged && self.is_following() && !self.end_shows();
-        if catch_up {
-            self.scroll_to_end();
+            following.follow = false;
+            following.cap = None;
         }
         true
     }

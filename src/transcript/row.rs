@@ -2111,13 +2111,32 @@ impl TranscriptView {
                             .ok();
                     })
             });
+            let controls = self.code_controls.clone();
             v_flex()
                 .w_full()
                 .child(text_view)
                 .children(toggle.map(|toggle| {
-                    h_flex()
-                        .pt_1()
-                        .child(div().id("show-all").test_support().child(toggle))
+                    h_flex().pt_1().child(
+                        div()
+                            .id("show-all")
+                            .test_support()
+                            .relative()
+                            .child(toggle)
+                            // (Where it is, which a follower's view keeps no
+                            // higher than the top edge as it opens.)
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| {
+                                        controls.borrow_mut().insert((id, block), bounds.top());
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                            ),
+                    )
                 }))
                 .into_any_element()
         };

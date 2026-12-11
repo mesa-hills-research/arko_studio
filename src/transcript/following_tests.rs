@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use gpui_kit::base::TextSelection;
 
 use super::*;
-use crate::transcript::list::Marker;
+use crate::transcript::list::{Cap, Fold, Marker};
 
 const SIZE: (f32, f32) = (900., 640.);
 
@@ -204,9 +204,57 @@ impl Run<'_> {
         }
     }
 
+    /// A command at the end with `lines` lines of output, its item and the
+    /// id of its line's toggle.
+    fn command(&mut self, lines: usize) -> (u64, ElementId) {
+        let command = format!("cargo test {}", self.words(1));
+        let id = call(&self.feed, "main", "shell", &[("command", command.into())]);
+        let output: Vec<String> = (0..lines)
+            .map(|_| format!("{} ok", self.words(2)))
+            .collect();
+        result(
+            &self.feed,
+            "main",
+            id,
+            "shell",
+            &format!("exit code 0, 1.0 s\n{}", output.join("\n")),
+        );
+        self.calm();
+        let item = super::super::tests::item_ids(&self.feed)
+            .into_iter()
+            .rev()
+            .find(|(_, kind)| *kind == arko::remote::Kind::Call)
+            .map(|(id, _)| id)
+            .expect("the call shows");
+        (item, ElementId::from(("call-toggle", item)))
+    }
+
+    /// Clicks the toggle `id` and draws what it makes.
+    fn toggle_it(&mut self, id: &ElementId) {
+        let at = self.toggle_at(id).expect("the toggle shows");
+        self.click(at);
+        self.calm();
+    }
+
     fn end_shows(&mut self) -> bool {
         let transcript = self.transcript().expect("the transcript shows");
         self.cx.update(|cx| transcript.read(cx).list.end_shows())
+    }
+
+    fn cap(&mut self) -> Option<Cap> {
+        let transcript = self.transcript().expect("the transcript shows");
+        self.cx.update(|cx| transcript.read(cx).list.cap())
+    }
+
+    /// The row at the top of the screen, and how far into it the top edge
+    /// is.
+    fn top(&mut self) -> (RowKey, Pixels) {
+        let transcript = self.transcript().expect("the transcript shows");
+        self.cx.update(|cx| {
+            let view = transcript.read(cx);
+            let top = view.list.top();
+            (view.rows[top.item_ix].key, top.offset_in_item)
+        })
     }
 
     /// The end gets shorter while "Working…" goes, as text comes after a
@@ -388,6 +436,143 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
     });
 }
 
+/// Opening a row while following pushes the lines up to keep the end in
+/// view. Where its content would push its line above the top, the line
+/// stops at the top and the fold caps the view there, with "↓ end" below,
+/// while output comes below it. Closing the fold goes to the end, with what
+/// came meanwhile.
+#[test]
+fn a_followers_fold_keeps_the_end_in_view_and_caps_at_its_line() {
+    each_scale(|scale| {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
+        run.feed.user("Please w9701", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.reply_of(2);
+        let (_, short) = run.command(6);
+        let before = rows(&run);
+        run.toggle_it(&short);
+        assert!(run.following(), "at {scale}");
+        assert!(run.end_shows(), "at {scale}: the end left the screen");
+        assert_eq!(run.marker(), None, "at {scale}");
+        assert_eq!(run.cap(), None, "at {scale}");
+        let up = moved(&before, &rows(&run));
+        assert!(
+            !up.is_empty() && up.iter().all(|(_, from, to)| to < from),
+            "at {scale}: {up:?}"
+        );
+        // Taller than the screen, it caps the view at its line.
+        let (tall, toggle) = run.command(60);
+        run.toggle_it(&toggle);
+        assert!(run.following(), "at {scale}");
+        assert_eq!(run.top(), (RowKey::Call(tall), px(0.)), "at {scale}");
+        assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {scale}");
+        assert_eq!(run.marker(), Some(Marker::End), "at {scale}");
+        // Output goes below, and the marker counts it.
+        let capped = rows(&run);
+        run.reply_of(1);
+        assert!(moved(&capped, &rows(&run)).is_empty(), "at {scale}");
+        assert!(
+            matches!(run.marker(), Some(Marker::New(lines)) if lines > 0),
+            "at {scale}: {:?}",
+            run.marker()
+        );
+        // Closing it goes to the end.
+        run.toggle_it(&toggle);
+        assert!(run.following(), "at {scale}");
+        assert!(run.end_shows(), "at {scale}");
+        assert_eq!(run.blank(), 0, "at {scale}");
+        assert_eq!(run.marker(), None, "at {scale}");
+        assert_eq!(run.cap(), None, "at {scale}");
+    });
+}
+
+/// Every frame of a follower that nothing holds or caps follows: a fold
+/// opened with the keyboard, one closed in the frame output comes, and a
+/// cap that ends as the reader scrolls down to the end leave the end on the
+/// bottom edge as output comes.
+#[test]
+fn a_follower_nothing_holds_or_caps_follows_every_frame() {
+    each_scale(|scale| {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
+        run.feed.user("Please w9711", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.reply_of(2);
+        let (item, _) = run.command(8);
+        run.with_transcript(|view, cx| view.toggle(item, cx));
+        run.calm();
+        for _ in 0..2 {
+            assert!(run.end_shows(), "at {scale}");
+            assert_eq!(run.marker(), None, "at {scale}");
+            run.reply_of(1);
+        }
+        // Closed as a reply comes, in one frame.
+        run.with_transcript(|view, cx| view.toggle(item, cx));
+        let text = format!("{}\n\n{}", run.some(20, 10), run.some(20, 10));
+        say(&run.feed, "main", &text);
+        run.calm();
+        assert!(run.end_shows(), "at {scale}");
+        assert_eq!(run.marker(), None, "at {scale}");
+        // A cap the reader scrolls down from ends at the end.
+        let (_, tall) = run.command(60);
+        run.toggle_it(&tall);
+        assert!(run.cap().is_some(), "at {scale}");
+        for _ in 0..20 {
+            if run.end_shows() {
+                break;
+            }
+            run.wheel_device(-300.);
+        }
+        assert!(run.end_shows(), "at {scale}");
+        assert_eq!(run.cap(), None, "at {scale}");
+        run.reply_of(2);
+        assert!(run.following(), "at {scale}");
+        assert!(run.end_shows(), "at {scale}");
+        assert_eq!(run.marker(), None, "at {scale}");
+    });
+}
+
+/// A cap holds through another view where its fold doesn't show, on the
+/// block the follower left, while the fold stays open. Back in its own view
+/// the fold caps the view at its line again.
+#[test]
+fn a_cap_holds_through_other_views() {
+    each_scale(|scale| {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, (SIZE, scale), 4, &mut meter);
+        run.feed.user("Please w9721", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.reply_of(1);
+        let (tall, toggle) = run.command(60);
+        run.toggle_it(&toggle);
+        assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {scale}");
+        // (More than a screen, so the end shows in no view.)
+        run.reply_of(20);
+        run.cx
+            .update(|cx| prefs::update(cx, |prefs| prefs.view = View::Messages));
+        run.calm();
+        assert!(
+            matches!(run.cap(), Some(Cap::Block { by: Fold::Entry(by), .. }) if by == tall),
+            "at {scale}: {:?}",
+            run.cap()
+        );
+        assert!(run.following(), "at {scale}");
+        let before = rows(&run);
+        run.reply_of(2);
+        assert!(moved(&before, &rows(&run)).is_empty(), "at {scale}");
+        assert!(run.marker().is_some(), "at {scale}");
+        run.cx
+            .update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
+        run.calm();
+        assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {scale}");
+        assert_eq!(run.top(), (RowKey::Call(tall), px(0.)), "at {scale}");
+        run.toggle_it(&toggle);
+        assert!(run.end_shows(), "at {scale}");
+        assert_eq!(run.marker(), None, "at {scale}");
+    });
+}
+
 /// Row 7: sending a message goes to the end, for a reader too.
 #[test]
 fn sending_a_message_goes_to_the_end() {
@@ -420,8 +605,10 @@ fn sending_a_message_goes_to_the_end() {
 }
 
 /// Row 12 and PX10: a fold the reader opens or closes keeps its clicked line
-/// and every line above it on their device pixel rows, following with blank
-/// below the end, following with the end on the bottom edge, and reading.
+/// and every line above it on their device pixel rows. Following, with blank
+/// below the end or with the end on the bottom edge, a fold opened pushes
+/// them up instead, as far as it takes to keep the end in view, or to its
+/// line at the top.
 #[test]
 fn a_fold_keeps_its_clicked_line_on_its_row() {
     each_scale(|scale| {
@@ -446,7 +633,7 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
             else {
                 panic!("at {scale}: no fold on the screen");
             };
-            let _ = (key, &id);
+            let _ = &id;
             let y = (f32::from(at.y) * scale).round() as i32;
             let before = rows(&run);
             let clicked = before
@@ -454,9 +641,26 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
                 .min_by_key(|(_, row)| (**row - y).abs())
                 .map(|(id, row)| (id.clone(), *row))
                 .unwrap();
+            let height = run.row_height(key);
             run.click(at);
             run.calm();
             let after = rows(&run);
+            let opened = run.row_height(key) > height;
+            assert_eq!(run.following(), state < 2, "at {scale}, state {state}");
+            if opened && state < 2 {
+                assert!(
+                    run.end_shows() || run.top().0 == key,
+                    "at {scale}, state {state}: the end left the screen"
+                );
+                // (What it opened goes into the blank below the end first.)
+                for (id, from, to) in moved(&before, &after) {
+                    assert!(
+                        from > clicked.1 || to < from,
+                        "at {scale}, state {state}: {id} {from} → {to}"
+                    );
+                }
+                continue;
+            }
             assert_eq!(
                 after.get(&clicked.0),
                 Some(&clicked.1),
@@ -468,7 +672,6 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
                     "at {scale}, state {state}: {id} {from} → {to}"
                 );
             }
-            assert_eq!(run.following(), state < 2, "at {scale}, state {state}");
         }
     });
 }

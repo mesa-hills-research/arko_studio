@@ -12,11 +12,14 @@
 //! frame by its first such word, on the device pixel row its glyphs stand on
 //! ([`gpui_kit::Window::painted_text`]). Following, a line may move up and
 //! never down. Scrolled up, no line moves. A fold the reader opens or
-//! closes moves neither its line nor any line above it, up or down. Two
-//! moves are allowed. "Working…" and the notes waiting at the end go down
-//! as what comes above them takes their place, into the blank space below
-//! the end. A taller view moves the lines down by what a shorter one moved
-//! them up. The reader's own moves (a scroll, another view) aren't counted.
+//! closes moves neither its line nor any line above it, up or down, but one
+//! a follower opens, which moves the lines up as a following frame does, to
+//! keep the end in view. Three moves are allowed. "Working…" and the notes
+//! waiting at the end go down as what comes above them takes their place,
+//! into the blank space below the end. A taller view moves the lines down by
+//! what a shorter one moved them up. Closing the fold that capped a
+//! follower's view goes to the end. The reader's own moves (a scroll,
+//! another view) aren't counted.
 //!
 //! `SHIFT_METER_SEEDS` plays that many sessions at more sizes, and
 //! `SHIFT_METER_OUT` names a file for the tables of every step and view.
@@ -290,6 +293,9 @@ enum Allowed {
     Room,
     /// A taller view gave back what a shorter one took.
     GiveBack,
+    /// A follower closed the fold that capped the view, which goes to the
+    /// end.
+    CapCloses,
 }
 
 /// What the sessions measured.
@@ -443,6 +449,7 @@ impl Meter {
             let kind = match kind {
                 Allowed::Room => "the end makes room",
                 Allowed::GiveBack => "a taller view gives back",
+                Allowed::CapCloses => "the fold that capped the view closes",
             };
             let _ = writeln!(out, "| {kind} | {} | {} |", step.name(), cells.join(" | "));
         }
@@ -729,6 +736,8 @@ struct Shot {
     following: bool,
     /// The frame followed the end.
     followed: bool,
+    /// A fold the follower opened caps the view.
+    capped: bool,
     /// Blank space below the end, in device pixels.
     blank: i32,
     /// The transcript's start shows at its top.
@@ -807,6 +816,9 @@ struct Run<'m> {
     /// What shorter views took since the reader last started following, in
     /// device pixels, which taller ones may give back.
     taken: i32,
+    /// The frames measured are of a fold a follower opened, whose line and
+    /// those above it may go up to keep the end in view.
+    lifting: bool,
 }
 
 /// An app in a headless window with the app's fonts, `size` logical pixels,
@@ -907,6 +919,7 @@ impl<'m> Run<'m> {
             waiting: None,
             notes: 0,
             taken: 0,
+            lifting: false,
         }
     }
 
@@ -1026,6 +1039,7 @@ impl<'m> Run<'m> {
                 lines: Vec::new(),
                 following: true,
                 followed: true,
+                capped: false,
                 blank: 0,
                 start: true,
                 end: i32::MAX,
@@ -1095,6 +1109,7 @@ impl<'m> Run<'m> {
                 lines,
                 following: view.is_following(cx),
                 followed: view.list.followed(),
+                capped: view.list.cap().is_some(),
                 blank,
                 start,
                 end,
@@ -1151,11 +1166,11 @@ impl<'m> Run<'m> {
         }
         let following = shot.following && last.following;
         // (Following, a line may go up as what comes at the end pushes it,
-        // but not in the frame of a toggle.)
+        // but not in the frame of a toggle, unless a follower opened it.)
         let moved = moves(
             &last.lines,
             &shot.lines,
-            following && below.is_none(),
+            following && (below.is_none() || self.lifting),
             below,
             last.blank,
             (last.end, shot.end),
@@ -1280,6 +1295,35 @@ impl<'m> Run<'m> {
                 self.meter.examples.insert(key, (px, example));
             }
         }
+    }
+
+    /// Counts the frame `shot` under the move `allowed`, by the most a line
+    /// moved from the last frame's place, which the meter allows.
+    fn allow(&mut self, allowed: Allowed, step: Step, shot: &Shot) {
+        let Some(last) = &self.last else {
+            return;
+        };
+        let (was, now) = (ids(&last.lines), ids(&shot.lines));
+        let most = was
+            .iter()
+            .filter_map(|(id, from)| {
+                let to = now.get(id)?;
+                Some(last.lines[*from].row.abs_diff(shot.lines[*to].row))
+            })
+            .max()
+            .unwrap_or(0);
+        self.meter
+            .allowed
+            .entry((allowed, step, self.view))
+            .or_default()
+            .add(most);
+    }
+
+    /// How many rows the transcript has.
+    fn row_count(&mut self) -> usize {
+        self.transcript().map_or(0, |transcript| {
+            self.cx.update(|cx| transcript.read(cx).rows.len())
+        })
     }
 
     /// A frame the reader's own move made, which nothing is counted for.
@@ -1681,13 +1725,16 @@ impl<'m> Run<'m> {
             return;
         };
         let height = self.row_height(key);
+        let count = self.row_count();
         self.click(at);
         self.draw();
         let shot = self.shot();
-        let opened = match (height, self.row_height(key)) {
-            (Some(before), Some(after)) => after > before,
-            _ => shot.lines.len() > last.lines.len(),
-        };
+        // (A turn's count opens to rows of its own.)
+        let opened = self.row_count() > count
+            || match (height, self.row_height(key)) {
+                (Some(before), Some(after)) => after > before,
+                _ => shot.lines.len() > last.lines.len(),
+            };
         let step = if opened {
             Step::FoldOpens
         } else {
@@ -1697,7 +1744,11 @@ impl<'m> Run<'m> {
             self.opened = Some((key, id));
         }
         // The frames the toggle makes keep the clicked line and every line
-        // above it on their rows.
+        // above it on their rows. A follower's fold opened moves them up as
+        // a following frame does, to keep the end in view, and closing the
+        // fold that capped the view goes to the end.
+        let capped_closes = last.capped && !opened && !shot.capped;
+        self.lifting = last.followed && opened;
         let mut shot = shot;
         let mut row = Some(row);
         for _ in 0..4 {
@@ -1705,7 +1756,11 @@ impl<'m> Run<'m> {
                 .last
                 .as_ref()
                 .is_some_and(|last| last.lines == shot.lines);
-            self.measure(step, &shot, row);
+            if capped_closes {
+                self.allow(Allowed::CapCloses, step, &shot);
+            } else {
+                self.measure(step, &shot, row);
+            }
             row = row.and_then(|clicked| {
                 let was = ids(&self.last.as_ref()?.lines);
                 let now = ids(&shot.lines);
@@ -1720,6 +1775,7 @@ impl<'m> Run<'m> {
             self.draw();
             shot = self.shot();
         }
+        self.lifting = false;
         self.scroll_up();
     }
 

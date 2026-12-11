@@ -239,7 +239,8 @@ fn a_quiet_row_that_cuts_its_words_opens_to_them(cx: &mut TestAppContext) {
 }
 
 /// Opening a row among closed ones keeps its line and every line above it
-/// where they are on screen, as its gap comes below it.
+/// where they are on screen, as its gap comes below it. Following, they go
+/// up together to keep the end in view.
 #[gpui_kit::test]
 fn an_opened_row_keeps_its_line_in_place(cx: &mut TestAppContext) {
     start(cx);
@@ -269,13 +270,29 @@ fn an_opened_row_keeps_its_line_in_place(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
-    let before = (top(cx, RowKey::Group(ls)), top(cx, above));
-    let row = row_of(&view, cx, RowKey::Group(ls));
-    assert_eq!((row.gap, row.rail), (Gap::Stack, Rail::No));
-    view.update(cx, |view, cx| view.toggle_group(ls, cx));
-    settle(cx, window);
-    assert_eq!(row_of(&view, cx, RowKey::Group(ls)).gap, Gap::Stack);
-    assert_eq!((top(cx, RowKey::Group(ls)), top(cx, above)), before);
+    for following in [true, false] {
+        if !following {
+            view.update(cx, |view, cx| {
+                view.toggle_group(ls, cx);
+                view.list.scroll_by(gpui_kit::px(-1.));
+            });
+            settle(cx, window);
+            assert!(!cx.read(|cx| view.read(cx).is_following(cx)));
+        }
+        let before = (top(cx, RowKey::Group(ls)), top(cx, above));
+        let row = row_of(&view, cx, RowKey::Group(ls));
+        assert_eq!((row.gap, row.rail), (Gap::Stack, Rail::No));
+        view.update(cx, |view, cx| view.toggle_group(ls, cx));
+        settle(cx, window);
+        assert_eq!(row_of(&view, cx, RowKey::Group(ls)).gap, Gap::Stack);
+        let after = (top(cx, RowKey::Group(ls)), top(cx, above));
+        if following {
+            assert_eq!(after.0 - after.1, before.0 - before.1);
+            assert!(after.0 < before.0, "{before:?} {after:?}");
+        } else {
+            assert_eq!(after, before);
+        }
+    }
 }
 
 /// A row of one call that cuts its words at the reader's width opens to the

@@ -546,6 +546,9 @@ fn a_row_of_one_call_the_reader_opened_keeps_its_form(cx: &mut TestAppContext) {
     assert_eq!(label.as_ref(), "Read b.rs and c.rs");
 }
 
+/// A reader's call opened at the bottom keeps its line where it is. A
+/// follower's goes up as far as its output takes, to the top, where it caps
+/// the view, and closing it goes back to the end.
 #[gpui_kit::test]
 fn opening_a_call_at_the_bottom_keeps_it_in_place(cx: &mut TestAppContext) {
     start(cx);
@@ -571,12 +574,34 @@ fn opening_a_call_at_the_bottom_keeps_it_in_place(cx: &mut TestAppContext) {
         .unwrap()
         .0;
     assert!(cx.read(|cx| view.read(cx).is_following(cx)));
-    let before = row_top(cx, window, RowKey::Call(shell)).expect("on screen");
-    cx.update_window(window, |_, window, cx| {
-        window.click(("call-row", shell), cx)
-    })
-    .unwrap();
+    let click = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.click(("call-row", shell), cx)
+        })
+        .unwrap();
+        settle(cx, window);
+    };
+    let ix = cx.read(|cx| {
+        let view = view.read(cx);
+        view.rows
+            .iter()
+            .position(|row| row.key == RowKey::Call(shell))
+    });
+    click(cx);
+    let top = cx.read(|cx| view.read(cx).list.top());
+    assert_eq!((Some(top.item_ix), top.offset_in_item), (ix, px(0.)));
+    assert!(cx.read(|cx| view.read(cx).list.cap().is_some()));
+    click(cx);
+    assert!(cx.read(|cx| view.read(cx).list.end_shows()));
+    // Reading, it opens where it is.
+    view.update(cx, |view, cx| {
+        view.list.scroll_by(px(-1.));
+        cx.notify();
+    });
     settle(cx, window);
+    assert!(!cx.read(|cx| view.read(cx).is_following(cx)));
+    let before = row_top(cx, window, RowKey::Call(shell)).expect("on screen");
+    click(cx);
     assert_eq!(row_top(cx, window, RowKey::Call(shell)), Some(before));
     // Back at the bottom, the view follows again.
     view.update(cx, |view, cx| view.scroll_to_end(cx));
@@ -584,32 +609,83 @@ fn opening_a_call_at_the_bottom_keeps_it_in_place(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| view.read(cx).is_following(cx)));
 }
 
+/// A reader's "Show all" at the bottom keeps its code block's top where it
+/// is.
 #[gpui_kit::test]
 fn showing_all_of_a_code_block_at_the_bottom_keeps_its_top(cx: &mut TestAppContext) {
-    start(cx);
-    let feed = Feed::new("main");
-    turns(&feed, 6, 1);
-    let code: String = (1..=120).map(|n| format!("let x{n} = {n};\n")).collect();
-    feed.reply(&format!("Here:\n\n```rust\n{code}```"));
-    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
-    let reply = item_ids(&feed).last().unwrap().0;
-    let key = RowKey::Block {
-        id: reply,
-        generation: 0,
-        block: 1,
-        source: false,
-    };
-    let before = row_top(cx, window, key).expect("on screen");
-    cx.update_window(window, |_, window, cx| {
-        window
-            .within(super::row::element_id(key))
-            .click("show-all", cx)
-    })
-    .unwrap();
-    settle(cx, window);
-    assert_eq!(row_top(cx, window, key), Some(before));
-    // (The button keeps its click to itself, and the press ends with it.)
-    assert!(!cx.read(|cx| view.read(cx).list.held()));
+    show_all_at_the_bottom(cx, false);
+}
+
+/// A follower's "Show all" at the bottom takes the end along, its own line
+/// no higher than the top edge, where it caps the view.
+#[gpui_kit::test]
+fn a_followers_show_all_at_the_bottom_caps_at_its_line(cx: &mut TestAppContext) {
+    show_all_at_the_bottom(cx, true);
+}
+
+fn show_all_at_the_bottom(cx: &mut TestAppContext, following: bool) {
+    {
+        start(cx);
+        let feed = Feed::new("main");
+        turns(&feed, 6, 1);
+        let code: String = (1..=120).map(|n| format!("let x{n} = {n};\n")).collect();
+        feed.reply(&format!("Here:\n\n```rust\n{code}```"));
+        let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+        let reply = item_ids(&feed).last().unwrap().0;
+        let key = RowKey::Block {
+            id: reply,
+            generation: 0,
+            block: 1,
+            source: false,
+        };
+        if !following {
+            view.update(cx, |view, cx| {
+                view.list.scroll_by(px(-1.));
+                cx.notify();
+            });
+            settle(cx, window);
+        }
+        let before = row_top(cx, window, key).expect("on screen");
+        let control = cx
+            .update_window(window, |_, window, _| {
+                window
+                    .within(super::row::element_id(key))
+                    .find("show-all")
+                    .bounds()
+                    .top()
+            })
+            .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window
+                .within(super::row::element_id(key))
+                .click("show-all", cx)
+        })
+        .unwrap();
+        settle(cx, window);
+        // (The button keeps its click to itself, and the press ends with it.)
+        assert!(!cx.read(|cx| view.read(cx).list.held()));
+        if following {
+            let (viewport, rem, cap) = cx.read(|cx| {
+                let view = view.read(cx);
+                let rem = view.metrics.as_ref().unwrap().rem;
+                (view.list.viewport_bounds(), rem, view.list.cap())
+            });
+            // Where "Show all" was in its row stands at the rows' top edge.
+            let line = f32::from(control) - before;
+            let now = row_top(cx, window, key).expect("on screen");
+            let edge = f32::from(viewport.top()) + rem * super::list::PADDING;
+            assert!(
+                (now + line - edge).abs() <= 1.,
+                "the row at {now}, its line {line} into it, the edge at {edge}"
+            );
+            assert_eq!(
+                cap,
+                Some(super::list::Cap::Fold(super::list::Fold::Code(reply, 1)))
+            );
+        } else {
+            assert_eq!(row_top(cx, window, key), Some(before));
+        }
+    }
 }
 
 #[gpui_kit::test]

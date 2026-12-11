@@ -554,6 +554,10 @@ pub struct TranscriptView {
     plans: RefCell<HashMap<(u64, find::Place), Planned>>,
     /// The first line of each thought measured, and its width as drawn.
     thought_widths: RefCell<HashMap<u64, (String, f32)>>,
+    /// Where each code block's "Show all" was last painted, its top in the
+    /// window, by entry and block, which a follower's view keeps no higher
+    /// than the top edge as it opens.
+    code_controls: Rc<RefCell<HashMap<(u64, usize), Pixels>>>,
     /// The thoughts open by default that the rows show as their line,
     /// since it holds all of each.
     thought_lines: HashSet<u64>,
@@ -620,8 +624,10 @@ impl TranscriptView {
                 // Another view keeps the block the reader left on the top row,
                 // the same block across switches while the lines stay where
                 // the last switch put them (rule 9).
-                // (A follower whose end a fold took off the screen reads here.)
+                // (A follower whose view a fold caps keeps their block, as a
+                // reader does, and the cap with it.)
                 let following = this.list.followed();
+                let cap = this.list.cap();
                 if switched {
                     this.check_view_anchor();
                     if following {
@@ -646,14 +652,21 @@ impl TranscriptView {
                         // Following, the new view follows at its end.
                         this.list.scroll_to_end();
                     } else {
+                        let mut placed = None;
                         if let Some(anchor) = this.view_anchor
                             && let Some((ix, offset)) = this.place_of(anchor.key, anchor.offset)
                         {
                             this.list.scroll_to(ix, offset);
+                            placed = Some(this.rows[ix].key);
                         }
                         // Where the end would then stand above the bottom edge
                         // with lines hidden above, it comes to the bottom edge.
                         this.list.close_blank();
+                        // A follower's block stays capped by the fold that
+                        // took the end off the screen, while it's open.
+                        if let Some(cap) = cap {
+                            this.list.set_cap(this.cap_on_row(cap, placed));
+                        }
                     }
                 }
                 cx.notify();
@@ -731,6 +744,7 @@ impl TranscriptView {
             widths: RefCell::default(),
             plans: RefCell::default(),
             thought_widths: RefCell::default(),
+            code_controls: Rc::default(),
             thought_lines: HashSet::new(),
             rows_for: None,
             measuring: None,
@@ -762,7 +776,8 @@ impl TranscriptView {
     }
 
     /// The press that held the view ends. One that made the selection there
-    /// is reads, so the selection stays where it is.
+    /// is reads, so the selection stays where it is, and after any other a
+    /// follower catches up with the end.
     fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.list.held() && TextSelection::has_selection(window, cx);
         if self.list.release(selected) {
@@ -1243,6 +1258,7 @@ impl TranscriptView {
             widths: _,
             plans,
             thought_widths,
+            code_controls,
             thought_lines,
             rows_for: _,
             measuring: _,
@@ -1280,6 +1296,7 @@ impl TranscriptView {
         sealed.retain(kept);
         counts_open.retain(kept);
         thought_widths.get_mut().retain(|id, _| kept(id));
+        code_controls.borrow_mut().clear();
         plans.get_mut().clear();
         rows.clear();
         list.reset(0);
@@ -2074,20 +2091,37 @@ impl TranscriptView {
         }
     }
 
-    /// Keeps the line of the row `key`, which the reader opened or closed,
-    /// on its device pixel row, though the space above it changed from `gap`.
-    /// The row is where [`Self::place_of`] finds the key in the rows made
-    /// again. What is above moves by as much, and the marker's count takes
-    /// the row's new height as no news.
-    fn keep_in_place(&mut self, key: RowKey, gap: model::Gap) {
+    /// Keeps the line of the row `key`, whose fold `fold` the reader opened
+    /// (`open`) or closed, on its device pixel row, though the space above it
+    /// changed from `gap`. The row is where [`Self::place_of`] finds the key
+    /// in the rows made again. What is above moves by as much, and the
+    /// marker's count takes the row's new height as no news. A fold that a
+    /// follower opens keeps the end in view instead, its line no higher than
+    /// the top edge, where it caps the view ([`list::RowList::keep_opened`]),
+    /// and closing the fold that capped the view goes to the end.
+    fn keep_in_place(&mut self, key: RowKey, gap: model::Gap, fold: list::Fold, open: bool) {
         let Some((ix, _)) = self.place_of(key, px(0.)) else {
             return;
         };
         let row = self.rows[ix];
         let rem = self.metrics.as_ref().map_or(16., |m| m.rem);
         let grew = (row::gap_rems(row.gap) - row::gap_rems(gap)) * rem;
-        self.list.keep_top(ix, px(-grew));
+        self.kept(ix, px(-grew), fold, open, px(0.));
         self.rebase = Some(row.key);
+    }
+
+    /// Keeps row `ix` `by` below where the last frame drew it, as
+    /// [`Self::keep_in_place`] says, for its fold `fold` opened (`open`) or
+    /// closed, whose control is `line` into the row.
+    fn kept(&mut self, ix: usize, by: Pixels, fold: list::Fold, open: bool, line: Pixels) {
+        if open {
+            self.list.keep_opened(ix, by, fold, line);
+            return;
+        }
+        self.list.keep_top(ix, by);
+        if self.list.cap().is_some_and(|cap| cap.fold() == fold) {
+            self.list.scroll_to_end();
+        }
     }
 
     /// Whether the entry `id` shows open, a call's details or a thought
@@ -2139,7 +2173,7 @@ impl TranscriptView {
         }
         self.refresh_rows_after_opening(cx);
         if let Some(before) = before {
-            self.keep_in_place(before.key, before.gap);
+            self.keep_in_place(before.key, before.gap, list::Fold::Entry(id), opening);
         }
         cx.notify();
     }
@@ -2190,7 +2224,7 @@ impl TranscriptView {
         }
         self.refresh_rows_after_opening(cx);
         if let Some(gap) = before {
-            self.keep_in_place(RowKey::Group(first), gap);
+            self.keep_in_place(RowKey::Group(first), gap, list::Fold::Group(first), !open);
         }
         cx.notify();
     }
@@ -2203,12 +2237,13 @@ impl TranscriptView {
             .iter()
             .position(|row| row.key == RowKey::Count(first));
         let before = row.map(|ix| self.rows[ix].gap);
-        if !self.counts_open.remove(&first) {
+        let open = !self.counts_open.remove(&first);
+        if open {
             self.counts_open.insert(first);
         }
         self.refresh_rows_after_opening(cx);
         if let Some(gap) = before {
-            self.keep_in_place(RowKey::Count(first), gap);
+            self.keep_in_place(RowKey::Count(first), gap, list::Fold::Count(first), open);
         }
         // The find covers what the count shows, or no longer does.
         self.quiet_changed.clear();
@@ -2278,17 +2313,33 @@ impl TranscriptView {
         })
     }
 
+    /// Shows the code block `block` of the entry `id` whole, or its first
+    /// lines only. Its row keeps its top where it is, and a follower's view
+    /// keeps the end in view, the line of "Show all" no higher than the top
+    /// edge.
     fn toggle_code(&mut self, id: u64, block: usize, cx: &mut Context<Self>) {
         let ui = self.ui.entry(id).or_default();
-        if !ui.uncapped.remove(&block) {
+        let open = !ui.uncapped.remove(&block);
+        if open {
             ui.uncapped.insert(block);
         }
         if let Some(ix) = self.rows.iter().position(|row| {
             matches!(row.key, RowKey::Block { id: row_id, block: row_block, .. }
                 if row_id == id && row_block == block)
         }) {
+            // (Where its control was, into its row as last drawn. The list's
+            // bounds for a row leave out the space above the first one.)
+            let rem = self.metrics.as_ref().map_or(16., |m| m.rem);
+            let line = self
+                .code_controls
+                .borrow()
+                .get(&(id, block))
+                .zip(self.list.handle().bounds_for_item(ix))
+                .map_or(px(0.), |(control, row)| {
+                    (*control - row.top() - px(rem * list::PADDING)).max(px(0.))
+                });
             self.list.remeasure_row(ix);
-            self.list.keep_top(ix, px(0.));
+            self.kept(ix, px(0.), list::Fold::Code(id, block), open, line);
         }
         cx.notify();
     }
@@ -2484,6 +2535,7 @@ impl Render for TranscriptView {
                 self.list.scroll_to_end();
             }
         }
+        self.check_cap();
         // (The list holds the estimates for this frame only.)
         let estimate_view = cx.entity();
         let view = estimate_view.downgrade();
@@ -2599,6 +2651,93 @@ impl Render for TranscriptView {
                     ring.map(|ring| div().absolute().inset_0().border_1().border_color(ring)),
                 ),
         )
+    }
+}
+
+impl TranscriptView {
+    /// Lets go of a cap whose fold no longer shows open, as when it closed
+    /// without the reader or left the transcript, so the follower catches up
+    /// with the end. In another view the cap holds on the row the follower's
+    /// block was put on while its fold is open in its own, and back where the
+    /// fold shows it holds on the fold again.
+    fn check_cap(&mut self) {
+        let Some(cap) = self.list.cap() else {
+            return;
+        };
+        let fold = cap.fold();
+        let now = match cap {
+            _ if self.fold_shows(fold) => Some(list::Cap::Fold(fold)),
+            list::Cap::Block { key, .. }
+                if self.fold_open(fold) && self.rows.iter().any(|row| row.key == key) =>
+            {
+                Some(cap)
+            }
+            _ => None,
+        };
+        if now != Some(cap) {
+            self.list.set_cap(now);
+        }
+    }
+
+    /// The cap of a follower's block put on the row `key` of another view:
+    /// the fold that capped it where it shows there, else the row while the
+    /// fold is open in its own view, else none.
+    fn cap_on_row(&self, cap: list::Cap, key: Option<RowKey>) -> Option<list::Cap> {
+        let fold = cap.fold();
+        if self.fold_shows(fold) {
+            return Some(list::Cap::Fold(fold));
+        }
+        let key = key.filter(|_| self.fold_open(fold))?;
+        Some(list::Cap::Block { key, by: fold })
+    }
+
+    /// Whether the reader holds the fold `fold` open, of an entry the
+    /// transcript still has.
+    fn fold_open(&self, fold: list::Fold) -> bool {
+        let ui = |id: u64| self.ui.get(&id).filter(|_| self.model.entry(id).is_some());
+        match fold {
+            list::Fold::Entry(id) => ui(id).is_some_and(|ui| ui.expanded == Some(true)),
+            list::Fold::Group(first) => ui(first).is_some_and(|ui| ui.group_open == Some(true)),
+            list::Fold::Count(first) => {
+                self.counts_open.contains(&first) && self.model.entry(first).is_some()
+            }
+            list::Fold::Code(id, block) => ui(id).is_some_and(|ui| ui.uncapped.contains(&block)),
+        }
+    }
+
+    /// Whether the fold `fold` shows open in the rows, with its control.
+    fn fold_shows(&self, fold: list::Fold) -> bool {
+        if !self.fold_open(fold) {
+            return false;
+        }
+        self.rows.iter().any(|row| match (fold, row.key) {
+            (list::Fold::Entry(id), RowKey::Call(call)) => call == id,
+            (list::Fold::Entry(id), RowKey::Thinking(thought)) => thought == id,
+            (list::Fold::Entry(id), RowKey::Block { id: entry, .. }) => {
+                entry == id
+                    && self
+                        .model
+                        .entry(id)
+                        .is_some_and(|entry| entry.item.kind == Kind::Thinking)
+            }
+            (list::Fold::Entry(id), RowKey::Group(first)) => {
+                self.quiet
+                    .get(&first)
+                    .is_some_and(|row| row.members.contains(&id))
+                    && self.group_open(first)
+            }
+            (list::Fold::Group(first), RowKey::Group(group)) => group == first,
+            (list::Fold::Count(first), RowKey::Count(count)) => count == first,
+            (
+                list::Fold::Code(id, block),
+                RowKey::Block {
+                    id: entry,
+                    block: at,
+                    ..
+                },
+            ) => entry == id && at == block,
+            _ => false,
+        })
     }
 }
 

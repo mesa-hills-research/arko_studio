@@ -424,7 +424,7 @@ fn heights(
     (0..count)
         .map(|ix| {
             view.update(cx, |view, cx| {
-                view.list.scroll_to(ix, px(0.));
+                view.list.read_at(ix, px(0.));
                 cx.notify();
             });
             settle(cx, window);
@@ -617,7 +617,7 @@ fn wide_characters_are_estimated_at_the_width_they_draw_in_the_apps_fonts() {
             .map(|ix| {
                 cx.update(|cx| {
                     view.update(cx, |view, cx| {
-                        view.list.scroll_to(ix, px(0.));
+                        view.list.read_at(ix, px(0.));
                         cx.notify();
                     })
                 });
