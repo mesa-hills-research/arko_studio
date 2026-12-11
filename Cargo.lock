@@ -261,9 +261,9 @@ dependencies = [
 
 [[package]]
 name = "arko-tui"
-version = "0.26.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7fbe7f45318d2595366abd124b13b9df45d928b0bc943cf564e5113dbe328fc"
+checksum = "774c167fc35e5c305e880adc5723d6bbc33036e541ffaaceceb76f76530ffd03"
 dependencies = [
  "apple-native-keyring-store",
  "arko_agents",
@@ -2203,7 +2203,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2453,7 +2453,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3798,7 +3798,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5116,9 +5116,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bab09ed082b9f3e10bce82803be4889aab252fa0a99e339c1c38cfdf9647c3b5"
+checksum = "f5427a7f8d30bc34d034578999d6bbbe9ac0b78db6f072ec044e7c4e2a4ea92c"
 dependencies = [
  "mhr-gpui",
  "mhr-gpui-kit-assets",
@@ -5131,9 +5131,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-assets"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afd76cd9545cb0d0232a2d93b7ea01cebc9ff3764a8e576ce4e579b7952ddaf2"
+checksum = "38f1f96329cc08bcf86717f711c31e0bec3df1e5bbb5e313fa23c0894a1dcf81"
 dependencies = [
  "anyhow",
  "gpui-pre-reqwest",
@@ -5146,9 +5146,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-base"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c96ee42574235541f5d9acf6366d83682aaea3c89a981ac861787255a1c2ad66"
+checksum = "d570f599c655362c83276e961e3ebffead11b06b1d2ac06a3eaaca65e2e93cd2"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -5189,9 +5189,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-component"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce11e2a279740b394af87f20e2e3d115f8da668d0c2ed2068d6e42295b69ca6c"
+checksum = "ca8f3fc263fec5eb02fa1b6d8170c7338c2fd1b6d848f24991e635cdffa275dd"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -5290,9 +5290,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-component-macros"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "857dd128a331045e5a6d3d9cb780ce651b833002d8ea5d44e53d2612ab54d9f1"
+checksum = "8521da71b471fc1d6913c26721855efd635c5c571bddaab6c765d756706159f4"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5302,9 +5302,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-writing"
-version = "0.8.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bf1193da2e467a46a9ae755c7e6f3ae89ec44cbd053cdff0c9391356bef1cad"
+checksum = "ef93afa65c4b61335e0faeda8a8b457f007be3b54c85b7355ae20aef5d467ee7"
 dependencies = [
  "anyhow",
  "log",
@@ -5949,7 +5949,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7203,7 +7203,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7838,7 +7838,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7906,7 +7906,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7980,30 +7980,30 @@ dependencies = [
 
 [[package]]
 name = "sandbolt"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea1b7e449561eed5bd35d13a4afffac59ef6f234a36d16c96c9ca82680302c90"
+checksum = "000f51af52e55c1684e215d79977c4dd7026a59bf647c02540b3ed646f4c6941"
 dependencies = [
  "sandbolt-runtime",
 ]
 
 [[package]]
 name = "sandbolt-bigint"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "195fbba61a89b6c3e82490f8fed989b01f8a80a95336658536d204da9456a919"
+checksum = "693f77271a6cfe40cd95ab0429fa045730ab64387214c45b2f44614fcbe91f35"
 
 [[package]]
 name = "sandbolt-bytecode"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3519dc40cdba0becb47f147d3eac110189e846059f9d71f7cf7a7a5950a39cc"
+checksum = "0c785ee054f008ca4d0d7a93ece5f56a238a4051e328b55f8c3a8bbd6be61efb"
 
 [[package]]
 name = "sandbolt-compiler"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da55d311de3d32b6869f82a75659279fb8db231b8c5ba1e066a79aa3d8108c3d"
+checksum = "d3e7777f930af1b6c706dfef2db64c08e57367caf7ba2e35f2367c0b5037c0ec"
 dependencies = [
  "sandbolt-bytecode",
  "sandbolt-regexp",
@@ -8013,24 +8013,24 @@ dependencies = [
 
 [[package]]
 name = "sandbolt-dtoa"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeb32f9de5ca435a8c0643e62f3982ade4e3d627bee5d446cb32707505a7f525"
+checksum = "55a853dbb7bc3c80a920409f09bdab5dcdc3918c0e40c11085fe1fad36735727"
 
 [[package]]
 name = "sandbolt-regexp"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f329419ff2fe50200d8922b472bb1c74c8b67666b889afc1222706ec88aa8d46"
+checksum = "b742bfac4c206ea8443c6b6b121d99a3245a2c8fad503720457208ea0a5f3e34"
 dependencies = [
  "sandbolt-unicode",
 ]
 
 [[package]]
 name = "sandbolt-runtime"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f10492375a8784af530bf4155b10b17c7aac4a8e75cb500a5e27f325b7902ac"
+checksum = "5604300ad675f27bf47c0681308fc7e5b5daeb536da96a87328254ac9f710eea"
 dependencies = [
  "sandbolt-bigint",
  "sandbolt-bytecode",
@@ -8043,9 +8043,9 @@ dependencies = [
 
 [[package]]
 name = "sandbolt-syntax"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f6893c62ed82aaefac9dc968fb023ebef0e228a9dff41ff291c7e709152bf58"
+checksum = "2310d0081e4c2e97ec05eaf3788fae871d1458f76ccd72201a535ba98d424431"
 dependencies = [
  "sandbolt-dtoa",
  "sandbolt-regexp",
@@ -8054,9 +8054,9 @@ dependencies = [
 
 [[package]]
 name = "sandbolt-unicode"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f2ced287b6fa563b9437079e6adbcb56dd2ca74309d65283ee3f1ce86a9a5d0"
+checksum = "bd79df142edd6b03cc43ed9152d6f761d9689e555d64059213530b5cc1224f8a"
 
 [[package]]
 name = "schannel"
@@ -8538,7 +8538,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8943,10 +8943,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9464,7 +9464,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10286,7 +10286,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11019,7 +11019,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
