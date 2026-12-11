@@ -839,6 +839,12 @@ impl TranscriptView {
         cx.notify();
     }
 
+    /// Whether a fold the follower opened holds the view above the end.
+    #[doc(hidden)]
+    pub fn is_capped(&self) -> bool {
+        self.list.cap().is_some()
+    }
+
     /// Whether the transcript follows the latest row.
     pub fn is_following(&self, _: &App) -> bool {
         self.list.is_following()

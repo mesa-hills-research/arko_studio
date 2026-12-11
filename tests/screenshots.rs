@@ -7184,6 +7184,91 @@ mod unfolding {
         app.capture(window).unwrap()
     }
 
+    /// A follower opened the call, whose output is taller than the screen,
+    /// so its line stops at the top with "↓ end" below, and with `more` the
+    /// reply that came below it, which the marker counts.
+    fn capped(mode: ThemeMode, more: bool) -> Screenshot {
+        use arko_studio::transcript::{AgentFilter, TranscriptView};
+        use gpui_kit::AppContext as _;
+        let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+        let mut settings = Prefs::default();
+        settings.appearance.theme_mode = mode;
+        settings.appearance.motion = Motion::Off;
+        let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
+        let startup = Startup::for_tests(backend)
+            .with_prefs(settings)
+            .with_fonts(fonts::bundled());
+        app.update(|cx| arko_studio::init(startup, cx));
+        let feed = feed();
+        feed.reply("The parser's block closed early. Its test shows where.");
+        let call = feed
+            .subscribe()
+            .0
+            .items
+            .iter()
+            .find(|item| item.kind == arko::remote::Kind::Call)
+            .map(|item| item.id)
+            .unwrap();
+        let mut view = None;
+        let window = app
+            .open_window_with(size(px(760.), px(560.)), 1., |options, cx| {
+                gpui_kit::open_window(options, cx, |window, cx| {
+                    let made =
+                        cx.new(|cx| TranscriptView::new(&feed, AgentFilter::Main, window, cx));
+                    view = Some(made.clone());
+                    made
+                })
+                .map(|(window, _)| window)
+            })
+            .unwrap();
+        for _ in 0..4 {
+            app.run_until_parked();
+            app.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+        let view = view.unwrap();
+        app.update(|cx| view.update(cx, |view, cx| view.set_expanded(call, true, cx)));
+        for _ in 0..4 {
+            app.run_until_parked();
+            app.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+        assert!(app.update(|cx| view.read(cx).is_capped()));
+        if more {
+            for _ in 0..4 {
+                app.run_until_parked();
+                app.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+            }
+            feed.reply(
+                "\n\nThe streaming test pushed seven chunks and the block closed at the third, \
+                 so the closing fence must wait for the text that streams in.",
+            );
+        }
+        app.capture(window).unwrap()
+    }
+
+    #[test]
+    fn transcript_capped_light() {
+        goldens().assert("transcript-capped-light", &capped(ThemeMode::Light, false));
+    }
+
+    #[test]
+    fn transcript_capped_new_lines_light() {
+        goldens().assert(
+            "transcript-capped-new-lines-light",
+            &capped(ThemeMode::Light, true),
+        );
+    }
+
+    #[test]
+    fn transcript_capped_new_lines_dark() {
+        goldens().assert(
+            "transcript-capped-new-lines-dark",
+            &capped(ThemeMode::Dark, true),
+        );
+    }
+
     #[test]
     fn transcript_unfolding_folded_light() {
         goldens().assert(

@@ -412,17 +412,6 @@ impl RowList {
         if !following.follow || following.hold.is_some() || following.cap.is_some() {
             return;
         }
-        // (Over blank below the end, a row whose top was above the screen
-        // keeps its line only, as the row brought to the top would bring
-        // every line down.)
-        let viewport = self.state.viewport_bounds();
-        let above = self
-            .state
-            .bounds_for_item(ix)
-            .is_none_or(|bounds| bounds.top() < viewport.top());
-        if self.below() < px(0.) && above {
-            return;
-        }
         self.state.queue_move(ListMove::Thumb { to: None });
         self.state.queue_move(ListMove::Reveal(ix));
         let inside = line > px(0.);
