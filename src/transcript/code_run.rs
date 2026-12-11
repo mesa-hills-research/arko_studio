@@ -15,7 +15,7 @@ use gpui_kit::{HighlightStyle, SharedString};
 use super::model::Entry;
 
 /// The language the kit highlights a run's code in (Mesquite's grammar).
-const LANGUAGE: &str = "javascript";
+pub(super) const LANGUAGE: &str = "javascript";
 
 /// The codes whose colours are kept, for each thread.
 const KEPT_CODES: usize = 64;
@@ -103,10 +103,7 @@ fn kept_styles(code: &Arc<str>, language: &'static str, theme: &Arc<HighlightThe
     {
         return styles;
     }
-    let mut highlighter = SyntaxHighlighter::new(language);
-    highlighter.update(None, &Rope::from_str(code), None);
-    let names = highlighter.highlight_names(&(0..code.len()));
-    let styles = Arc::new(resolve(code, &names, theme));
+    let styles = worked_styles(code, language, theme);
     KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= KEPT_CODES {
@@ -115,6 +112,24 @@ fn kept_styles(code: &Arc<str>, language: &'static str, theme: &Arc<HighlightThe
         kept.insert(key, (theme.clone(), styles.clone()));
     });
     styles
+}
+
+/// The colours of `code` in `language`, worked out afresh.
+fn worked_styles(code: &str, language: &'static str, theme: &HighlightTheme) -> Styles {
+    let mut highlighter = SyntaxHighlighter::new(language);
+    highlighter.update(None, &Rope::from_str(code), None);
+    let names = highlighter.highlight_names(&(0..code.len()));
+    Arc::new(resolve(code, &names, theme))
+}
+
+/// The colours of `code` in `language`, worked out afresh rather than kept,
+/// for a text whose colours are kept elsewhere.
+pub(super) fn styles_once(
+    code: &str,
+    language: &'static str,
+    theme: &HighlightTheme,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    Arc::unwrap_or_clone(worked_styles(code, language, theme))
 }
 
 /// The colours the highlight `names` of `code` take in `theme`, where a
@@ -214,6 +229,27 @@ pub(super) fn lines_styles(
     language: &'static str,
     theme: &Arc<HighlightTheme>,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
+    lines_styles_kept(shown, numbers, language, theme, true)
+}
+
+/// [`lines_styles`], worked out afresh rather than kept, for lines whose
+/// colours are kept elsewhere.
+pub(super) fn lines_styles_once(
+    shown: &str,
+    numbers: usize,
+    language: &'static str,
+    theme: &Arc<HighlightTheme>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    lines_styles_kept(shown, numbers, language, theme, false)
+}
+
+fn lines_styles_kept(
+    shown: &str,
+    numbers: usize,
+    language: &'static str,
+    theme: &Arc<HighlightTheme>,
+    keep: bool,
+) -> Vec<(Range<usize>, HighlightStyle)> {
     // Each line's code: where it starts in `shown` and in the code, and how
     // long it is.
     let mut code = String::new();
@@ -242,8 +278,13 @@ pub(super) fn lines_styles(
         return Vec::new();
     }
     let code: Arc<str> = code.into();
+    let coloured = if keep {
+        kept_styles(&code, language, theme)
+    } else {
+        worked_styles(&code, language, theme)
+    };
     let mut styles = Vec::new();
-    for (range, style) in kept_styles(&code, language, theme).iter() {
+    for (range, style) in coloured.iter() {
         // The lines it covers, from the one it starts in.
         let first = places
             .partition_point(|(_, code_at, len)| code_at + len <= range.start)

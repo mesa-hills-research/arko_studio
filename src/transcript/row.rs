@@ -1,6 +1,6 @@
 //! How each row of the transcript draws.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +13,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::image_cache::LruImageCache;
 use gpui_kit::base::text::{TextView, TextViewMotion, TextViewStyle};
 use gpui_kit::base::{Easing, SelectableText};
+use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::{
     ActiveTheme as _, Colorize as _, Disableable as _, Icon, IconName, Sizable as _, Theme,
     WindowExt as _,
@@ -66,6 +67,8 @@ pub(super) const OUTPUT_LINES: usize = 40;
 /// The most bytes of a call's code or a file's lines coloured as their row
 /// draws. Longer ones are coloured off the window's thread.
 const COLOURED_NOW: usize = 8 * 1024;
+/// How many long texts' colours are kept, those drawn last.
+const COLOURED_KEPT: usize = 4;
 
 /// Colours of a text, by the bytes they're of.
 type Styles = Vec<(std::ops::Range<usize>, HighlightStyle)>;
@@ -80,15 +83,22 @@ pub(super) enum Colouring {
 }
 
 impl Colouring {
-    fn work(
-        self,
-        text: &str,
-        theme: &Arc<gpui_kit::component::highlighter::HighlightTheme>,
-    ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    /// The colours of `text`, kept for its next frames.
+    fn work(self, text: &str, theme: &Arc<HighlightTheme>) -> Styles {
         match self {
             Colouring::Code => code_run::styles(&Arc::from(text), theme),
             Colouring::Lines(numbers, language) => {
                 code_run::lines_styles(text, numbers, language, theme)
+            }
+        }
+    }
+
+    /// The colours of `text`, worked out afresh, for [`Coloured`] to keep.
+    fn work_once(self, text: &str, theme: &Arc<HighlightTheme>) -> Styles {
+        match self {
+            Colouring::Code => code_run::styles_once(text, code_run::LANGUAGE, theme),
+            Colouring::Lines(numbers, language) => {
+                code_run::lines_styles_once(text, numbers, language, theme)
             }
         }
     }
@@ -107,7 +117,9 @@ impl Coloured {
 pub(super) struct Coloured {
     text: SharedString,
     colouring: Colouring,
-    theme: usize,
+    theme: Arc<HighlightTheme>,
+    /// The render that last drew them.
+    used: Cell<usize>,
     /// None until they come.
     styles: Option<Arc<Styles>>,
     _task: Task<()>,
@@ -3233,12 +3245,11 @@ impl TranscriptView {
             .is_some_and(|ui| ui.unfolded.contains(&place))
     }
 
-    /// What of a call's text `text` of `place` shows: all of it where the
-    /// reader unfolded it, else its preview.
     /// The colours of `text`, the part `key` of an entry, as `colouring`
     /// says. A short text's are worked out now. A long one's are worked out
     /// off the window's thread, and it shows plain until they come, which
-    /// moves nothing as colours don't change sizes.
+    /// moves nothing as colours don't change sizes. Those kept are of the
+    /// texts unfolded and drawn last, a few, or all those a frame draws.
     pub(super) fn colours(
         &self,
         key: (u64, Place),
@@ -3251,12 +3262,13 @@ impl TranscriptView {
         if text.len() <= COLOURED_NOW {
             return colouring.work(text, theme);
         }
-        let theme_id = Arc::as_ptr(theme) as usize;
+        let frame = self.renders;
         if let Some(coloured) = self.coloured.borrow().get(&key)
             && coloured.text == *text
             && coloured.colouring == colouring
-            && coloured.theme == theme_id
+            && Arc::ptr_eq(&coloured.theme, theme)
         {
+            coloured.used.set(frame);
             return coloured
                 .styles
                 .as_ref()
@@ -3264,9 +3276,10 @@ impl TranscriptView {
                 .unwrap_or_default();
         }
         let (owned, theme) = (text.clone(), theme.clone());
-        let job = cx
-            .background_executor()
-            .spawn(async move { colouring.work(&owned, &theme) });
+        let job = cx.background_executor().spawn({
+            let theme = theme.clone();
+            async move { colouring.work_once(&owned, &theme) }
+        });
         let (view, text_now) = (view.downgrade(), text.clone());
         let task = cx.spawn(async move |cx| {
             let styles = job.await;
@@ -3280,12 +3293,25 @@ impl TranscriptView {
             })
             .ok();
         });
-        self.coloured.borrow_mut().insert(
+        // (Those this frame drew stay, however many.)
+        let mut coloured = self.coloured.borrow_mut();
+        if coloured.len() >= COLOURED_KEPT
+            && !coloured.contains_key(&key)
+            && let Some(oldest) = coloured
+                .iter()
+                .filter(|(_, coloured)| coloured.used.get() < frame)
+                .min_by_key(|(_, coloured)| coloured.used.get())
+                .map(|(key, _)| *key)
+        {
+            coloured.remove(&oldest);
+        }
+        coloured.insert(
             key,
             Coloured {
                 text: text.clone(),
                 colouring,
-                theme: theme_id,
+                theme,
+                used: Cell::new(frame),
                 styles: None,
                 _task: task,
             },
@@ -3293,6 +3319,8 @@ impl TranscriptView {
         Vec::new()
     }
 
+    /// What of a call's text `text` of `place` shows: all of it where the
+    /// reader unfolded it, else its preview.
     pub(super) fn shown_part(&self, id: u64, place: Place, text: &Arc<str>) -> SharedString {
         if self.unfolded(id, place) && unfolds(text) {
             SharedString::from(text.clone())

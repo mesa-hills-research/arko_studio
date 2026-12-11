@@ -341,6 +341,67 @@ fn long_code_unfolds_plain_and_takes_its_colours_after(cx: &mut TestAppContext) 
     assert_eq!(height(cx), plain);
 }
 
+/// The colours of long texts go with their unfolding, and few are kept of
+/// those still unfolded, those drawn last.
+#[gpui_kit::test]
+fn few_long_texts_keep_their_colours(cx: &mut TestAppContext) {
+    use arko_agents::AgentEvent;
+    start(cx);
+    let feed = Feed::new("main");
+    feed.user("Run them", Source::App, Delivery::Turn);
+    feed.turn_started();
+    for run in 0..6 {
+        let code: String = (1..=400)
+            .map(|n| format!("const run_{run}_value_{n} = {n};\n"))
+            .collect();
+        let id = uuid::Uuid::new_v4();
+        let parameters = serde_json::json!({ "code": code, "purpose": "count" });
+        let send = |event| feed.event(&super::tests::event("main", event), None);
+        send(AgentEvent::ToolCallFormatted {
+            tool_call_id: id,
+            tool_name: arko::code_mode::RUN_CODE.into(),
+            parameters: parameters
+                .as_object()
+                .unwrap()
+                .clone()
+                .into_iter()
+                .collect(),
+        });
+        send(AgentEvent::ToolResult {
+            tool_call_id: id,
+            tool_name: arko::code_mode::RUN_CODE.into(),
+            output: "400".into(),
+            receipt: None,
+        });
+    }
+    feed.turn_ended("1 s", None);
+    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+    let calls: Vec<u64> = item_ids(&feed)
+        .into_iter()
+        .filter(|(_, kind)| *kind == Kind::Call)
+        .map(|(id, _)| id)
+        .collect();
+    let kept = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).coloured.borrow().len());
+    for open in [true, false] {
+        for &id in &calls {
+            view.update(cx, |view, cx| {
+                view.set_expanded(id, true, cx);
+                view.unfold(id, Place::Code, open, cx);
+                let ix = view
+                    .rows
+                    .iter()
+                    .position(|row| row.key == RowKey::Call(id))
+                    .unwrap();
+                view.list.read_at(ix, gpui_kit::px(0.));
+                cx.notify();
+            });
+            settle(cx, window);
+            assert!(kept(cx) <= 4, "{} kept", kept(cx));
+        }
+    }
+    assert_eq!(kept(cx), 0);
+}
+
 /// 2,500 lines unfold in place.
 #[gpui_kit::test]
 fn an_output_of_2500_lines_unfolds_in_place(cx: &mut TestAppContext) {

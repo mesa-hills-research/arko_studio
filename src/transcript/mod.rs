@@ -2374,6 +2374,10 @@ impl TranscriptView {
         if !changed {
             return;
         }
+        // (The colours of all of it go with it.)
+        if !open {
+            self.coloured.get_mut().remove(&(id, place));
+        }
         let Some(ix) = ix else {
             cx.notify();
             return;
