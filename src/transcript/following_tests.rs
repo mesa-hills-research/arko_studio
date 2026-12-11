@@ -1321,3 +1321,246 @@ fn draw_the_marker() {
         shot.image.save(name("new-lines")).unwrap();
     }
 }
+
+/// What a reader at random does next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Act {
+    /// The agent's reply goes on, a paragraph.
+    Reply,
+    /// A command with so many lines of output comes.
+    Command(usize),
+    /// "Working…" shows, then goes as the reply goes on.
+    Pause,
+    /// The wheel, up by so many device pixels when positive.
+    Wheel(f32),
+    End,
+    Esc,
+    Click,
+    /// A drag over the text, which selects it.
+    Drag,
+    DoubleClick,
+    /// A fold on the screen opens or closes, the nth from the bottom.
+    Toggle(usize),
+    /// A door on the screen unfolds or folds its text.
+    Door,
+    /// Another view, and back.
+    Views,
+    /// A worker's view in the workers panel, and back.
+    Worker,
+    /// Another text size, and back.
+    Zoom,
+}
+
+impl Run<'_> {
+    /// A step of the reader at random, from `pick`, a number below 100.
+    fn act(&mut self, pick: u64, by: u64) -> Act {
+        match pick {
+            0..=19 => Act::Reply,
+            20..=27 => Act::Command(1 + by as usize % 70),
+            28..=32 => Act::Pause,
+            33..=44 => Act::Wheel(by as f32 % 400. - 150.),
+            45..=48 => Act::End,
+            49..=51 => Act::Esc,
+            52..=57 => Act::Click,
+            58..=61 => Act::Drag,
+            62..=64 => Act::DoubleClick,
+            65..=79 => Act::Toggle(by as usize % 4),
+            80..=86 => Act::Door,
+            87..=91 => Act::Views,
+            92..=95 => Act::Worker,
+            _ => Act::Zoom,
+        }
+    }
+
+    fn play(&mut self, act: Act) {
+        match act {
+            Act::Reply => self.reply_of(1),
+            Act::Command(lines) => {
+                self.command(lines);
+            }
+            Act::Pause => {
+                self.working_shows();
+                self.working_goes();
+            }
+            Act::Wheel(dy) => self.wheel_device(dy),
+            Act::End | Act::Esc => {
+                let transcript = self.transcript().unwrap();
+                self.cx.update(|cx| {
+                    transcript.update(cx, |view, cx| match act {
+                        Act::End => view.scroll_to_end(cx),
+                        _ => view.follow_here(cx),
+                    })
+                });
+                self.calm();
+            }
+            Act::Click | Act::Drag | Act::DoubleClick => {
+                if self.last.as_ref().is_none_or(|last| last.lines.is_empty()) {
+                    return;
+                }
+                let at = self.on_text();
+                if act == Act::DoubleClick {
+                    self.press(at, true, 1);
+                    self.press(at, false, 1);
+                }
+                let clicks = if act == Act::DoubleClick { 2 } else { 1 };
+                self.press(at, true, clicks);
+                let to = match act {
+                    Act::Drag => point(at.x + px(60.), at.y),
+                    _ => at,
+                };
+                if act == Act::Drag {
+                    self.drag_to(to);
+                }
+                self.press(to, false, clicks);
+                self.wait(600);
+                self.calm();
+            }
+            Act::Toggle(nth) => {
+                let folds = self.folds();
+                let found = folds
+                    .into_iter()
+                    .filter_map(|(_, id)| self.toggle_at(&id).map(|at| (id, at)))
+                    .nth(nth);
+                if let Some((_, at)) = found {
+                    self.click(at);
+                    self.calm();
+                }
+            }
+            Act::Door => {
+                let doors: Vec<u64> = super::super::tests::item_ids(&self.feed)
+                    .into_iter()
+                    .filter(|(_, kind)| *kind == arko::remote::Kind::Call)
+                    .map(|(id, _)| id)
+                    .collect();
+                let found = doors
+                    .into_iter()
+                    .rev()
+                    .find_map(|id| self.toggle_at(&ElementId::from(("all-output", id))));
+                if let Some(at) = found {
+                    self.click(at);
+                    self.calm();
+                }
+            }
+            Act::Views => {
+                for view in [View::Messages, View::Quiet, View::Full] {
+                    self.cx
+                        .update(|cx| prefs::update(cx, |prefs| prefs.view = view));
+                    self.calm();
+                }
+            }
+            Act::Worker => {
+                let workspace = self.workspace.clone();
+                self.cx
+                    .update_window(self.window, |_, _, cx| {
+                        let view = workspace.read(cx).session_view().clone();
+                        view.update(cx, |_, cx| {
+                            cx.emit(crate::session_view::SessionViewEvent::OpenWorker(
+                                "r1".into(),
+                            ))
+                        });
+                    })
+                    .unwrap();
+                self.calm();
+                say(&self.feed, "r1", "Still reading.");
+                self.reply_of(1);
+                self.cx
+                    .update_window(self.window, |_, window, cx| {
+                        window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
+                    })
+                    .unwrap();
+                self.calm();
+            }
+            Act::Zoom => {
+                for zoom in [0.75, 1.] {
+                    self.cx
+                        .update(|cx| prefs::update(cx, |prefs| prefs.appearance.zoom = zoom));
+                    self.calm();
+                }
+            }
+        }
+    }
+
+    /// Whether the fold that caps the view is open in its own view.
+    fn cap_open(&mut self) -> bool {
+        let transcript = self.transcript().unwrap();
+        self.cx.update(|cx| {
+            let view = transcript.read(cx);
+            view.list
+                .cap()
+                .is_some_and(|cap| view.fold_open(cap.fold()))
+        })
+    }
+
+    fn held(&mut self) -> bool {
+        let transcript = self.transcript().unwrap();
+        self.cx.update(|cx| transcript.read(cx).list.held())
+    }
+}
+
+/// A reader at random scrolls, clicks, selects, opens and folds rows,
+/// unfolds doors, goes to other views and a worker's and back, and changes
+/// the text size, while the agent writes on. After each step the view is
+/// where the rules say. A follower that nothing holds or caps has the end
+/// on the bottom edge, or the whole transcript on the screen, with no
+/// marker. A cap stands only on a fold that's open, with the end off the
+/// screen. Reading, the lines don't move as output comes. `READER_SEEDS`
+/// plays that many readers, at more pixel ratios.
+#[test]
+fn a_reader_at_random_ends_where_the_rules_say() {
+    let seeds: u64 = std::env::var("READER_SEEDS")
+        .ok()
+        .and_then(|seeds| seeds.parse().ok())
+        .unwrap_or(6);
+    let mut played = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..seeds {
+        let scale = SCALES[seed as usize % SCALES.len()];
+        let size = [(900., 640.), (700., 480.), (1300., 900.)][seed as usize % 3];
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(seed as usize % 3, (size, scale), 3, &mut meter);
+        run.rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        run.feed.user("Please w9901", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        run.feed
+            .worker("r1", "Fix the parser", arko::remote::WorkerChange::Started);
+        run.reply_of(2);
+        let mut log = Vec::new();
+        for step in 0..40 {
+            let (pick, by) = (run.rng.below(100), run.rng.below(10_000));
+            let act = run.act(pick, by);
+            log.push(act);
+            *played
+                .entry(format!("{act:?}").split('(').next().unwrap().to_string())
+                .or_default() += 1;
+            let output = matches!(act, Act::Reply | Act::Command(_));
+            let before = rows(&run);
+            let reading = !run.following();
+            run.play(act);
+            let at = format!("seed {seed}, step {step}, at {scale} {size:?}: {log:?}");
+            assert!(!run.held(), "{at}: a press holds the view after it");
+            let following = run.following();
+            match run.cap() {
+                Some(cap) => {
+                    assert!(following, "{at}: a reader is capped");
+                    assert!(run.cap_open(), "{at}: {cap:?} stands on a fold that closed");
+                    assert!(!run.end_shows(), "{at}: {cap:?} with the end in sight");
+                }
+                None if following => {
+                    let (shows, blank) = (run.end_shows(), run.blank());
+                    let last = run.last.clone().unwrap();
+                    assert!(
+                        shows && (blank <= 1 || last.start),
+                        "{at}: a follower left behind, blank {blank}\n{}",
+                        last.render(&last)
+                    );
+                    assert_eq!(run.marker(), None, "{at}");
+                }
+                None => {}
+            }
+            if reading && output && !following {
+                let moved = moved(&before, &rows(&run));
+                assert!(moved.is_empty(), "{at}: a reader's lines moved {moved:?}");
+            }
+        }
+    }
+    eprintln!("the readers at random played {played:?}");
+}
