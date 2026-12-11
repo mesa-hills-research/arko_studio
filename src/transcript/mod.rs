@@ -466,6 +466,9 @@ pub struct TranscriptView {
     usual: crate::workers::Usual,
     /// The window the transcript is in.
     window: WindowId,
+    /// A finger touched the transcript, and the touch isn't over yet as far
+    /// as the transcript heard.
+    touching: bool,
     /// Whether the session shows every Markdown text as its source
     /// ([`ShowSource`]), which a reader's choice for one entry turns the
     /// other way ([`EntryUi::flipped`]).
@@ -717,6 +720,7 @@ impl TranscriptView {
             settings,
             usual: crate::workers::Usual::default(),
             window: window.window_handle().window_id(),
+            touching: false,
             show_source: show_source(cx),
             movable: HashSet::new(),
             hovered: None,
@@ -1254,6 +1258,7 @@ impl TranscriptView {
             settings: _,
             usual: _,
             window: _,
+            touching: _,
             show_source: _,
             movable: _,
             hovered,
@@ -2637,6 +2642,7 @@ impl Render for TranscriptView {
                 // keep to itself, so the hold never outlasts the press.)
                 .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     if event.button == MouseButton::Left {
+                        this.touching = false;
                         this.release(window, cx);
                     }
                 }))
@@ -2810,19 +2816,38 @@ impl TranscriptView {
 }
 
 /// Holds the transcript `view` in `bounds` while a finger is down on it,
-/// from the touch's start until its tap, its pan or its long press ends. A
-/// long press selects by itself.
+/// once the touch is a gesture whose end comes: a pan, a long press or a
+/// drag an element took. A tap holds as a click does. A long press selects
+/// by itself. (A touch the platform cancels before it's any of these says
+/// nothing of its end, so it never holds.)
 fn touches(view: WeakEntity<TranscriptView>, bounds: Bounds<Pixels>, window: &mut Window) {
+    let touching = |view: &WeakEntity<TranscriptView>, on: bool, cx: &mut App| {
+        view.update(cx, |this, _| this.touching = on).ok();
+    };
     window.on_mouse_event({
         let view = view.clone();
         move |event: &TouchDragEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture
-                && event.phase == TouchPhase::Started
-                && bounds.contains(&event.start_position)
-            {
-                let at = event.start_position;
-                view.update(cx, |this, cx| this.press(at, false, window, cx))
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            match event.phase {
+                TouchPhase::Started => {
+                    touching(&view, bounds.contains(&event.start_position), cx);
+                }
+                // (An element took the drag, whose end comes.)
+                TouchPhase::Moved => {
+                    let at = event.start_position;
+                    view.update(cx, |this, cx| {
+                        if this.touching && !this.list.held() {
+                            this.press(at, false, window, cx);
+                        }
+                    })
                     .ok();
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    touching(&view, false, cx);
+                    view.update(cx, |this, cx| this.release(window, cx)).ok();
+                }
             }
         }
     });
@@ -2839,18 +2864,38 @@ fn touches(view: WeakEntity<TranscriptView>, bounds: Bounds<Pixels>, window: &mu
                         .ok();
                 }
                 TouchPhase::Ended | TouchPhase::Cancelled => {
+                    touching(&view, false, cx);
                     view.update(cx, |this, cx| this.release(window, cx)).ok();
                 }
                 _ => {}
             }
         }
     });
-    // (A pan scrolls, and ends with the touch.)
     window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
-        if phase == DispatchPhase::Capture
-            && matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled)
-        {
-            view.update(cx, |this, cx| this.release(window, cx)).ok();
+        if phase != DispatchPhase::Capture {
+            return;
+        }
+        match event.touch_phase {
+            // (A pan of the finger that touched the transcript.)
+            TouchPhase::Started => {
+                let at = event.position;
+                view.update(cx, |this, cx| {
+                    if this.touching && !this.list.held() {
+                        this.press(at, false, window, cx);
+                    }
+                })
+                .ok();
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                view.update(cx, |this, cx| {
+                    if this.touching {
+                        this.touching = false;
+                        this.release(window, cx);
+                    }
+                })
+                .ok();
+            }
+            TouchPhase::Moved => {}
         }
     });
 }

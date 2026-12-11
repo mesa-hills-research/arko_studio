@@ -482,7 +482,12 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
                     run.press(at, false, 1);
                     run.shift_press(to, true);
                 }
-                Pressed::Long => run.touch(at, TouchPhase::Started),
+                // (The kit takes a touch held this long for a long press,
+                // which holds the view from there.)
+                Pressed::Long => {
+                    run.touch(at, TouchPhase::Started);
+                    run.wait(800);
+                }
                 _ => run.press(at, true, clicks),
             }
             run.calm();
@@ -492,11 +497,8 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
                 moved(&held, &rows(&run)).is_empty(),
                 "held, at {scale}, {pressed:?}"
             );
-            match pressed {
-                Pressed::Drag(_) => run.drag_to(to),
-                // (The kit takes a touch held this long for a long press.)
-                Pressed::Long => run.wait(800),
-                _ => {}
+            if let Pressed::Drag(_) = pressed {
+                run.drag_to(to);
             }
             match pressed {
                 Pressed::Shift(_) => run.shift_press(to, false),
@@ -537,6 +539,28 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
             }
         }
     });
+}
+
+/// A touch the platform cancels before it's a tap, a pan or a long press
+/// never says it ended, so it never holds the view, and the follower goes
+/// on following.
+#[test]
+fn a_touch_cancelled_before_its_gesture_holds_nothing() {
+    let mut meter = Meter::default();
+    let mut run = Run::with_history(0, (SIZE, 1.), 6, &mut meter);
+    run.feed.user("Please w9321", Source::App, Delivery::Turn);
+    run.feed.turn_started();
+    run.reply_of(1);
+    let at = run.on_text();
+    run.touch(at, TouchPhase::Started);
+    run.touch(at, TouchPhase::Cancelled);
+    for _ in 0..3 {
+        run.reply_of(2);
+        run.wait(1_000);
+        assert!(run.following());
+        assert!(run.end_shows());
+        assert_eq!(run.marker(), None);
+    }
 }
 
 /// A drag that selects the same word again, elsewhere, after End followed
