@@ -2781,38 +2781,18 @@ impl TranscriptView {
         highlights: Vec<(Range<usize>, HighlightStyle)>,
     ) -> wrap::SoftText {
         let run = self.ui.get(&entry).and_then(|ui| ui.runs.get(&place));
-        let drawn = plan.drawn.clone();
-        let (selectable, copy) = match run {
+        let (handle, copied) = match run {
             Some(run) => {
                 self.drawn_runs
                     .borrow_mut()
                     .push((entry, place, text.clone()));
-                let copy = run
-                    .copy
-                    .as_ref()
-                    .map(|(copied, _)| (run.handle.clone(), copied.clone()));
-                (
-                    SelectableText::with_handle(id, run.handle.clone(), drawn),
-                    copy,
-                )
+                let copied = run.copy.as_ref().map(|(copied, _)| copied.clone());
+                (Some(run.handle.clone()), copied)
             }
-            None => (SelectableText::new(id, drawn), None),
+            None => (None, None),
         };
-        let mut selectable =
-            selectable.document_position(self.document, self.selection_position(place));
-        if plan.fixed {
-            // The plan's rows are the rows drawn.
-            selectable = selectable.text_style(TextStyleRefinement {
-                white_space: Some(WhiteSpace::Nowrap),
-                ..TextStyleRefinement::default()
-            });
-        }
-        let selectable = if highlights.is_empty() {
-            selectable
-        } else {
-            selectable.highlights(highlights)
-        };
-        wrap::SoftText::new(selectable, text, plan, copy)
+        let position = (self.document, self.selection_position(place));
+        wrap::SoftText::new(id, handle, Some(position), text, plan, highlights, copied)
     }
 
     /// The code font's widths, measured for the theme's code font.

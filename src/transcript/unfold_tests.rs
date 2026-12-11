@@ -13,6 +13,16 @@ use super::{AgentFilter, TranscriptView};
 
 /// A command whose output has `lines` lines, open in a window 600 px tall.
 fn opened(cx: &mut TestAppContext, lines: usize) -> (AnyWindowHandle, Entity<TranscriptView>, u64) {
+    opened_in(cx, lines, 600.)
+}
+
+/// A command whose output has `lines` lines, open in a window `height` px
+/// tall.
+fn opened_in(
+    cx: &mut TestAppContext,
+    lines: usize,
+    height: f32,
+) -> (AnyWindowHandle, Entity<TranscriptView>, u64) {
     start(cx);
     let feed = Feed::new("main");
     feed.user("Build it", Source::App, Delivery::Turn);
@@ -24,7 +34,7 @@ fn opened(cx: &mut TestAppContext, lines: usize) -> (AnyWindowHandle, Entity<Tra
         .collect();
     result(&feed, "main", id, "shell", &output);
     feed.turn_ended("1 s", None);
-    let (window, view) = open(cx, &feed, AgentFilter::Main, 600.);
+    let (window, view) = open(cx, &feed, AgentFilter::Main, height);
     let id = item_ids(&feed)
         .into_iter()
         .find(|(_, kind)| *kind == Kind::Call)
@@ -165,4 +175,62 @@ fn an_output_over_2500_lines_opens_in_a_window(cx: &mut TestAppContext) {
         .update_window(window, |_, window, cx| window.has_active_dialog(cx))
         .unwrap();
     assert!(has_dialog);
+}
+
+/// An unfolded output of 200 lines, laid out in parts of 64 lines, copies
+/// as one text: all of it, and a stretch across the end of a part.
+#[gpui_kit::test]
+fn an_unfolded_output_copies_across_its_parts(cx: &mut TestAppContext) {
+    let (window, view, id) = opened_in(cx, 200, 6000.);
+    view.update(cx, |view, cx| view.unfold(id, Place::Output, true, cx));
+    settle(cx, window);
+    let source = cx.read(|cx| {
+        let view = view.read(cx);
+        let plans = view.plans.borrow();
+        plans[&(id, Place::Output)].source.to_string()
+    });
+    assert_eq!(source.lines().count(), 200);
+    let text = cx
+        .update_window(window, |_, window, _| {
+            window.find(("call-output", id)).bounds()
+        })
+        .unwrap();
+    let line = text.size.height / 200.;
+    let copy = |cx: &mut TestAppContext, from: f32, to: f32| {
+        cx.update_window(window, |_, window, cx| {
+            let at = |row: f32| text.origin + gpui_kit::point(gpui_kit::px(1.), line * row);
+            window.drag(at(from), at(to), cx);
+            window.press("secondary-c", cx);
+        })
+        .unwrap();
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default()
+    };
+    // From the start of line 61 to the start of line 71, across the end of
+    // the first part.
+    let copied = copy(cx, 60.5, 70.5);
+    assert_eq!(
+        copied,
+        "line 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\n"
+    );
+    // All of it, from its start to past its end.
+    let copied = cx
+        .update_window(window, |_, window, cx| {
+            let from = text.origin + gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(2.));
+            let to = text.origin
+                + gpui_kit::point(
+                    text.size.width - gpui_kit::px(1.),
+                    text.size.height - gpui_kit::px(2.),
+                );
+            window.drag(from, to, cx);
+            window.press("secondary-c", cx);
+        })
+        .map(|_| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default()
+        })
+        .unwrap();
+    assert_eq!(copied.trim_end(), source.trim_end());
 }

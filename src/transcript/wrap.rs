@@ -22,7 +22,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::{SelectableText, TextSelectionEvent, TextSelectionHandle, TextSelectionRun};
+use gpui_kit::base::{
+    TextSelection, TextSelectionEvent, TextSelectionHandle, TextSelectionRegistration,
+    TextSelectionRun,
+};
 use gpui_kit::*;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -154,6 +157,8 @@ pub(super) struct Plan {
     /// Whether it was broken to a width, so the text draws without wrapping
     /// of its own.
     pub fixed: bool,
+    /// Its parts as a [`SoftText`] lays them out, made once.
+    chunks: std::cell::OnceCell<Vec<(usize, SharedString, usize)>>,
 }
 
 impl Plan {
@@ -186,6 +191,7 @@ impl Plan {
             breaks,
             rows,
             fixed: true,
+            chunks: Default::default(),
         }
     }
 
@@ -196,6 +202,7 @@ impl Plan {
             breaks: Vec::new(),
             rows: text.split('\n').count(),
             fixed: false,
+            chunks: Default::default(),
         }
     }
 
@@ -431,35 +438,157 @@ pub(super) fn copy_source(
     (copied, subscription)
 }
 
+/// The drawn lines of each part of a [`SoftText`], which lays out and
+/// paints only the parts near the screen, so a long text unfolded costs a
+/// frame what the lines in sight cost.
+const CHUNK_LINES: usize = 64;
+
+/// The parts of `drawn`, [`CHUNK_LINES`] lines each: where each starts, its
+/// text (without the line break that ends it) and its lines.
+fn chunks(drawn: &SharedString) -> Vec<(usize, SharedString, usize)> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut lines = 0;
+    for (at, _) in drawn.match_indices('\n') {
+        lines += 1;
+        if lines == CHUNK_LINES {
+            let text = SharedString::from(drawn[start..at].to_string());
+            chunks.push((start, text, lines));
+            start = at + 1;
+            lines = 0;
+        }
+    }
+    if chunks.is_empty() {
+        chunks.push((0, drawn.clone(), lines + 1));
+    } else {
+        let text = SharedString::from(drawn[start..].to_string());
+        chunks.push((start, text, lines + 1));
+    }
+    chunks
+}
+
+/// A part of a [`SoftText`]: where it starts in the drawn text, its text,
+/// its lines, and how it lays out, its text shaped only near the screen.
+struct Chunk {
+    start: usize,
+    text: SharedString,
+    lines: usize,
+    styled: StyledText,
+    layout: Option<LayoutId>,
+    shaped: bool,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+/// A [`SoftText`]'s own handle where it has no other, where it was in the
+/// last frame and the window's part of it in sight then, by which it knows
+/// which parts to shape.
+#[derive(Default)]
+struct Seen {
+    handle: Option<TextSelectionHandle>,
+    last: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+}
+
 /// Text drawn as its [`Plan`] breaks it, in the window's selection, whose
-/// copies take its source.
+/// copies take its source. It lays out and takes part in the selection
+/// whole, and paints only its parts in sight.
 pub(super) struct SoftText {
-    text: SelectableText,
-    drawn: SharedString,
+    id: ElementId,
+    handle: Option<TextSelectionHandle>,
+    position: Option<(u64, u64)>,
+    chunks: Vec<Chunk>,
     source: SharedString,
     plan: Rc<Plan>,
-    copy: Option<(TextSelectionHandle, Rc<RefCell<Copied>>)>,
+    copied: Option<Rc<RefCell<Copied>>>,
+    /// A byte of the drawn text whose part is shaped wherever it is (the
+    /// match Find lands on).
+    keep: Option<usize>,
+    seen: Option<Rc<RefCell<Seen>>>,
 }
 
 impl SoftText {
+    /// `source` drawn as `plan` breaks it with `highlights` (in the drawn
+    /// text), in the selection with `handle` (or its own) at `position` of
+    /// its document, its copies taking what `copied` says.
     pub fn new(
-        text: SelectableText,
+        id: impl Into<ElementId>,
+        handle: Option<TextSelectionHandle>,
+        position: Option<(u64, u64)>,
         source: SharedString,
         plan: Rc<Plan>,
-        copy: Option<(TextSelectionHandle, Rc<RefCell<Copied>>)>,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+        copied: Option<Rc<RefCell<Copied>>>,
     ) -> Self {
+        let parts = plan.chunks.get_or_init(|| chunks(&plan.drawn)).clone();
+        let mut highlights = highlights.into_iter().peekable();
+        let chunks = parts
+            .into_iter()
+            .map(|(start, text, lines)| {
+                let end = start + text.len();
+                let mut local = Vec::new();
+                // (In order and apart, so each part takes those in it, and
+                // one across a part's end goes on in the next.)
+                while let Some((range, style)) = highlights.peek_mut() {
+                    if range.start >= end {
+                        break;
+                    }
+                    let piece = range.start.max(start)..range.end.min(end);
+                    if piece.start < piece.end {
+                        local.push((piece.start - start..piece.end - start, *style));
+                    }
+                    if range.end <= end + 1 {
+                        highlights.next();
+                    } else {
+                        range.start = end + 1;
+                    }
+                }
+                let styled = if local.is_empty() {
+                    StyledText::new(text.clone())
+                } else {
+                    StyledText::new(text.clone()).with_highlights(local)
+                };
+                Chunk {
+                    start,
+                    text,
+                    lines,
+                    shaped: false,
+                    styled,
+                    layout: None,
+                    bounds: None,
+                }
+            })
+            .collect();
         Self {
-            text,
-            drawn: plan.drawn.clone(),
+            id: id.into(),
+            handle,
+            position,
+            chunks,
             source,
             plan,
-            copy,
+            copied,
+            keep: None,
+            seen: None,
         }
     }
 
-    /// The layout the text is drawn with.
-    pub fn layout(&self) -> &TextLayout {
-        self.text.layout()
+    /// Shapes the part that holds byte `offset` of the drawn text wherever
+    /// it is.
+    pub fn keeping(mut self, offset: usize) -> Self {
+        self.keep = Some(offset);
+        self
+    }
+
+    /// Where byte `offset` of the drawn text is laid out, as wide as a
+    /// caret, once the text is laid out.
+    pub fn line(&self, offset: usize) -> Option<Bounds<Pixels>> {
+        let chunk = self
+            .chunks
+            .iter()
+            .rev()
+            .find(|chunk| chunk.start <= offset)
+            .filter(|chunk| chunk.shaped)?;
+        let layout = chunk.styled.layout();
+        let position = layout.position_for_index(offset - chunk.start)?;
+        Some(Bounds::new(position, size(px(1.), layout.line_height())))
     }
 }
 
@@ -472,11 +601,11 @@ impl IntoElement for SoftText {
 }
 
 impl Element for SoftText {
-    type RequestLayoutState = <SelectableText as Element>::RequestLayoutState;
-    type PrepaintState = <SelectableText as Element>::PrepaintState;
+    type RequestLayoutState = TextSelectionHandle;
+    type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
-        self.text.id()
+        Some(self.id.clone())
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -486,44 +615,201 @@ impl Element for SoftText {
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
+        _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        self.text.request_layout(id, inspector, window, cx)
+        let seen = window.with_element_state(
+            id.expect("SoftText has an id"),
+            |seen: Option<Rc<RefCell<Seen>>>, _| {
+                let seen = seen.unwrap_or_default();
+                (seen.clone(), seen)
+            },
+        );
+        let handle = self.handle.clone().unwrap_or_else(|| {
+            seen.borrow_mut()
+                .handle
+                .get_or_insert_with(|| TextSelectionHandle::new(self.source.to_string(), cx))
+                .clone()
+        });
+        // Where the screen was in the text as last drawn, a screen's height
+        // more each way for scrolling, unless all of it is shaped: while the
+        // selection holds any of it, or before its rows are its plan's.
+        let line = window.line_height();
+        let selected = handle.snapshot(cx).is_some() || handle.has_local_selection(cx);
+        let sight = seen
+            .borrow()
+            .last
+            .filter(|_| self.plan.fixed && !selected)
+            .map(|(bounds, mask)| {
+                let margin = mask.size.height;
+                let top = mask.top() - bounds.top() - margin;
+                top..top + mask.size.height + margin * 2.
+            });
+        self.seen = Some(seen);
+        // A text broken to its width draws its rows as they are.
+        let style = self.plan.fixed.then(|| TextStyleRefinement {
+            white_space: Some(WhiteSpace::Nowrap),
+            ..TextStyleRefinement::default()
+        });
+        let mut children = Vec::with_capacity(self.chunks.len());
+        let mut y = px(0.);
+        for chunk in &mut self.chunks {
+            let height = line * chunk.lines as f32;
+            let end = chunk.start + chunk.text.len();
+            let kept = self
+                .keep
+                .is_some_and(|keep| chunk.start <= keep && keep <= end);
+            chunk.shaped = match &sight {
+                None => true,
+                Some(sight) => kept || (y < sight.end && y + height > sight.start),
+            };
+            y += height;
+            let layout = if chunk.shaped {
+                window
+                    .with_text_style(style.clone(), |window| {
+                        chunk.styled.request_layout(None, None, window, cx)
+                    })
+                    .0
+            } else {
+                // As tall as its lines, unshaped.
+                let style = Style {
+                    size: Size {
+                        width: Length::Auto,
+                        height: height.into(),
+                    },
+                    ..Style::default()
+                };
+                window.request_layout(style, [], cx)
+            };
+            chunk.layout = Some(layout);
+            children.push(layout);
+        }
+        let style = Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..Style::default()
+        };
+        (window.request_layout(style, children, cx), handle)
     }
 
     fn prepaint(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        state: &mut Self::RequestLayoutState,
+        handle: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        self.text.prepaint(id, inspector, bounds, state, window, cx)
+        for chunk in &mut self.chunks {
+            let Some(layout) = chunk.layout else {
+                continue;
+            };
+            let at = window.layout_bounds(layout);
+            if chunk.shaped {
+                chunk.styled.prepaint(None, None, at, &mut (), window, cx);
+            }
+            chunk.bounds = Some(at);
+        }
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let text_bounds = self
+            .chunks
+            .iter()
+            .filter(|chunk| chunk.shaped)
+            .filter_map(|chunk| chunk.bounds)
+            .collect();
+        let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
+            .with_text_bounds(text_bounds)
+            .with_rendered_element(handle, window, cx);
+        let registration = match self.position {
+            Some((document, position)) => registration.with_document_position(document, position),
+            None => registration,
+        };
+        handle.register(registration, window, cx);
+        hitbox
     }
 
     fn paint(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector: Option<&InspectorElementId>,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        state: &mut Self::RequestLayoutState,
-        prepaint: &mut Self::PrepaintState,
+        handle: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.text
-            .paint(id, inspector, bounds, state, prepaint, window, cx);
-        let Some((handle, copied)) = &self.copy else {
+        // The parts shaped, in order: all of them while the selection holds
+        // any of the text.
+        let shaped: Vec<usize> = (0..self.chunks.len())
+            .filter(|n| self.chunks[*n].shaped)
+            .collect();
+        let runs: Vec<TextSelectionRun> = shaped
+            .iter()
+            .map(|&n| {
+                let chunk = &self.chunks[n];
+                TextSelectionRun::new(
+                    chunk.text.clone(),
+                    chunk.styled.layout().clone(),
+                    chunk.bounds.unwrap_or(bounds),
+                )
+                .with_document_order(n as u64)
+            })
+            .collect();
+        let before = TextSelection::selected_text(window, cx);
+        let projection = handle.update_runs(&runs, cx);
+        if before != TextSelection::selected_text(window, cx) {
+            window.refresh();
+        }
+        let selected: Vec<(usize, Range<usize>)> = shaped
+            .iter()
+            .zip(projection.ranges())
+            .filter_map(|(n, range)| Some((*n, range.clone()?)))
+            .collect();
+        let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
+        let sight = window.content_mask().bounds;
+        if let Some(seen) = &self.seen {
+            seen.borrow_mut().last = Some((bounds, sight));
+        }
+        let mut unshaped_in_sight = false;
+        for (n, chunk) in self.chunks.iter_mut().enumerate() {
+            let Some(at) = chunk.bounds else {
+                continue;
+            };
+            if !at.intersects(&sight) {
+                continue;
+            }
+            if !chunk.shaped {
+                unshaped_in_sight = true;
+                continue;
+            }
+            if let Some((_, range)) = selected.iter().find(|(part, _)| *part == n) {
+                paint_selection(chunk.styled.layout(), range.clone(), color, window);
+            }
+            chunk
+                .styled
+                .paint(None, None, at, &mut (), &mut (), window, cx);
+        }
+        // (A part that came into sight unshaped, by a jump, is shaped in the
+        // next frame.)
+        if unshaped_in_sight {
+            window.refresh();
+        }
+        let Some(copied) = &self.copied else {
             return;
         };
         // What the selection holds of the drawn text, as the source has it.
-        let run = TextSelectionRun::new(self.drawn.clone(), self.text.layout().clone(), bounds);
-        let projection = handle.update_runs(&[run], cx);
-        let selected = projection.ranges().first().cloned().flatten().map(|range| {
+        let mut drawn: Option<Range<usize>> = None;
+        for (n, range) in &selected {
+            let start = self.chunks[*n].start;
+            let range = start + range.start..start + range.end;
+            drawn = Some(match drawn {
+                Some(held) => held.start.min(range.start)..held.end.max(range.end),
+                None => range,
+            });
+        }
+        let selected = drawn.map(|range| {
             let range = self.plan.source_range(range);
             self.source.get(range).unwrap_or_default().to_string()
         });
@@ -532,6 +818,40 @@ impl Element for SoftText {
             copied.source = self.source.clone();
         }
         copied.selected = selected;
+    }
+}
+
+/// Paints the selection of `range` of the text laid out as `layout`, as
+/// the kit's selectable text paints its own.
+fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
+    let (Some(start), Some(end)) = (
+        layout.position_for_index(range.start),
+        layout.position_for_index(range.end),
+    ) else {
+        return;
+    };
+    let (bounds, line) = (layout.bounds(), layout.line_height());
+    let mut quads = Vec::new();
+    if start.y == end.y {
+        quads.push(Bounds::from_corners(start, point(end.x, end.y + line)));
+    } else {
+        quads.push(Bounds::from_corners(
+            start,
+            point(bounds.right(), start.y + line),
+        ));
+        if end.y > start.y + line {
+            quads.push(Bounds::from_corners(
+                point(bounds.left(), start.y + line),
+                point(bounds.right(), end.y),
+            ));
+        }
+        quads.push(Bounds::from_corners(
+            point(bounds.left(), end.y),
+            point(end.x, end.y + line),
+        ));
+    }
+    for quad in quads {
+        window.paint_quad(fill(quad, color));
     }
 }
 

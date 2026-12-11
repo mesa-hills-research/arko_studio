@@ -697,6 +697,34 @@ fn an_unfolded_2500_line_file() {
         frame(&mut app, window);
         app.run_until_parked();
     }
+    let redraw = |app: &mut ScreenshotApp| -> Vec<Duration> {
+        (0..50)
+            .map(|_| {
+                app.update_window(window, |_, window, _| window.refresh())
+                    .unwrap();
+                frame(app, window)
+            })
+            .collect()
+    };
+    report("redrawing it closed", &redraw(&mut app));
+    let calls: Vec<u64> = feed
+        .subscribe()
+        .0
+        .items
+        .iter()
+        .filter(|item| item.kind == arko::remote::Kind::Call)
+        .map(|item| item.id)
+        .collect();
+    app.update(|cx| {
+        view.update(cx, |view, cx| {
+            for id in calls {
+                view.set_expanded(id, true, cx);
+            }
+        })
+    });
+    app.run_until_parked();
+    frame(&mut app, window);
+    report("redrawing it open, its first lines", &redraw(&mut app));
     app.update(|cx| view.update(cx, |view, cx| view.unfold_every_call(cx)));
     app.run_until_parked();
     let first = frame(&mut app, window);

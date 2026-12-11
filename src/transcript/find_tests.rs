@@ -1453,3 +1453,38 @@ fn many_matches_in_code_keep_the_colours_between_them() {
     assert!(kept.iter().all(|(range, _)| range.start % 2 == 1));
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
+
+/// The find lands on a match far down a long output it unfolds, whose
+/// parts out of sight aren't laid out, and on one far up it, the match's
+/// line on screen each time.
+#[gpui_kit::test]
+fn the_find_lands_far_down_an_unfolded_output(cx: &mut TestAppContext) {
+    let feed = Feed::new("main");
+    feed.user("Run it.", Source::App, Delivery::Turn);
+    feed.turn_started();
+    let output: String = (0..2000)
+        .map(|line| match line {
+            100 => "line 100 needle early\n".to_string(),
+            1900 => "line 1900 needle late\n".to_string(),
+            _ => format!("line {line}\n"),
+        })
+        .collect();
+    command(&feed, "cargo build", &format!("exit code 0\n{output}"));
+    feed.turn_ended("1 s", None);
+    let (window, view) = open_feed(cx, &feed, View::Full, 600.);
+    let build = entry(cx, &view, "cargo build");
+    let landed = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let view = view.read(cx);
+            view.find.as_ref().unwrap().plain_reveal.line.get()
+        })
+    };
+    let on_screen = |line: Bounds<Pixels>| line.top() >= px(0.) && line.bottom() <= px(600.);
+    assert_eq!(find(cx, window, &view, "needle late").total, 1);
+    assert!(cx.read(|cx| view.read(cx).unfolded(build, Place::Output)));
+    let line = landed(cx).expect("the match's line was laid out");
+    assert!(on_screen(line), "{line:?}");
+    assert_eq!(find(cx, window, &view, "needle early").total, 1);
+    let line = landed(cx).expect("the match's line was laid out");
+    assert!(on_screen(line), "{line:?}");
+}

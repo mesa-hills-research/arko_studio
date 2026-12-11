@@ -52,7 +52,7 @@ impl Lines for SelectableText {
 /// (Its offsets are in the text as drawn, with its breaks.)
 impl Lines for super::super::wrap::SoftText {
     fn line(&self, offset: usize) -> Option<Bounds<Pixels>> {
-        line_in(self.layout(), offset)
+        super::super::wrap::SoftText::line(self, offset)
     }
 }
 

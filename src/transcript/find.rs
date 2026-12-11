@@ -1549,10 +1549,16 @@ impl TranscriptView {
             .flatten();
         let soft = self.soft_text(id, entry, place, text, plan.clone(), highlights);
         match current {
-            Some((key, offset, reveal)) => {
-                plain::FoundText::new(soft, key, offset, reveal, self.list.handle())
-                    .into_any_element()
-            }
+            // (The part of the text that holds the match is shaped wherever
+            // it is, for the find to scroll to its line.)
+            Some((key, offset, reveal)) => plain::FoundText::new(
+                soft.keeping(offset),
+                key,
+                offset,
+                reveal,
+                self.list.handle(),
+            )
+            .into_any_element(),
             None => soft.into_any_element(),
         }
     }
