@@ -2833,13 +2833,17 @@ impl TranscriptView {
         }
     }
 
-    /// Whether the fold `fold` shows open in the rows, with its control.
+    /// Whether the fold `fold` shows open in the rows, with its control. A
+    /// call's line that opened only because it cut its words opens no more
+    /// at a width where they fit.
     fn fold_shows(&self, fold: list::Fold) -> bool {
         if !self.fold_open_here(fold) {
             return false;
         }
         self.rows.iter().any(|row| match (fold, row.key) {
-            (list::Fold::Entry(id), RowKey::Call(call)) => call == id,
+            (list::Fold::Entry(id), RowKey::Call(call)) => {
+                call == id && self.call_opens(id, row.rail != model::Rail::No)
+            }
             (list::Fold::Entry(id), RowKey::Thinking(thought)) => thought == id,
             (list::Fold::Entry(id), RowKey::Block { id: entry, .. }) => {
                 entry == id

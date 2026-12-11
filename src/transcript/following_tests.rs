@@ -823,6 +823,55 @@ fn a_thoughts_cap_holds_in_a_view_of_the_other_kind() {
     });
 }
 
+/// A cap holds only while its fold folds at this width. A call that opens
+/// only because its line cuts its words opens no more where the line has
+/// room for them, and the follower catches up with the end.
+#[test]
+fn a_cap_ends_where_its_call_line_fits() {
+    let mut meter = Meter::default();
+    let mut run = Run::with_history(0, ((420., 640.), 1.), 4, &mut meter);
+    run.feed.user("Please w9751", Source::App, Delivery::Turn);
+    run.feed.turn_started();
+    run.reply_of(2);
+    let command = format!("cargo test {} -- --nocapture", run.words(4));
+    let id = call(&run.feed, "main", "shell", &[("command", command.into())]);
+    result(&run.feed, "main", id, "shell", "exit code 0, 1.0 s");
+    run.calm();
+    let item = super::super::tests::item_ids(&run.feed)
+        .into_iter()
+        .rev()
+        .find(|(_, kind)| *kind == arko::remote::Kind::Call)
+        .map(|(id, _)| id)
+        .unwrap();
+    let transcript = run.transcript().unwrap();
+    let opens = |run: &mut Run| {
+        run.cx
+            .update(|cx| transcript.read(cx).call_opens(item, false))
+    };
+    assert!(opens(&mut run), "the line cuts the command");
+    run.with_transcript(|view, cx| view.set_expanded(item, true, cx));
+    run.calm();
+    // (As though it were taller than the screen.)
+    run.cx.update(|cx| {
+        transcript
+            .read(cx)
+            .list
+            .set_cap(Some(Cap::Fold(Fold::Entry(item))))
+    });
+    // (More than a screen at either text size.)
+    run.reply_of(30);
+    assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(item))));
+    assert!(!run.end_shows());
+    // A smaller text size gives the line room for the command.
+    run.cx
+        .update(|cx| prefs::update(cx, |prefs| prefs.appearance.zoom = 0.75));
+    run.calm();
+    assert!(!opens(&mut run), "the line holds the command");
+    assert_eq!(run.cap(), None);
+    assert!(run.end_shows());
+    assert_eq!(run.marker(), None);
+}
+
 /// Row 7: sending a message goes to the end, for a reader too.
 #[test]
 fn sending_a_message_goes_to_the_end() {
