@@ -775,13 +775,36 @@ impl TranscriptView {
         self.model.filter()
     }
 
-    /// The press that held the view ends. One that made the selection there
-    /// is reads, so the selection stays where it is, and after any other a
-    /// follower catches up with the end.
+    /// A press at `at` holds the view, the left button's or a long press,
+    /// one that `selects` by itself or not.
+    fn press(
+        &mut self,
+        at: Point<Pixels>,
+        selects: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.list.press(at, selects, Self::selection(window, cx));
+    }
+
+    /// The press that held the view ends. One that made a selection reads,
+    /// so the selection stays where it is, and after any other a follower
+    /// catches up with the end.
     fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.list.held() && TextSelection::has_selection(window, cx);
-        if self.list.release(selected) {
+        if !self.list.held() {
+            return;
+        }
+        if self.list.release(&Self::selection(window, cx)) {
             cx.notify();
+        }
+    }
+
+    /// The text selected in the window, if any is.
+    fn selection(window: &mut Window, cx: &mut App) -> String {
+        if TextSelection::has_selection(window, cx) {
+            TextSelection::selected_text(window, cx)
+        } else {
+            String::new()
         }
     }
 
@@ -2579,16 +2602,24 @@ impl Render for TranscriptView {
                 .on_action(cx.listener(|this, _: &ScrollToLatest, _, cx| {
                     this.scroll_to_end(cx);
                 }))
-                // A press holds the view until its release, wherever that is.
+                // A press focuses the transcript, and holds the view until its
+                // release, wherever that is.
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
                         if !this.focus_handle.contains_focused(window, cx) {
                             this.focus_handle.focus(window, cx);
                         }
-                        this.list.press(event.position, event.click_count);
                     }),
                 )
+                // (Before what the press selects, which the hold compares
+                // with what is selected at its release.)
+                .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if event.button == MouseButton::Left {
+                        let selects = event.click_count > 1 || event.modifiers.shift;
+                        this.press(event.position, selects, window, cx);
+                    }
+                }))
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
                     if event.pressed_button == Some(MouseButton::Left) {
                         this.list.drag(event.position);
@@ -2646,6 +2677,19 @@ impl Render for TranscriptView {
                     )
                     .absolute()
                     .size_0()
+                })
+                // A finger holds the view as the button does, and a long press
+                // that selects text reads.
+                .child({
+                    let view = cx.entity().downgrade();
+                    canvas(
+                        |bounds, _, _| bounds,
+                        move |_, bounds, window, _| touches(view, bounds, window),
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
                 })
                 .children(
                     ring.map(|ring| div().absolute().inset_0().border_1().border_color(ring)),
@@ -2739,6 +2783,52 @@ impl TranscriptView {
             _ => false,
         })
     }
+}
+
+/// Holds the transcript `view` in `bounds` while a finger is down on it,
+/// from the touch's start until its tap, its pan or its long press ends. A
+/// long press selects by itself.
+fn touches(view: WeakEntity<TranscriptView>, bounds: Bounds<Pixels>, window: &mut Window) {
+    window.on_mouse_event({
+        let view = view.clone();
+        move |event: &TouchDragEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture
+                && event.phase == TouchPhase::Started
+                && bounds.contains(&event.start_position)
+            {
+                let at = event.start_position;
+                view.update(cx, |this, cx| this.press(at, false, window, cx))
+                    .ok();
+            }
+        }
+    });
+    window.on_mouse_event({
+        let view = view.clone();
+        move |event: &LongPressEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            match event.phase {
+                TouchPhase::Started if bounds.contains(&event.start_position) => {
+                    let at = event.start_position;
+                    view.update(cx, |this, cx| this.press(at, true, window, cx))
+                        .ok();
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    view.update(cx, |this, cx| this.release(window, cx)).ok();
+                }
+                _ => {}
+            }
+        }
+    });
+    // (A pan scrolls, and ends with the touch.)
+    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture
+            && matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled)
+        {
+            view.update(cx, |this, cx| this.release(window, cx)).ok();
+        }
+    });
 }
 
 /// The block a view switch kept on the top row (rule 9).

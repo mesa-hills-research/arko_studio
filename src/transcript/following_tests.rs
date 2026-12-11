@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::base::TextSelection;
+use gpui_kit::{TouchEvent, TouchId, TouchPhase};
 
 use super::*;
 use crate::transcript::list::{Cap, Fold, Marker};
@@ -108,6 +109,55 @@ impl Run<'_> {
                     .to_platform_input()
                 };
                 window.dispatch_event(event, cx);
+            })
+            .unwrap();
+    }
+
+    /// The left button down (`true`) or up at `at` with Shift held.
+    fn shift_press(&mut self, at: Point<Pixels>, down: bool) {
+        let modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                let event = if down {
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input()
+                } else {
+                    MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers,
+                        click_count: 1,
+                    }
+                    .to_platform_input()
+                };
+                window.dispatch_event(event, cx);
+            })
+            .unwrap();
+    }
+
+    /// A finger at `at`, in the phase `phase`.
+    fn touch(&mut self, at: Point<Pixels>, phase: TouchPhase) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(
+                    TouchEvent {
+                        id: TouchId(1),
+                        phase,
+                        position: at,
+                        ..TouchEvent::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
             })
             .unwrap();
     }
@@ -375,56 +425,109 @@ fn esc_follows_from_where_the_end_shows() {
     });
 }
 
+/// How a press in the transcript goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Pressed {
+    Click,
+    /// A drag this far to the right, in logical pixels.
+    Drag(f32),
+    Double,
+    Triple,
+    /// A click, then a Shift-click this far to the right.
+    Shift(f32),
+    /// A finger held down until the long press selects a word.
+    Long,
+}
+
 /// Rows 10 and 13: a press holds the view, output goes below the held
 /// lines, and a plain click by a follower goes to the end at its release.
-/// Row 14: a press that selects text, a drag or a double or triple click,
-/// reads, so the selection stays where it is as output comes.
+/// Row 14: a press that makes a selection reads, so the selection stays
+/// where it is as output comes. That is a drag, even one of a few pixels
+/// over one glyph, a double or triple click, a Shift-click and a long
+/// press.
 #[test]
 fn a_press_holds_the_view_and_a_plain_click_catches_up() {
     each_scale(|scale| {
-        for (drag, clicks) in [(false, 1), (true, 1), (false, 2), (false, 3)] {
+        for pressed in [
+            Pressed::Click,
+            Pressed::Drag(40.),
+            Pressed::Drag(5.),
+            Pressed::Double,
+            Pressed::Triple,
+            Pressed::Shift(50.),
+            Pressed::Long,
+        ] {
             let mut meter = Meter::default();
             let mut run = Run::with_history(0, (SIZE, scale), 6, &mut meter);
             run.feed.user("Please w9301", Source::App, Delivery::Turn);
             run.feed.turn_started();
             run.reply_of(1);
             let at = run.on_text();
+            let clicks = match pressed {
+                Pressed::Double => 2,
+                Pressed::Triple => 3,
+                _ => 1,
+            };
             for click in 1..clicks {
                 run.press(at, true, click);
                 run.press(at, false, click);
             }
-            run.press(at, true, clicks);
+            let to = match pressed {
+                Pressed::Drag(by) | Pressed::Shift(by) => point(at.x + px(by), at.y),
+                _ => at,
+            };
+            match pressed {
+                Pressed::Shift(_) => {
+                    run.press(at, true, 1);
+                    run.press(at, false, 1);
+                    run.shift_press(to, true);
+                }
+                Pressed::Long => run.touch(at, TouchPhase::Started),
+                _ => run.press(at, true, clicks),
+            }
             run.calm();
             let held = rows(&run);
             run.reply_of(3);
-            assert!(moved(&held, &rows(&run)).is_empty(), "held, at {scale}");
-            if drag {
-                run.drag_to(point(at.x + px(40.), at.y));
+            assert!(
+                moved(&held, &rows(&run)).is_empty(),
+                "held, at {scale}, {pressed:?}"
+            );
+            match pressed {
+                Pressed::Drag(_) => run.drag_to(to),
+                // (The kit takes a touch held this long for a long press.)
+                Pressed::Long => run.wait(800),
+                _ => {}
             }
-            run.press(at, false, clicks);
+            match pressed {
+                Pressed::Shift(_) => run.shift_press(to, false),
+                Pressed::Long => run.touch(at, TouchPhase::Ended),
+                _ => run.press(to, false, clicks),
+            }
             run.calm();
-            let selects = drag || clicks > 1;
+            let selected = run
+                .cx
+                .update_window(run.window, |_, window, cx| {
+                    TextSelection::selected_text(window, cx)
+                })
+                .unwrap();
+            if pressed != Pressed::Click && pressed != Pressed::Drag(5.) {
+                assert!(!selected.is_empty(), "at {scale}, {pressed:?}");
+            }
+            let selects = !selected.is_empty();
             assert_eq!(
                 run.following(),
                 !selects,
-                "at {scale}, {clicks} clicks, drag {drag}"
+                "at {scale}, {pressed:?}, {selected:?}"
             );
             if selects {
-                let selected = run
-                    .cx
-                    .update_window(run.window, |_, window, cx| {
-                        TextSelection::selected_text(window, cx)
-                    })
-                    .unwrap();
-                assert!(!selected.is_empty(), "at {scale}, {clicks} clicks");
                 assert!(
                     moved(&held, &rows(&run)).is_empty(),
-                    "the selection stays, at {scale}, {clicks} clicks"
+                    "the selection stays, at {scale}, {pressed:?}"
                 );
                 run.reply_of(2);
                 assert!(
                     moved(&held, &rows(&run)).is_empty(),
-                    "the selection stays as output comes, at {scale}, {clicks} clicks"
+                    "the selection stays as output comes, at {scale}, {pressed:?}"
                 );
             } else {
                 assert_eq!(run.blank(), 0, "the click caught up, at {scale}");
@@ -434,6 +537,50 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
             }
         }
     });
+}
+
+/// A drag that selects the same word again, elsewhere, after End followed
+/// with the first selection left standing, reads too.
+#[test]
+fn a_drag_that_selects_the_same_word_again_reads() {
+    let mut meter = Meter::default();
+    let mut run = Run::with_history(0, (SIZE, 1.), 4, &mut meter);
+    run.feed.user("Please w9311", Source::App, Delivery::Turn);
+    run.feed.turn_started();
+    say(&run.feed, "main", "twice\n\ntwice\n\n");
+    run.reply_of(1);
+    let words: Vec<Point<Pixels>> = run
+        .last
+        .as_ref()
+        .unwrap()
+        .lines
+        .iter()
+        .filter(|line| line.text.trim() == "twice")
+        .map(|line| point(px(line.x as f32 + 1.), px(line.row as f32 - 4.)))
+        .collect();
+    assert_eq!(words.len(), 2, "{:?}", run.last.as_ref().unwrap().lines);
+    let select = |run: &mut Run, at: Point<Pixels>| {
+        let to = point(at.x + px(80.), at.y);
+        run.press(at, true, 1);
+        run.drag_to(to);
+        run.press(to, false, 1);
+        run.calm();
+        run.cx
+            .update_window(run.window, |_, window, cx| {
+                TextSelection::selected_text(window, cx)
+            })
+            .unwrap()
+    };
+    let first = select(&mut run, words[0]);
+    assert!(!run.following());
+    let transcript = run.transcript().unwrap();
+    run.cx
+        .update(|cx| transcript.update(cx, |view, cx| view.scroll_to_end(cx)));
+    run.calm();
+    assert!(run.following());
+    let second = select(&mut run, words[1]);
+    assert_eq!(first, second);
+    assert!(!run.following(), "{second:?}");
 }
 
 /// Opening a row while following pushes the lines up to keep the end in

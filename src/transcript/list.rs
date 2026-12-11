@@ -32,8 +32,6 @@ const OVERDRAW: Pixels = px(400.);
 /// The space, in rem, above the first row and below the last.
 pub(super) const PADDING: f32 = 0.5;
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
-/// How far a press may move before it is a drag, which keeps its place.
-const DRAG: Pixels = px(4.);
 
 /// What the transcript keeps of following, the reader's choice, the hold
 /// and the cap.
@@ -129,12 +127,16 @@ impl Opening {
 }
 
 /// A press in the transcript, until its release.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Hold {
     at: Point<Pixels>,
-    dragged: bool,
-    /// The press was the second or third of a double or triple click.
-    repeated: bool,
+    /// The pointer moved while the button was down.
+    moved: bool,
+    /// The press selects by itself: a double or triple click, a Shift-click
+    /// or a long press.
+    selects: bool,
+    /// The text selected as it began.
+    selection: String,
 }
 
 impl Following {
@@ -444,37 +446,43 @@ impl RowList {
         });
     }
 
-    /// The left button went down at `at` in the transcript, the `clicks`th
-    /// press of a click, and the view holds until its release.
-    pub fn press(&self, at: Point<Pixels>, clicks: usize) {
+    /// The left button or a long press went down at `at` in the transcript,
+    /// as a press that `selects` by itself (a double or triple click, a
+    /// Shift-click, a long press) or not, with `selection` the text selected
+    /// then. The view holds until its release.
+    pub fn press(&self, at: Point<Pixels>, selects: bool, selection: String) {
         self.following.borrow_mut().hold = Some(Hold {
             at,
-            dragged: false,
-            repeated: clicks > 1,
+            moved: false,
+            selects,
+            selection,
         });
     }
 
     /// The pointer moved to `at` with the button down.
     pub fn drag(&self, at: Point<Pixels>) {
-        let mut following = self.following.borrow_mut();
-        if let Some(hold) = following.hold.as_mut()
-            && ((at.x - hold.at.x).abs() > DRAG || (at.y - hold.at.y).abs() > DRAG)
+        if let Some(hold) = self.following.borrow_mut().hold.as_mut()
+            && at != hold.at
         {
-            hold.dragged = true;
+            hold.moved = true;
         }
     }
 
-    /// The hold ends, as the button came up or the window lost the focus.
-    /// A press that made the selection there is (`selected`, a drag or a
-    /// double or triple click) reads, so the selection stays where it is.
-    /// After any other press a follower catches up with the end that output
-    /// took off the screen meanwhile. Returns whether the hold ended.
-    pub fn release(&self, selected: bool) -> bool {
+    /// The hold ends, as the button came up, the long press ended or the
+    /// window lost the focus, with `selection` the text selected now. A
+    /// press that made a selection reads, so the selection stays where it
+    /// is: one that moved or selects by itself and leaves text selected, or
+    /// one after which other text is selected. After any other press a
+    /// follower catches up with the end that output took off the screen
+    /// meanwhile. Returns whether the hold ended.
+    pub fn release(&self, selection: &str) -> bool {
         let mut following = self.following.borrow_mut();
         let Some(hold) = following.hold.take() else {
             return false;
         };
-        if selected && (hold.dragged || hold.repeated) {
+        let made = !selection.trim().is_empty()
+            && (hold.moved || hold.selects || selection != hold.selection);
+        if made {
             following.follow = false;
             following.cap = None;
         }
