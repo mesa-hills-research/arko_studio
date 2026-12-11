@@ -52,6 +52,8 @@ struct Hold {
     followed: bool,
     at: Point<Pixels>,
     dragged: bool,
+    /// The press was the second or third of a double or triple click.
+    repeated: bool,
 }
 
 impl Following {
@@ -296,15 +298,16 @@ impl RowList {
         self.state.queue_move(ListMove::KeepTop { ix, by });
     }
 
-    /// The left button went down at `at` in the transcript, and the view
-    /// holds until its release.
-    pub fn press(&self, at: Point<Pixels>) {
+    /// The left button went down at `at` in the transcript, the `clicks`th
+    /// press of a click, and the view holds until its release.
+    pub fn press(&self, at: Point<Pixels>, clicks: usize) {
         let mut following = self.following.borrow_mut();
         let followed = following.followed;
         following.hold = Some(Hold {
             followed,
             at,
             dragged: false,
+            repeated: clicks > 1,
         });
     }
 
@@ -318,20 +321,30 @@ impl RowList {
         }
     }
 
-    /// The hold ends, as the button came up or the window lost the focus. A
+    /// The hold ends, as the button came up or the window lost the focus.
+    /// A press that made the selection there is (`selected`, a drag or a
+    /// double or triple click) reads, so the selection stays where it is. A
     /// plain click by a follower, during which output took the end off the
-    /// screen, goes to the end. A drag stays, so its selection stays in view.
-    /// Returns whether the hold ended.
-    pub fn release(&self) -> bool {
+    /// screen, goes to the end. Returns whether the hold ended.
+    pub fn release(&self, selected: bool) -> bool {
         let hold = self.following.borrow_mut().hold.take();
         let Some(hold) = hold else {
             return false;
         };
+        if selected && (hold.dragged || hold.repeated) {
+            self.following.borrow_mut().follow = false;
+            return true;
+        }
         let catch_up = hold.followed && !hold.dragged && self.is_following() && !self.end_shows();
         if catch_up {
             self.scroll_to_end();
         }
         true
+    }
+
+    /// Whether a press holds the view.
+    pub fn held(&self) -> bool {
+        self.following.borrow().hold.is_some()
     }
 
     /// Whether the end is off the screen (tests).

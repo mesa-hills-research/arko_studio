@@ -10,6 +10,8 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::base::TextSelection;
+
 use super::*;
 use crate::transcript::list::Marker;
 
@@ -82,8 +84,9 @@ impl Run<'_> {
         self.calm();
     }
 
-    /// The left button down (`true`) or up at `at`.
-    fn button(&mut self, at: Point<Pixels>, down: bool) {
+    /// The left button down (`true`) or up at `at`, the `clicks`th press of
+    /// a click.
+    fn press(&mut self, at: Point<Pixels>, down: bool, clicks: usize) {
         self.cx
             .update_window(self.window, |_, window, cx| {
                 let event = if down {
@@ -91,7 +94,7 @@ impl Run<'_> {
                         button: MouseButton::Left,
                         position: at,
                         modifiers: Modifiers::default(),
-                        click_count: 1,
+                        click_count: clicks,
                         first_mouse: false,
                     }
                     .to_platform_input()
@@ -100,7 +103,7 @@ impl Run<'_> {
                         button: MouseButton::Left,
                         position: at,
                         modifiers: Modifiers::default(),
-                        click_count: 1,
+                        click_count: clicks,
                     }
                     .to_platform_input()
                 };
@@ -199,6 +202,11 @@ impl Run<'_> {
                     .render(self.last.as_ref().unwrap())
             );
         }
+    }
+
+    fn end_shows(&mut self) -> bool {
+        let transcript = self.transcript().expect("the transcript shows");
+        self.cx.update(|cx| transcript.read(cx).list.end_shows())
     }
 
     /// The end gets shorter while "Working…" goes, as text comes after a
@@ -321,18 +329,23 @@ fn esc_follows_from_where_the_end_shows() {
 
 /// Rows 10 and 13: a press holds the view, output goes below the held
 /// lines, and a plain click by a follower goes to the end at its release.
-/// Row 14: a drag stays where it is.
+/// Row 14: a press that selects text, a drag or a double or triple click,
+/// reads, so the selection stays where it is as output comes.
 #[test]
 fn a_press_holds_the_view_and_a_plain_click_catches_up() {
     each_scale(|scale| {
-        for drag in [false, true] {
+        for (drag, clicks) in [(false, 1), (true, 1), (false, 2), (false, 3)] {
             let mut meter = Meter::default();
             let mut run = Run::with_history(0, (SIZE, scale), 6, &mut meter);
             run.feed.user("Please w9301", Source::App, Delivery::Turn);
             run.feed.turn_started();
             run.reply_of(1);
             let at = run.on_text();
-            run.button(at, true);
+            for click in 1..clicks {
+                run.press(at, true, click);
+                run.press(at, false, click);
+            }
+            run.press(at, true, clicks);
             run.calm();
             let held = rows(&run);
             run.reply_of(3);
@@ -340,17 +353,36 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
             if drag {
                 run.drag_to(point(at.x + px(40.), at.y));
             }
-            run.button(at, false);
+            run.press(at, false, clicks);
             run.calm();
-            assert!(run.following(), "at {scale}");
-            if drag {
+            let selects = drag || clicks > 1;
+            assert_eq!(
+                run.following(),
+                !selects,
+                "at {scale}, {clicks} clicks, drag {drag}"
+            );
+            if selects {
+                let selected = run
+                    .cx
+                    .update_window(run.window, |_, window, cx| {
+                        TextSelection::selected_text(window, cx)
+                    })
+                    .unwrap();
+                assert!(!selected.is_empty(), "at {scale}, {clicks} clicks");
                 assert!(
                     moved(&held, &rows(&run)).is_empty(),
-                    "a drag stays, at {scale}"
+                    "the selection stays, at {scale}, {clicks} clicks"
+                );
+                run.reply_of(2);
+                assert!(
+                    moved(&held, &rows(&run)).is_empty(),
+                    "the selection stays as output comes, at {scale}, {clicks} clicks"
                 );
             } else {
                 assert_eq!(run.blank(), 0, "the click caught up, at {scale}");
                 assert_eq!(run.marker(), None, "at {scale}");
+                run.reply_of(2);
+                assert!(run.end_shows(), "at {scale}");
             }
         }
     });

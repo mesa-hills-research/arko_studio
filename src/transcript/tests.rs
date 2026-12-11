@@ -608,7 +608,8 @@ fn showing_all_of_a_code_block_at_the_bottom_keeps_its_top(cx: &mut TestAppConte
     .unwrap();
     settle(cx, window);
     assert_eq!(row_top(cx, window, key), Some(before));
-    let _ = view;
+    // (The button keeps its click to itself, and the press ends with it.)
+    assert!(!cx.read(|cx| view.read(cx).list.held()));
 }
 
 #[gpui_kit::test]

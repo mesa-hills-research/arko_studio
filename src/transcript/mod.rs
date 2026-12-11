@@ -672,8 +672,8 @@ impl TranscriptView {
         // A press whose release can't come, as the window loses the focus,
         // ends its hold.
         cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() && this.list.release() {
-                cx.notify();
+            if !window.is_window_active() {
+                this.release(window, cx);
             }
         })
         .detach();
@@ -759,6 +759,15 @@ impl TranscriptView {
 
     pub fn filter(&self) -> &AgentFilter {
         self.model.filter()
+    }
+
+    /// The press that held the view ends. One that made the selection there
+    /// is reads, so the selection stays where it is.
+    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.list.held() && TextSelection::has_selection(window, cx);
+        if self.list.release(selected) {
+            cx.notify();
+        }
     }
 
     /// Scrolls to the latest row and follows the rows from there.
@@ -2525,7 +2534,7 @@ impl Render for TranscriptView {
                         if !this.focus_handle.contains_focused(window, cx) {
                             this.focus_handle.focus(window, cx);
                         }
-                        this.list.press(event.position);
+                        this.list.press(event.position, event.click_count);
                     }),
                 )
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
@@ -2533,21 +2542,16 @@ impl Render for TranscriptView {
                         this.list.drag(event.position);
                     }
                 }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        if this.list.release() {
-                            cx.notify();
-                        }
-                    }),
-                )
+                // (Before the click it ends, which a control in a row may
+                // keep to itself, so the hold never outlasts the press.)
+                .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    if event.button == MouseButton::Left {
+                        this.release(window, cx);
+                    }
+                }))
                 .on_mouse_up_out(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        if this.list.release() {
-                            cx.notify();
-                        }
-                    }),
+                    cx.listener(|this, _, window, cx| this.release(window, cx)),
                 )
                 // The list's width, before its rows draw, where they cut
                 // their lines. Where the rows depend on it, a new width
