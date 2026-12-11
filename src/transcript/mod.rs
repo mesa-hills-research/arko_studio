@@ -2840,8 +2840,8 @@ impl TranscriptView {
     }
 
     /// Whether the fold `fold` shows open in the rows, with its control. A
-    /// call's line that opened only because it cut its words opens no more
-    /// at a width where they fit.
+    /// call's line or a Quiet row that opened only because it cut its words
+    /// opens no more at a width where they fit.
     fn fold_shows(&self, fold: list::Fold) -> bool {
         if !self.fold_open_here(fold) {
             return false;
@@ -2864,7 +2864,9 @@ impl TranscriptView {
                     .is_some_and(|row| row.members.contains(&id))
                     && self.group_open(first)
             }
-            (list::Fold::Group(first), RowKey::Group(group)) => group == first,
+            (list::Fold::Group(first), RowKey::Group(group)) => {
+                group == first && self.group_opens(first)
+            }
             (list::Fold::Count(first), RowKey::Count(count)) => count == first,
             (
                 list::Fold::Code(id, block),

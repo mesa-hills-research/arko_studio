@@ -872,6 +872,46 @@ fn a_cap_ends_where_its_call_line_fits() {
     assert_eq!(run.marker(), None);
 }
 
+/// The same for a Quiet row of one call that opens only because its line
+/// cuts its words.
+#[test]
+fn a_cap_ends_where_its_quiet_row_fits() {
+    let mut meter = Meter::default();
+    let mut run = Run::with_history(1, ((420., 640.), 1.), 4, &mut meter);
+    run.feed.user("Please w9771", Source::App, Delivery::Turn);
+    run.feed.turn_started();
+    run.reply_of(2);
+    let command = format!("cargo test {} -- --nocapture", run.words(4));
+    let id = call(&run.feed, "main", "shell", &[("command", command.into())]);
+    result(&run.feed, "main", id, "shell", "exit code 0, 1.0 s");
+    run.calm();
+    let item = super::super::tests::item_ids(&run.feed)
+        .into_iter()
+        .rev()
+        .find(|(_, kind)| *kind == arko::remote::Kind::Call)
+        .map(|(id, _)| id)
+        .unwrap();
+    let transcript = run.transcript().unwrap();
+    let opens = |run: &mut Run| run.cx.update(|cx| transcript.read(cx).group_opens(item));
+    assert!(opens(&mut run), "the row cuts the command");
+    run.with_transcript(|view, cx| view.set_row_open(item, true, cx));
+    run.calm();
+    run.cx.update(|cx| {
+        transcript
+            .read(cx)
+            .list
+            .set_cap(Some(Cap::Fold(Fold::Group(item))))
+    });
+    run.reply_of(30);
+    assert_eq!(run.cap(), Some(Cap::Fold(Fold::Group(item))));
+    run.cx
+        .update(|cx| prefs::update(cx, |prefs| prefs.appearance.zoom = 0.75));
+    run.calm();
+    assert!(!opens(&mut run), "the row holds the command");
+    assert_eq!(run.cap(), None);
+    assert!(run.end_shows());
+}
+
 /// A worker's view in the workers panel, docked or a sheet over the session,
 /// and back: a follower comes back to the end with what the main agent
 /// wrote meanwhile, and one a fold capped comes back to its cap.
