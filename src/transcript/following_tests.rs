@@ -1066,6 +1066,46 @@ fn the_workers_panels_close_button_closes_it() {
     }
 }
 
+/// The × at the centre of the workers sheet's header, over the transcript's
+/// scrollbar, closes the sheet and leaves the follower following.
+#[test]
+#[ignore = "needs GPUI Kit 0.8.4, whose scrollbar leaves a press on an element above it alone"]
+fn closing_the_workers_sheet_with_its_x_keeps_following() {
+    let mut meter = Meter::default();
+    let mut run = Run::with_history(0, ((800., 640.), 1.), 4, &mut meter);
+    run.feed.user("Please w9781", Source::App, Delivery::Turn);
+    run.feed.turn_started();
+    run.feed
+        .worker("r1", "Fix the parser", arko::remote::WorkerChange::Started);
+    run.reply_of(4);
+    let workspace = run.workspace.clone();
+    run.cx
+        .update_window(run.window, |_, _, cx| {
+            let view = workspace.read(cx).session_view().clone();
+            view.update(cx, |_, cx| {
+                cx.emit(crate::session_view::SessionViewEvent::OpenWorker(
+                    "r1".into(),
+                ))
+            });
+        })
+        .unwrap();
+    run.calm();
+    assert!(run.cx.update(|cx| workspace.read(cx).is_workers_open()));
+    run.reply_of(3);
+    run.wait(300);
+    run.cx
+        .update_window(run.window, |_, window, cx| {
+            window.click("close-workers", cx)
+        })
+        .unwrap();
+    run.wait(300);
+    run.calm();
+    assert!(!run.cx.update(|cx| workspace.read(cx).is_workers_open()));
+    assert!(run.following());
+    assert!(run.end_shows());
+    assert_eq!(run.marker(), None);
+}
+
 /// Row 7: sending a message goes to the end, for a reader too.
 #[test]
 fn sending_a_message_goes_to_the_end() {
