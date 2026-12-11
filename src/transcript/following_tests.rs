@@ -1069,7 +1069,6 @@ fn the_workers_panels_close_button_closes_it() {
 /// The × at the centre of the workers sheet's header, over the transcript's
 /// scrollbar, closes the sheet and leaves the follower following.
 #[test]
-#[ignore = "needs GPUI Kit 0.8.4, whose scrollbar leaves a press on an element above it alone"]
 fn closing_the_workers_sheet_with_its_x_keeps_following() {
     let mut meter = Meter::default();
     let mut run = Run::with_history(0, ((800., 640.), 1.), 4, &mut meter);
@@ -1602,14 +1601,6 @@ impl Run<'_> {
             }
             Act::Worker => {
                 let workspace = self.workspace.clone();
-                // (Where the panel is a sheet, the worker's view test plays
-                // it.)
-                if !self
-                    .cx
-                    .update(|cx| workspace.read(cx).width_class().docks_panel())
-                {
-                    return false;
-                }
                 self.cx
                     .update_window(self.window, |_, _, cx| {
                         let view = workspace.read(cx).session_view().clone();
@@ -1642,29 +1633,14 @@ impl Run<'_> {
         true
     }
 
-    /// Closes the workers panel: docked with the × in its header, and a sheet
-    /// over the session with Escape.
+    /// Closes the workers panel with the × in its header, docked or a sheet.
     fn close_workers(&mut self) {
-        let workspace = self.workspace.clone();
-        let docked = self
-            .cx
-            .update(|cx| workspace.read(cx).width_class().docks_panel());
         self.wait(300);
-        if docked {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.click("close-workers", cx)
-                })
-                .unwrap();
-        } else {
-            // (Escape, once back to the list and once to close the sheet.)
-            for _ in 0..2 {
-                self.cx
-                    .update_window(self.window, |_, window, cx| window.press("escape", cx))
-                    .unwrap();
-                self.calm();
-            }
-        }
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.click("close-workers", cx)
+            })
+            .unwrap();
         self.wait(300);
         self.calm();
     }
