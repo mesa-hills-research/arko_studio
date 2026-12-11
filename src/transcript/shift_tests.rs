@@ -744,8 +744,11 @@ struct Shot {
     followed: bool,
     /// A fold the follower opened caps the view.
     capped: bool,
-    /// The end shows, with no device pixel row of it below the bottom edge.
-    end_shows: bool,
+    /// How far the end is below the bottom edge, in device pixels, and
+    /// above it, below zero, by the blank's height.
+    below: i32,
+    /// The rows' heights as measured, all told, in device pixels.
+    content: i32,
     /// Blank space below the end, in device pixels.
     blank: i32,
     /// The transcript's start shows at its top.
@@ -1048,7 +1051,8 @@ impl<'m> Run<'m> {
                 following: true,
                 followed: true,
                 capped: false,
-                end_shows: true,
+                below: 0,
+                content: 0,
                 blank: 0,
                 start: true,
                 end: i32::MAX,
@@ -1119,7 +1123,11 @@ impl<'m> Run<'m> {
                 following: view.is_following(cx),
                 followed: view.list.followed(),
                 capped: view.list.cap().is_some(),
-                end_shows: view.list.end_shows(),
+                below: device(view.list.below()),
+                content: (0..view.rows.len())
+                    .filter_map(|ix| view.list.height(ix))
+                    .map(device)
+                    .sum(),
                 blank,
                 start,
                 end,
@@ -1193,16 +1201,34 @@ impl<'m> Run<'m> {
                 .add(moved.room);
         }
         let mut px = moved.px;
-        // An end in sight that got shorter, followed or with a fold closed,
-        // stays on the bottom edge while rows are hidden above, and the lines
-        // come down with it.
-        if px > 0 && last.end_shows && shot.end_shows && shot.blank == 0 && !shot.start {
-            self.meter
-                .allowed
-                .entry((Allowed::EndShorter, step, self.view))
-                .or_default()
-                .add(px);
-            px = 0;
+        // An end that got shorter, followed or with a fold closed, comes to
+        // the bottom edge while rows are hidden above, and the lines come
+        // down with it, all by what the rows lost and the end was below the
+        // bottom edge.
+        if px > 0 && shot.below.abs() <= 1 && !shot.start {
+            let lost = last.content - shot.content - last.below;
+            let (was, now) = (ids(&last.lines), ids(&shot.lines));
+            // (Lines below what changed go with the end.)
+            let change = changed_from(&last.lines, &shot.lines);
+            let down: Vec<i32> = was
+                .iter()
+                .filter(|(_, from)| {
+                    let row = last.lines[**from].row;
+                    row < change && below.is_none_or(|below| row <= below)
+                })
+                .filter_map(|(id, from)| {
+                    let by = shot.lines[*now.get(id)?].row - last.lines[*from].row;
+                    (by > 0).then_some(by)
+                })
+                .collect();
+            if down.iter().all(|by| (by - lost).abs() <= 1) {
+                self.meter
+                    .allowed
+                    .entry((Allowed::EndShorter, step, self.view))
+                    .or_default()
+                    .add(px);
+                px = 0;
+            }
         }
         // A line whose text stays keeps its column.
         let side = moved.side;
@@ -2090,6 +2116,43 @@ fn no_line_moves_down_as_an_agent_works() {
         "\n{table}\n{}",
         meter.examples()
     );
+}
+
+/// The meter counts a line that jumps down while the end stays on the
+/// bottom edge and nothing got shorter, and lets the lines come down by what
+/// the end lost.
+#[test]
+fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
+    let mut meter = Meter::default();
+    {
+        let mut run = Run::with_history(0, ((900., 640.), 1.), 4, &mut meter);
+        run.feed.user("Please w9991", Source::App, Delivery::Turn);
+        run.feed.turn_started();
+        let text = format!("{}\n\n{}", run.some(30, 5), run.some(30, 5));
+        say(&run.feed, "main", &text);
+        run.frames(Step::ReplyGrows);
+        let last = run.last.clone().unwrap();
+        assert!(
+            last.followed && last.below == 0,
+            "the end on the bottom edge"
+        );
+        let (id, at) = ids(&last.lines)
+            .into_iter()
+            .min_by_key(|(_, at)| (*at as i32 - last.lines.len() as i32 / 2).abs())
+            .unwrap();
+        let mut shot = last.clone();
+        shot.lines[at].row += 5;
+        run.measure(Step::ReplyGrows, &shot, None);
+        assert_eq!(run.meter.shifted(), 1, "{id} went down 5 device px");
+        // Every line down by what the rows lost is the end getting shorter.
+        let mut shot = last.clone();
+        for line in &mut shot.lines {
+            line.row += 5;
+        }
+        shot.content -= 5;
+        run.measure(Step::ReplyGrows, &shot, None);
+        assert_eq!(run.meter.shifted(), 1);
+    }
 }
 
 /// A session's window for the answer panel's tests, `size` logical pixels,
