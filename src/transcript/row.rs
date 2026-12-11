@@ -2886,9 +2886,7 @@ impl TranscriptView {
                     .child(
                         canvas(
                             move |bounds, _, _| {
-                                doors
-                                    .borrow_mut()
-                                    .insert((id, place), (frame, bounds.top()));
+                                doors.borrow_mut().insert((id, place), (frame, bounds));
                             },
                             |_, _, _, _| {},
                         )

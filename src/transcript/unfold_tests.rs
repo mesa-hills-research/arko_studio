@@ -23,16 +23,18 @@ fn opened_in(
     lines: usize,
     height: f32,
 ) -> (AnyWindowHandle, Entity<TranscriptView>, u64) {
-    opened_ending(cx, lines, height, true)
+    opened_ending(cx, lines, height, true, false)
 }
 
 /// A command whose output has `lines` lines, open in a window `height` px
-/// tall, and the turn's end below it where `ended` says.
+/// tall, and the turn's end below it where `ended` says, after a reply
+/// longer than the screen where `more` says.
 fn opened_ending(
     cx: &mut TestAppContext,
     lines: usize,
     height: f32,
     ended: bool,
+    more: bool,
 ) -> (AnyWindowHandle, Entity<TranscriptView>, u64) {
     start(cx);
     let feed = Feed::new("main");
@@ -44,6 +46,9 @@ fn opened_ending(
         .chain((1..=lines).map(|n| format!("line {n}\n")))
         .collect();
     result(&feed, "main", id, "shell", &output);
+    if more {
+        feed.reply(&"More below.\n\n".repeat(40));
+    }
     if ended {
         feed.turn_ended("1 s", None);
     }
@@ -200,7 +205,7 @@ fn a_followers_door_keeps_its_place_and_the_end(cx: &mut TestAppContext) {
 /// too, by the height its row is estimated to grow by.
 #[gpui_kit::test]
 fn a_door_at_the_end_keeps_its_place(cx: &mut TestAppContext) {
-    let (window, view, id) = opened_ending(cx, 100, 600., false);
+    let (window, view, id) = opened_ending(cx, 100, 600., false, false);
     // (The row's end, and the row under it, just below the bottom edge.)
     view.update(cx, |view, cx| {
         let ix = view
@@ -226,6 +231,40 @@ fn a_door_at_the_end_keeps_its_place(cx: &mut TestAppContext) {
         let now = door_top(cx, window, id);
         assert!((now - door).abs() <= 1., "{now} {door}");
     }
+}
+
+/// A door whose top is above the screen, clicked where it shows, keeps its
+/// place too.
+#[gpui_kit::test]
+fn a_door_cut_at_the_top_keeps_its_place(cx: &mut TestAppContext) {
+    let (window, view, id) = opened_ending(cx, 100, 600., true, true);
+    to_door(cx, window, &view, id);
+    let door = cx
+        .update_window(window, |_, window, _| {
+            window.find(("all-output", id)).bounds()
+        })
+        .unwrap();
+    let viewport = cx.read(|cx| view.read(cx).list.viewport_bounds());
+    view.update(cx, |view, cx| {
+        view.list
+            .scroll_by(door.top() - viewport.top() + gpui_kit::px(4.));
+        cx.notify();
+    });
+    settle(cx, window);
+    let door = cx
+        .update_window(window, |_, window, _| {
+            window.find(("all-output", id)).bounds()
+        })
+        .unwrap();
+    assert!(door.top() < viewport.top() && door.bottom() > viewport.top());
+    cx.update_window(window, |_, window, cx| {
+        let at = gpui_kit::point(gpui_kit::px(10.), door.size.height - gpui_kit::px(2.));
+        window.click_at(("all-output", id), at, cx)
+    })
+    .unwrap();
+    settle(cx, window);
+    assert!(cx.read(|cx| view.read(cx).unfolded(id, Place::Output)));
+    assert_eq!(door_top(cx, window, id), f32::from(door.top()));
 }
 
 /// 2,500 lines unfold in place.

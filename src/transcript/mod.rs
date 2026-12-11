@@ -430,8 +430,8 @@ impl ImageCopies {
 }
 
 /// Where each door to a call's long text was last painted, by entry and
-/// part: the render that drew it, and its top in the window.
-type Doors = Rc<RefCell<HashMap<(u64, find::Place), (usize, Pixels)>>>;
+/// part: the render that drew it, and its bounds in the window.
+type Doors = Rc<RefCell<HashMap<(u64, find::Place), (usize, Bounds<Pixels>)>>>;
 
 /// A session's transcript (the main agent's, or a worker's).
 pub struct TranscriptView {
@@ -565,9 +565,9 @@ pub struct TranscriptView {
     /// window, by entry and block, which a follower's view keeps no higher
     /// than the top edge as it opens.
     code_controls: Rc<RefCell<HashMap<(u64, usize), Pixels>>>,
-    /// Where each door to a call's long text was last painted, its top in
-    /// the window, by entry and part, with the render that drew it. A door
-    /// keeps its place as it opens and closes.
+    /// Where each door to a call's long text was last painted, its bounds
+    /// in the window, by entry and part, with the render that drew it. A
+    /// door keeps its place as it opens and closes.
     doors: Doors,
     /// The thoughts open by default that the rows show as their line,
     /// since it holds all of each.
@@ -2347,8 +2347,10 @@ impl TranscriptView {
             .doors
             .borrow()
             .get(&(id, place))
-            .is_some_and(|&(frame, top)| {
-                frame == self.renders && top >= viewport.top() && top < viewport.bottom()
+            .is_some_and(|&(frame, door)| {
+                frame == self.renders
+                    && door.bottom() > viewport.top()
+                    && door.top() < viewport.bottom()
             });
         let height = |this: &Self, cx: &App| {
             let (Some(ix), Some(metrics)) = (ix, this.metrics.as_ref()) else {
