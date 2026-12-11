@@ -1241,11 +1241,14 @@ impl<'m> Run<'m> {
         }
         let mut px = moved.px;
         // An end that got shorter, followed or with a fold the reader
-        // closed, comes to the bottom edge while rows are hidden above, and
-        // the lines above what changed come down with it, every one of them
-        // by what the rows lost and the end was below the bottom edge.
-        if px > 0 && shot.below.abs() <= 1 && !shot.start && (following || self.closing) {
-            let lost = shot.lost_since(last) - last.below;
+        // closed, comes to the bottom edge while rows are hidden above, or
+        // the start to the top edge where all of it fits, and the lines above
+        // what changed come down with it, every one of them by what the rows
+        // lost and the end was below the bottom edge.
+        if px > 0 && (shot.below.abs() <= 1 || shot.start) && (following || self.closing) {
+            // (Where all of it fits now, its start on the top edge, by what
+            // it lost less the blank below the end.)
+            let lost = shot.lost_since(last) - last.below + shot.below.min(0);
             let (was, now) = (ids(&last.lines), ids(&shot.lines));
             // (Lines below the first that went or says something else go
             // with the end. Lines that come at the top are the view's.)
@@ -2237,13 +2240,29 @@ fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
         lose(&mut shot, 5.);
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 2);
+        // Where all of it fits now, every line down by what the rows lost
+        // less the blank below the end is the start coming to the top edge.
+        let mut shot = last.clone();
+        for line in &mut shot.lines {
+            line.row += 30;
+        }
+        lose(&mut shot, 48.);
+        (shot.start, shot.below) = (true, -18);
+        run.measure(Step::ReplyGrows, &shot, None);
+        assert_eq!(run.meter.shifted(), 2);
+        // Down by all the rows lost isn't, then.
+        for line in &mut shot.lines {
+            line.row += 18;
+        }
+        run.measure(Step::ReplyGrows, &shot, None);
+        assert_eq!(run.meter.shifted(), 3);
         // Nor, reading, a line that jumps up.
         run.last.as_mut().unwrap().following = false;
         let mut shot = last.clone();
         shot.following = false;
         shot.lines[at].row -= 5;
         run.measure(Step::ReplyGrows, &shot, None);
-        assert_eq!(run.meter.shifted(), 3);
+        assert_eq!(run.meter.shifted(), 4);
     }
 }
 
