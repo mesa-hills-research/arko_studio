@@ -8,6 +8,7 @@
 //! view keeps the reader's block, and the marker counts the lines below the
 //! bottom edge the reader hasn't seen.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use gpui_kit::base::TextSelection;
@@ -17,6 +18,13 @@ use super::*;
 use crate::transcript::list::{Cap, Fold, Marker};
 
 const SIZE: (f32, f32) = (900., 640.);
+
+thread_local! {
+    /// Whether each frame drawn is checked as the reader at random checks
+    /// it, and what the reader did up to it.
+    static CHECKED: Cell<bool> = const { Cell::new(false) };
+    static FRAME: RefCell<String> = const { RefCell::new(String::new()) };
+}
 
 /// Each tracked line of the last frame, by its id, with its device row.
 fn rows(run: &Run) -> HashMap<String, i32> {
@@ -49,9 +57,44 @@ impl Run<'_> {
                 .as_ref()
                 .is_some_and(|last| last.lines == shot.lines);
             self.last = Some(shot);
+            if CHECKED.with(Cell::get) {
+                self.check_frame();
+            }
             if same {
                 break;
             }
+        }
+    }
+
+    /// Checks the frame just drawn as the reader at random does: a follower
+    /// that nothing holds or caps has the end on the bottom edge, or all of
+    /// the transcript on the screen, with no marker, and a cap stands only
+    /// on a fold that's open, with the end off the screen.
+    fn check_frame(&mut self) {
+        let at = FRAME.with(|frame| frame.borrow().clone());
+        if self.held() {
+            return;
+        }
+        match self.cap() {
+            Some(cap) => {
+                assert!(self.following(), "{at}: a reader is capped");
+                assert!(
+                    self.cap_open(),
+                    "{at}: {cap:?} stands on a fold that closed"
+                );
+                assert!(!self.end_shows(), "{at}: {cap:?} with the end in sight");
+            }
+            None if self.following() => {
+                let (shows, blank) = (self.end_shows(), self.blank());
+                let last = self.last.clone().unwrap();
+                assert!(
+                    shows && (blank <= 1 || last.start),
+                    "{at}: a follower left behind, blank {blank}\n{}",
+                    last.render(&last)
+                );
+                assert_eq!(self.marker(), None, "{at}");
+            }
+            None => {}
         }
     }
 
@@ -960,16 +1003,19 @@ fn a_follower_comes_back_from_a_workers_view() {
                 .cloned()
         });
         assert_eq!(open.as_deref(), Some("r1"), "at {width}");
+        assert!(
+            run.cx.update(|cx| workspace.read(cx).is_workers_open()),
+            "at {width}: the panel shows"
+        );
         // The main agent writes on, and the worker too.
         run.reply_of(3);
         say(&run.feed, "r1", "Found it.");
         run.calm();
-        run.cx
-            .update_window(run.window, |_, window, cx| {
-                window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
-            })
-            .unwrap();
-        run.calm();
+        run.close_workers();
+        assert!(
+            !run.cx.update(|cx| workspace.read(cx).is_workers_open()),
+            "at {width}: the panel closed"
+        );
         match tall {
             Some(tall) => {
                 assert_eq!(run.cap(), Some(Cap::Fold(Fold::Entry(tall))), "at {width}");
@@ -1372,7 +1418,8 @@ impl Run<'_> {
         }
     }
 
-    fn play(&mut self, act: Act) {
+    /// Plays `act`, and returns whether there was what it acts on.
+    fn play(&mut self, act: Act) -> bool {
         match act {
             Act::Reply => self.reply_of(1),
             Act::Command(lines) => {
@@ -1395,7 +1442,7 @@ impl Run<'_> {
             }
             Act::Click | Act::Drag | Act::DoubleClick => {
                 if self.last.as_ref().is_none_or(|last| last.lines.is_empty()) {
-                    return;
+                    return false;
                 }
                 let at = self.on_text();
                 if act == Act::DoubleClick {
@@ -1417,29 +1464,58 @@ impl Run<'_> {
             }
             Act::Toggle(nth) => {
                 let folds = self.folds();
-                let found = folds
+                let found: Vec<_> = folds
                     .into_iter()
                     .filter_map(|(_, id)| self.toggle_at(&id).map(|at| (id, at)))
-                    .nth(nth);
-                if let Some((_, at)) = found {
-                    self.click(at);
-                    self.calm();
-                }
+                    .collect();
+                let Some((_, at)) = found.get(nth % found.len().max(1)).cloned() else {
+                    return false;
+                };
+                self.click(at);
+                self.calm();
             }
             Act::Door => {
-                let doors: Vec<u64> = super::super::tests::item_ids(&self.feed)
+                // (The newest call with a door, opened where it's closed, as
+                // the keyboard opens it.)
+                let calls: Vec<u64> = super::super::tests::item_ids(&self.feed)
                     .into_iter()
                     .filter(|(_, kind)| *kind == arko::remote::Kind::Call)
                     .map(|(id, _)| id)
                     .collect();
-                let found = doors
-                    .into_iter()
-                    .rev()
-                    .find_map(|id| self.toggle_at(&ElementId::from(("all-output", id))));
-                if let Some(at) = found {
-                    self.click(at);
+                let transcript = self.transcript().unwrap();
+                let door = calls.into_iter().rev().find(|&id| {
+                    self.cx.update(|cx| {
+                        let view = transcript.read(cx);
+                        view.model.entry(id).is_some_and(|entry| {
+                            super::super::row::shown_output(entry, true)
+                                .is_some_and(|text| super::super::row::preview(&text).1)
+                        })
+                    })
+                });
+                let Some(id) = door else {
+                    return false;
+                };
+                self.with_transcript(|view, cx| view.set_expanded(id, true, cx));
+                self.calm();
+                let door = ElementId::from(("all-output", id));
+                if self.toggle_at(&door).is_none() {
+                    // (The reader scrolls to it.)
+                    self.with_transcript(|view, cx| {
+                        if let Some(ix) =
+                            view.rows.iter().position(|row| row.key == RowKey::Call(id))
+                            && let Some(height) = view.list.height(ix)
+                        {
+                            view.list.read_at(ix, (height - px(200.)).max(px(0.)));
+                            cx.notify();
+                        }
+                    });
                     self.calm();
                 }
+                let Some(at) = self.toggle_at(&door) else {
+                    return false;
+                };
+                self.click(at);
+                self.calm();
             }
             Act::Views => {
                 for view in [View::Messages, View::Quiet, View::Full] {
@@ -1448,28 +1524,7 @@ impl Run<'_> {
                     self.calm();
                 }
             }
-            Act::Worker => {
-                let workspace = self.workspace.clone();
-                self.cx
-                    .update_window(self.window, |_, _, cx| {
-                        let view = workspace.read(cx).session_view().clone();
-                        view.update(cx, |_, cx| {
-                            cx.emit(crate::session_view::SessionViewEvent::OpenWorker(
-                                "r1".into(),
-                            ))
-                        });
-                    })
-                    .unwrap();
-                self.calm();
-                say(&self.feed, "r1", "Still reading.");
-                self.reply_of(1);
-                self.cx
-                    .update_window(self.window, |_, window, cx| {
-                        window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
-                    })
-                    .unwrap();
-                self.calm();
-            }
+            Act::Worker => return false,
             Act::Zoom => {
                 for zoom in [0.75, 1.] {
                     self.cx
@@ -1478,6 +1533,39 @@ impl Run<'_> {
                 }
             }
         }
+        true
+    }
+
+    /// Closes the workers panel: docked, as its menu item does, and a sheet
+    /// over the session, as Escape does (once back to its list, once to
+    /// close) or a click outside it.
+    fn close_workers(&mut self) {
+        let workspace = self.workspace.clone();
+        let docked = self
+            .cx
+            .update(|cx| workspace.read(cx).width_class().docks_panel());
+        if docked {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
+                })
+                .unwrap();
+            self.calm();
+            return;
+        }
+        for _ in 0..3 {
+            if !self.cx.update(|cx| workspace.read(cx).is_workers_open()) {
+                return;
+            }
+            self.cx
+                .update_window(self.window, |_, window, cx| window.press("escape", cx))
+                .unwrap();
+            self.calm();
+        }
+        // (With the keyboard elsewhere, a click outside it.)
+        let at = point(px(8.), px(self.size.1 / 2.));
+        self.click(at);
+        self.calm();
     }
 
     /// Whether the fold that caps the view is open in its own view.
@@ -1498,20 +1586,22 @@ impl Run<'_> {
 }
 
 /// A reader at random scrolls, clicks, selects, opens and folds rows,
-/// unfolds doors, goes to other views and a worker's and back, and changes
-/// the text size, while the agent writes on. After each step the view is
-/// where the rules say. A follower that nothing holds or caps has the end
-/// on the bottom edge, or the whole transcript on the screen, with no
-/// marker. A cap stands only on a fold that's open, with the end off the
-/// screen. Reading, the lines don't move as output comes. `READER_SEEDS`
-/// plays that many readers, at more pixel ratios.
+/// unfolds doors, goes to other views and back, and changes the text size,
+/// while the agent writes on. Every frame is checked: a follower that
+/// nothing holds or caps has the end on the bottom edge, or all of the
+/// transcript on the screen, with no marker, and a cap stands only on a
+/// fold that's open, with the end off the screen. After each step no press
+/// holds the view, and a reader's lines didn't move as output came.
+/// `READER_SEEDS` plays that many readers. (A worker's view and back has a
+/// test of its own.)
 #[test]
 fn a_reader_at_random_ends_where_the_rules_say() {
     let seeds: u64 = std::env::var("READER_SEEDS")
         .ok()
         .and_then(|seeds| seeds.parse().ok())
         .unwrap_or(6);
-    let mut played = std::collections::BTreeMap::<String, usize>::new();
+    let mut played = std::collections::BTreeMap::<String, (usize, usize)>::new();
+    CHECKED.with(|checked| checked.set(true));
     for seed in 0..seeds {
         let scale = SCALES[seed as usize % SCALES.len()];
         let size = [(900., 640.), (700., 480.), (1300., 900.)][seed as usize % 3];
@@ -1520,47 +1610,33 @@ fn a_reader_at_random_ends_where_the_rules_say() {
         run.rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         run.feed.user("Please w9901", Source::App, Delivery::Turn);
         run.feed.turn_started();
-        run.feed
-            .worker("r1", "Fix the parser", arko::remote::WorkerChange::Started);
         run.reply_of(2);
         let mut log = Vec::new();
         for step in 0..40 {
             let (pick, by) = (run.rng.below(100), run.rng.below(10_000));
             let act = run.act(pick, by);
+            if act == Act::Worker {
+                continue;
+            }
             log.push(act);
-            *played
-                .entry(format!("{act:?}").split('(').next().unwrap().to_string())
-                .or_default() += 1;
+            let at = format!("seed {seed}, step {step}, at {scale} {size:?}: {log:?}");
+            FRAME.with(|frame| *frame.borrow_mut() = at.clone());
             let output = matches!(act, Act::Reply | Act::Command(_));
             let before = rows(&run);
             let reading = !run.following();
-            run.play(act);
-            let at = format!("seed {seed}, step {step}, at {scale} {size:?}: {log:?}");
+            let done = run.play(act);
+            let name = format!("{act:?}").split('(').next().unwrap().to_string();
+            let count = played.entry(name).or_default();
+            count.0 += 1;
+            count.1 += usize::from(done);
             assert!(!run.held(), "{at}: a press holds the view after it");
-            let following = run.following();
-            match run.cap() {
-                Some(cap) => {
-                    assert!(following, "{at}: a reader is capped");
-                    assert!(run.cap_open(), "{at}: {cap:?} stands on a fold that closed");
-                    assert!(!run.end_shows(), "{at}: {cap:?} with the end in sight");
-                }
-                None if following => {
-                    let (shows, blank) = (run.end_shows(), run.blank());
-                    let last = run.last.clone().unwrap();
-                    assert!(
-                        shows && (blank <= 1 || last.start),
-                        "{at}: a follower left behind, blank {blank}\n{}",
-                        last.render(&last)
-                    );
-                    assert_eq!(run.marker(), None, "{at}");
-                }
-                None => {}
-            }
-            if reading && output && !following {
+            run.check_frame();
+            if reading && output && !run.following() {
                 let moved = moved(&before, &rows(&run));
                 assert!(moved.is_empty(), "{at}: a reader's lines moved {moved:?}");
             }
         }
     }
-    eprintln!("the readers at random played {played:?}");
+    CHECKED.with(|checked| checked.set(false));
+    eprintln!("the readers at random tried and did {played:?}");
 }
