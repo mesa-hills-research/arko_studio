@@ -143,6 +143,8 @@ pub enum WorkersPanelEvent {
     Message(SharedString),
     /// Esc in the list: the keyboard goes back to the composer.
     Leave,
+    /// The header's close button: the panel closes, docked or a sheet.
+    Close,
 }
 
 /// What the panel shows of the session: its workers, their times and
@@ -822,7 +824,7 @@ impl WorkersPanel {
                         )
                     }),
             )
-            .child(close_button())
+            .child(close_button(cx))
     }
 
     fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1212,7 +1214,7 @@ impl WorkersPanel {
                                 .text_sm()
                                 .font_medium(),
                         ),
-                    close_button().trim_to_ink(),
+                    close_button(cx).trim_to_ink(),
                 )
                 .flex_none()
                 .h_10()
@@ -1359,8 +1361,9 @@ fn close_inset(window: &Window, cx: &mut App) -> Pixels {
             .map_or(Pixels::ZERO, |ink| ink.right)
 }
 
-/// The close button of the panel's headers.
-fn close_button() -> Button {
+/// The close button of the panel's headers. The panel asks to close, as a
+/// sheet isn't in the window's way to the workspace.
+fn close_button(cx: &mut Context<WorkersPanel>) -> Button {
     Button::new("close-workers")
         .ghost()
         .xsmall()
@@ -1368,7 +1371,7 @@ fn close_button() -> Button {
         .icon(IconName::Close)
         .tooltip_with_action("Close", &menus::ToggleWorkersPanel, None)
         .accessibility_label("Close workers")
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(menus::ToggleWorkersPanel), cx))
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(WorkersPanelEvent::Close)))
 }
 
 /// A row of the list: a frame that shows the keyboard's place and the

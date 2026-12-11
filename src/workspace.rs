@@ -792,6 +792,11 @@ impl Workspace {
                 }
                 self.focus_composer(window, cx);
             }
+            WorkersPanelEvent::Close => {
+                if self.is_workers_open() {
+                    self.toggle_workers(&menus::ToggleWorkersPanel, window, cx);
+                }
+            }
         }
     }
 

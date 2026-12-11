@@ -1030,6 +1030,42 @@ fn a_follower_comes_back_from_a_workers_view() {
     }
 }
 
+/// The × in the workers panel's header closes it, docked and as a sheet over
+/// the session.
+#[test]
+fn the_workers_panels_close_button_closes_it() {
+    for width in [1400., 800.] {
+        let mut meter = Meter::default();
+        let mut run = Run::with_history(0, ((width, 640.), 1.), 2, &mut meter);
+        run.feed
+            .worker("r1", "Fix the parser", arko::remote::WorkerChange::Started);
+        run.calm();
+        let workspace = run.workspace.clone();
+        run.cx
+            .update_window(run.window, |_, _, cx| {
+                let view = workspace.read(cx).session_view().clone();
+                view.update(cx, |_, cx| {
+                    cx.emit(crate::session_view::SessionViewEvent::OpenWorker(
+                        "r1".into(),
+                    ))
+                });
+            })
+            .unwrap();
+        run.calm();
+        let open = |run: &mut Run| run.cx.update(|cx| workspace.read(cx).is_workers_open());
+        assert!(open(&mut run), "at {width}");
+        run.wait(300);
+        run.cx
+            .update_window(run.window, |_, window, cx| {
+                window.click("close-workers", cx)
+            })
+            .unwrap();
+        run.wait(300);
+        run.calm();
+        assert!(!open(&mut run), "at {width}");
+    }
+}
+
 /// Row 7: sending a message goes to the end, for a reader too.
 #[test]
 fn sending_a_message_goes_to_the_end() {
@@ -1524,7 +1560,37 @@ impl Run<'_> {
                     self.calm();
                 }
             }
-            Act::Worker => return false,
+            Act::Worker => {
+                let workspace = self.workspace.clone();
+                // (Where the panel is a sheet, the worker's view test plays
+                // it.)
+                if !self
+                    .cx
+                    .update(|cx| workspace.read(cx).width_class().docks_panel())
+                {
+                    return false;
+                }
+                self.cx
+                    .update_window(self.window, |_, _, cx| {
+                        let view = workspace.read(cx).session_view().clone();
+                        view.update(cx, |_, cx| {
+                            cx.emit(crate::session_view::SessionViewEvent::OpenWorker(
+                                "r1".into(),
+                            ))
+                        });
+                    })
+                    .unwrap();
+                self.calm();
+                let open = |run: &mut Self| {
+                    let workspace = run.workspace.clone();
+                    run.cx.update(|cx| workspace.read(cx).is_workers_open())
+                };
+                assert!(open(self), "the workers panel shows");
+                say(&self.feed, "r1", "Still reading.");
+                self.reply_of(1);
+                self.close_workers();
+                assert!(!open(self), "the workers panel closed");
+            }
             Act::Zoom => {
                 for zoom in [0.75, 1.] {
                     self.cx
@@ -1536,35 +1602,30 @@ impl Run<'_> {
         true
     }
 
-    /// Closes the workers panel: docked, as its menu item does, and a sheet
-    /// over the session, as Escape does (once back to its list, once to
-    /// close) or a click outside it.
+    /// Closes the workers panel: docked with the × in its header, and a sheet
+    /// over the session with Escape.
     fn close_workers(&mut self) {
         let workspace = self.workspace.clone();
         let docked = self
             .cx
             .update(|cx| workspace.read(cx).width_class().docks_panel());
+        self.wait(300);
         if docked {
             self.cx
                 .update_window(self.window, |_, window, cx| {
-                    window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
+                    window.click("close-workers", cx)
                 })
                 .unwrap();
-            self.calm();
-            return;
-        }
-        for _ in 0..3 {
-            if !self.cx.update(|cx| workspace.read(cx).is_workers_open()) {
-                return;
+        } else {
+            // (Escape, once back to the list and once to close the sheet.)
+            for _ in 0..2 {
+                self.cx
+                    .update_window(self.window, |_, window, cx| window.press("escape", cx))
+                    .unwrap();
+                self.calm();
             }
-            self.cx
-                .update_window(self.window, |_, window, cx| window.press("escape", cx))
-                .unwrap();
-            self.calm();
         }
-        // (With the keyboard elsewhere, a click outside it.)
-        let at = point(px(8.), px(self.size.1 / 2.));
-        self.click(at);
+        self.wait(300);
         self.calm();
     }
 
@@ -1586,14 +1647,13 @@ impl Run<'_> {
 }
 
 /// A reader at random scrolls, clicks, selects, opens and folds rows,
-/// unfolds doors, goes to other views and back, and changes the text size,
-/// while the agent writes on. Every frame is checked: a follower that
+/// unfolds doors, goes to other views and a worker's and back, and changes
+/// the text size, while the agent writes on. Every frame is checked: a follower that
 /// nothing holds or caps has the end on the bottom edge, or all of the
 /// transcript on the screen, with no marker, and a cap stands only on a
 /// fold that's open, with the end off the screen. After each step no press
 /// holds the view, and a reader's lines didn't move as output came.
-/// `READER_SEEDS` plays that many readers. (A worker's view and back has a
-/// test of its own.)
+/// `READER_SEEDS` plays that many readers.
 #[test]
 fn a_reader_at_random_ends_where_the_rules_say() {
     let seeds: u64 = std::env::var("READER_SEEDS")
@@ -1610,14 +1670,13 @@ fn a_reader_at_random_ends_where_the_rules_say() {
         run.rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         run.feed.user("Please w9901", Source::App, Delivery::Turn);
         run.feed.turn_started();
+        run.feed
+            .worker("r1", "Fix the parser", arko::remote::WorkerChange::Started);
         run.reply_of(2);
         let mut log = Vec::new();
         for step in 0..40 {
             let (pick, by) = (run.rng.below(100), run.rng.below(10_000));
             let act = run.act(pick, by);
-            if act == Act::Worker {
-                continue;
-            }
             log.push(act);
             let at = format!("seed {seed}, step {step}, at {scale} {size:?}: {log:?}");
             FRAME.with(|frame| *frame.borrow_mut() = at.clone());
