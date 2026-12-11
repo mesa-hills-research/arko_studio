@@ -23,6 +23,17 @@ fn opened_in(
     lines: usize,
     height: f32,
 ) -> (AnyWindowHandle, Entity<TranscriptView>, u64) {
+    opened_ending(cx, lines, height, true)
+}
+
+/// A command whose output has `lines` lines, open in a window `height` px
+/// tall, and the turn's end below it where `ended` says.
+fn opened_ending(
+    cx: &mut TestAppContext,
+    lines: usize,
+    height: f32,
+    ended: bool,
+) -> (AnyWindowHandle, Entity<TranscriptView>, u64) {
     start(cx);
     let feed = Feed::new("main");
     feed.user("Build it", Source::App, Delivery::Turn);
@@ -33,7 +44,9 @@ fn opened_in(
         .chain((1..=lines).map(|n| format!("line {n}\n")))
         .collect();
     result(&feed, "main", id, "shell", &output);
-    feed.turn_ended("1 s", None);
+    if ended {
+        feed.turn_ended("1 s", None);
+    }
     let (window, view) = open(cx, &feed, AgentFilter::Main, height);
     let id = item_ids(&feed)
         .into_iter()
@@ -126,29 +139,93 @@ fn row(
     })
 }
 
-/// The door under 100 lines unfolds the rest in place, the row's top
-/// staying where it is, and the line at its end folds it to its first 40
-/// again. The row is estimated at the height it draws either way.
+/// The door's top in the window.
+fn door_top(cx: &mut TestAppContext, window: AnyWindowHandle, id: u64) -> f32 {
+    cx.update_window(window, |_, window, _| {
+        f32::from(window.find(("all-output", id)).bounds().origin.y)
+    })
+    .unwrap()
+}
+
+/// The door under 100 lines unfolds the rest in place, above it, and keeps
+/// its place as the line that folds it to its first 40 again, which keeps
+/// its place too. The row is estimated at the height it draws either way.
 #[gpui_kit::test]
 fn a_long_output_unfolds_in_place_and_its_last_line_folds_it(cx: &mut TestAppContext) {
     let (window, view, id) = opened(cx, 100);
     assert_eq!(shown_lines(cx, &view, id), 40);
     to_door(cx, window, &view, id);
-    let (top, measured, estimated) = row(cx, window, &view, id);
+    let (_, measured, estimated) = row(cx, window, &view, id);
     assert!((measured - estimated).abs() <= 1., "{measured} {estimated}");
+    let door = door_top(cx, window, id);
     cx.update_window(window, |_, window, cx| window.click(("all-output", id), cx))
         .unwrap();
     settle(cx, window);
     assert!(cx.read(|cx| view.read(cx).unfolded(id, Place::Output)));
     assert_eq!(shown_lines(cx, &view, id), 100);
-    let (unfolded_top, unfolded, estimated) = row(cx, window, &view, id);
-    assert_eq!(unfolded_top, top);
+    assert_eq!(door_top(cx, window, id), door);
+    let (_, unfolded, estimated) = row(cx, window, &view, id);
     assert!(unfolded > measured + 50. * 16., "{unfolded} {measured}");
     assert!((unfolded - estimated).abs() <= 1., "{unfolded} {estimated}");
-    // The line at its end.
-    click_door(cx, window, &view, id);
+    // The line at its end, in its place.
+    cx.update_window(window, |_, window, cx| window.click(("all-output", id), cx))
+        .unwrap();
+    settle(cx, window);
     assert!(!cx.read(|cx| view.read(cx).unfolded(id, Place::Output)));
     assert_eq!(shown_lines(cx, &view, id), 40);
+    assert_eq!(door_top(cx, window, id), door);
+}
+
+/// A follower's door keeps its place as it unfolds, and so does the end on
+/// the bottom edge: the rest comes in above, and nothing caps the view.
+#[gpui_kit::test]
+fn a_followers_door_keeps_its_place_and_the_end(cx: &mut TestAppContext) {
+    let (window, view, id) = opened_in(cx, 60, 1000.);
+    assert!(cx.read(|cx| view.read(cx).list.followed()));
+    let door = door_top(cx, window, id);
+    cx.update_window(window, |_, window, cx| window.click(("all-output", id), cx))
+        .unwrap();
+    settle(cx, window);
+    assert_eq!(shown_lines(cx, &view, id), 60);
+    assert_eq!(door_top(cx, window, id), door);
+    cx.read(|cx| {
+        let view = view.read(cx);
+        assert!(view.list.followed() && view.list.end_shows());
+        assert_eq!(view.list.cap(), None);
+        assert_eq!(view.new_below(), None);
+    });
+}
+
+/// The door of a call whose row runs past the bottom edge keeps its place
+/// too, by the height its row is estimated to grow by.
+#[gpui_kit::test]
+fn a_door_at_the_end_keeps_its_place(cx: &mut TestAppContext) {
+    let (window, view, id) = opened_ending(cx, 100, 600., false);
+    // (The row's end, and the row under it, just below the bottom edge.)
+    view.update(cx, |view, cx| {
+        let ix = view
+            .rows
+            .iter()
+            .position(|row| row.key == RowKey::Call(id))
+            .unwrap();
+        let height = view.list.height(ix).unwrap();
+        let screen = view.list.viewport_height();
+        view.list.read_at(ix, height - screen + gpui_kit::px(1.));
+        cx.notify();
+    });
+    settle(cx, window);
+    let door = door_top(cx, window, id);
+    for unfolded in [true, false] {
+        cx.update_window(window, |_, window, cx| window.click(("all-output", id), cx))
+            .unwrap();
+        settle(cx, window);
+        assert_eq!(
+            cx.read(|cx| view.read(cx).unfolded(id, Place::Output)),
+            unfolded
+        );
+        let now = door_top(cx, window, id);
+        assert!((now - door).abs() <= 1., "{now} {door}");
+    }
 }
 
 /// 2,500 lines unfold in place.

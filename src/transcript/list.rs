@@ -506,8 +506,7 @@ impl RowList {
         self.state.viewport_bounds().size.height
     }
 
-    /// The screen's bounds in the window, as last laid out (tests).
-    #[cfg(test)]
+    /// The screen's bounds in the window, as last laid out.
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.state.viewport_bounds()
     }

@@ -429,6 +429,10 @@ impl ImageCopies {
     }
 }
 
+/// Where each door to a call's long text was last painted, by entry and
+/// part: the render that drew it, and its top in the window.
+type Doors = Rc<RefCell<HashMap<(u64, find::Place), (usize, Pixels)>>>;
+
 /// A session's transcript (the main agent's, or a worker's).
 pub struct TranscriptView {
     model: Model,
@@ -561,6 +565,10 @@ pub struct TranscriptView {
     /// window, by entry and block, which a follower's view keeps no higher
     /// than the top edge as it opens.
     code_controls: Rc<RefCell<HashMap<(u64, usize), Pixels>>>,
+    /// Where each door to a call's long text was last painted, its top in
+    /// the window, by entry and part, with the render that drew it. A door
+    /// keeps its place as it opens and closes.
+    doors: Doors,
     /// The thoughts open by default that the rows show as their line,
     /// since it holds all of each.
     thought_lines: HashSet<u64>,
@@ -757,6 +765,7 @@ impl TranscriptView {
             plans: RefCell::default(),
             thought_widths: RefCell::default(),
             code_controls: Rc::default(),
+            doors: Rc::default(),
             thought_lines: HashSet::new(),
             rows_for: None,
             measuring: None,
@@ -1295,6 +1304,7 @@ impl TranscriptView {
             plans,
             thought_widths,
             code_controls,
+            doors,
             thought_lines,
             rows_for: _,
             measuring: _,
@@ -1333,6 +1343,7 @@ impl TranscriptView {
         counts_open.retain(kept);
         thought_widths.get_mut().retain(|id, _| kept(id));
         code_controls.borrow_mut().clear();
+        doors.borrow_mut().clear();
         plans.get_mut().clear();
         rows.clear();
         list.reset(0);
@@ -2323,8 +2334,29 @@ impl TranscriptView {
     }
 
     /// Unfolds the text of `place` of the call `id` in place (`open`), or
-    /// folds it to its first lines. Its row keeps its top where it is.
+    /// folds it to its first lines. Its door keeps its place, as the line
+    /// that folds it again, so the rest comes in or goes above it and the
+    /// text's end shows with the control that folds it. Every line above
+    /// moves by as much, unless the transcript's start would come below the
+    /// top edge. A door off the screen keeps nothing, and the row keeps its
+    /// top.
     fn unfold(&mut self, id: u64, place: find::Place, open: bool, cx: &mut Context<Self>) {
+        let ix = self.row_of_details(id);
+        let viewport = self.list.viewport_bounds();
+        let shows = self
+            .doors
+            .borrow()
+            .get(&(id, place))
+            .is_some_and(|&(frame, top)| {
+                frame == self.renders && top >= viewport.top() && top < viewport.bottom()
+            });
+        let height = |this: &Self, cx: &App| {
+            let (Some(ix), Some(metrics)) = (ix, this.metrics.as_ref()) else {
+                return 0.;
+            };
+            this.row_height(this.rows[ix], this.list_width.get(), metrics, cx)
+        };
+        let before = height(self, cx);
         let ui = self.ui.entry(id).or_default();
         let changed = if open {
             ui.unfolded.insert(place)
@@ -2334,9 +2366,26 @@ impl TranscriptView {
         if !changed {
             return;
         }
-        if let Some(ix) = self.row_of_details(id) {
-            self.list.remeasure_row(ix);
-            self.list.keep_top(ix, px(0.));
+        let Some(ix) = ix else {
+            cx.notify();
+            return;
+        };
+        let grew = height(self, cx) - before;
+        // (The next row keeps its top where the last frame drew it, and with
+        // it everything below the door. Where it wasn't drawn, the row's top
+        // goes up by what the row is estimated to grow by. The list's bounds
+        // for a row leave out the space above the first one.)
+        let rem = self.metrics.as_ref().map_or(16., |m| m.rem);
+        let next = self
+            .list
+            .handle()
+            .bounds_for_item(ix + 1)
+            .is_some_and(|bounds| bounds.top() + px(rem * list::PADDING) < viewport.bottom());
+        self.list.remeasure_row(ix);
+        match () {
+            _ if !shows => self.list.keep_top(ix, px(0.)),
+            _ if next => self.list.keep_top(ix + 1, px(0.)),
+            _ => self.list.keep_top(ix, px(-grew)),
         }
         cx.notify();
     }

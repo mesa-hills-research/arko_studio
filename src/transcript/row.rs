@@ -2875,22 +2875,44 @@ impl TranscriptView {
             let unfolded = in_place && self.unfolded(id, place);
             let title: SharedString = title.into();
             let view = view.downgrade();
+            let doors = self.doors.clone();
+            let frame = self.renders;
             // (Its words start where the text's do in the card above.)
             Some(
-                h_flex().pl(rems(DOOR_INSET)).child(
-                    Button::new((key, id))
-                        .ghost()
-                        .xsmall()
-                        .label(if unfolded { FOLD.to_string() } else { more })
-                        .on_click(move |_, window, cx| {
-                            if in_place {
-                                view.update(cx, |this, cx| this.unfold(id, place, !unfolded, cx))
+                h_flex()
+                    .relative()
+                    .pl(rems(DOOR_INSET))
+                    // (Where it is, which keeps its place as it opens.)
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                doors
+                                    .borrow_mut()
+                                    .insert((id, place), (frame, bounds.top()));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                    .child(
+                        Button::new((key, id))
+                            .ghost()
+                            .xsmall()
+                            .label(if unfolded { FOLD.to_string() } else { more })
+                            .on_click(move |_, window, cx| {
+                                if in_place {
+                                    view.update(cx, |this, cx| {
+                                        this.unfold(id, place, !unfolded, cx)
+                                    })
                                     .ok();
-                            } else {
-                                open_output(title.clone(), text.clone(), syntax, window, cx)
-                            }
-                        }),
-                ),
+                                } else {
+                                    open_output(title.clone(), text.clone(), syntax, window, cx)
+                                }
+                            }),
+                    ),
             )
         };
         if let Some(Given::Parameters(parameters)) = &given {
