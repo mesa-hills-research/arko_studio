@@ -1215,7 +1215,7 @@ impl TranscriptView {
                     .map(|part| mono(&command[part.clone()], text))
                     .sum::<f32>()
                     + CHAIN_GAP * parts.len().saturating_sub(1) as f32;
-                0.5 * rem + rows.max(1.25 * rem) + if body.is_some() { 1. } else { 0. }
+                0.75 * rem + rows.max(1.25 * rem) + if body.is_some() { 1. } else { 0. }
             });
             if strip.is_some() || body.is_some() {
                 parts.push(2. + strip.unwrap_or(0.) + body.unwrap_or(0.));
@@ -3072,14 +3072,16 @@ impl TranscriptView {
                 })
         });
         let has_body = body.is_some();
+        // As a code run's code shows: on the editor's surface, padded as
+        // it is, with the copy button where it has it.
         let strip = strip.map(|command| {
             h_flex()
                 .w_full()
                 .items_start()
                 .gap_2()
                 .px_3()
-                .py_1()
-                .bg(theme.muted)
+                .py_1p5()
+                .bg(editor)
                 .when(has_body, |this| {
                     this.border_b_1().border_color(theme.border)
                 })
@@ -3367,7 +3369,7 @@ impl TranscriptView {
                                 Place::Parameters,
                                 command,
                                 part,
-                                Ink::on(theme.muted_foreground, theme.muted),
+                                Ink::on(theme.muted_foreground, theme.editor_background()),
                                 cx,
                             )),
                     )
