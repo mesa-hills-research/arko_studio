@@ -747,8 +747,13 @@ struct Shot {
     /// How far the end is below the bottom edge, in device pixels, and
     /// above it, below zero, by the blank's height.
     below: i32,
-    /// The rows' heights as measured, all told, in device pixels.
-    content: i32,
+    /// Each row's key and its height as measured, in logical pixels, in
+    /// order.
+    heights: Vec<(RowKey, Option<f32>)>,
+    /// The row at the top of the screen.
+    top_row: Option<RowKey>,
+    /// The window's device pixels to a logical one.
+    scale: f32,
     /// Blank space below the end, in device pixels.
     blank: i32,
     /// The transcript's start shows at its top.
@@ -762,6 +767,27 @@ struct Shot {
 }
 
 impl Shot {
+    /// How much shorter the rows from the last frame's top row to the end
+    /// got since `last`, in device pixels, or nothing where that row went.
+    fn lost_since(&self, last: &Shot) -> i32 {
+        let Some(top) = last.top_row else {
+            return 0;
+        };
+        let from = |shot: &Shot| -> Option<f32> {
+            let at = shot.heights.iter().position(|(key, _)| *key == top)?;
+            Some(
+                shot.heights[at..]
+                    .iter()
+                    .map(|(_, h)| h.unwrap_or(0.))
+                    .sum(),
+            )
+        };
+        match (from(last), from(self)) {
+            (Some(was), Some(now)) => ((was - now) * self.scale).round() as i32,
+            _ => 0,
+        }
+    }
+
     fn render(&self, other: &Shot) -> String {
         let mut out = String::new();
         let rows: Vec<i32> = {
@@ -830,6 +856,9 @@ struct Run<'m> {
     /// The frames measured are of a fold a follower opened, whose line and
     /// those above it may go up to keep the end in view.
     lifting: bool,
+    /// The frames measured are of a fold the reader closed, which leaves no
+    /// blank below the end while rows are hidden above.
+    closing: bool,
 }
 
 /// An app in a headless window with the app's fonts, `size` logical pixels,
@@ -931,6 +960,7 @@ impl<'m> Run<'m> {
             notes: 0,
             taken: 0,
             lifting: false,
+            closing: false,
         }
     }
 
@@ -1052,7 +1082,9 @@ impl<'m> Run<'m> {
                 followed: true,
                 capped: false,
                 below: 0,
-                content: 0,
+                heights: Vec::new(),
+                top_row: None,
+                scale: 1.,
                 blank: 0,
                 start: true,
                 end: i32::MAX,
@@ -1124,10 +1156,17 @@ impl<'m> Run<'m> {
                 followed: view.list.followed(),
                 capped: view.list.cap().is_some(),
                 below: device(view.list.below()),
-                content: (0..view.rows.len())
-                    .filter_map(|ix| view.list.height(ix))
-                    .map(device)
-                    .sum(),
+                heights: view
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, row)| (row.key, view.list.height(ix).map(f32::from)))
+                    .collect(),
+                top_row: view
+                    .rows
+                    .get(state.logical_scroll_top().item_ix)
+                    .map(|row| row.key),
+                scale,
                 blank,
                 start,
                 end,
@@ -1201,27 +1240,55 @@ impl<'m> Run<'m> {
                 .add(moved.room);
         }
         let mut px = moved.px;
-        // An end that got shorter, followed or with a fold closed, comes to
-        // the bottom edge while rows are hidden above, and the lines come
-        // down with it, all by what the rows lost and the end was below the
-        // bottom edge.
-        if px > 0 && shot.below.abs() <= 1 && !shot.start {
-            let lost = last.content - shot.content - last.below;
+        // An end that got shorter, followed or with a fold the reader
+        // closed, comes to the bottom edge while rows are hidden above, and
+        // the lines above what changed come down with it, every one of them
+        // by what the rows lost and the end was below the bottom edge.
+        if px > 0 && shot.below.abs() <= 1 && !shot.start && (following || self.closing) {
+            let lost = shot.lost_since(last) - last.below;
             let (was, now) = (ids(&last.lines), ids(&shot.lines));
-            // (Lines below what changed go with the end.)
-            let change = changed_from(&last.lines, &shot.lines);
-            let down: Vec<i32> = was
+            // (Lines below the first that went or says something else go
+            // with the end. Lines that come at the top are the view's.)
+            let gone = was
+                .iter()
+                .filter(|(id, from)| {
+                    now.get(*id)
+                        .is_none_or(|to| shot.lines[*to].text != last.lines[**from].text)
+                })
+                .map(|(_, from)| last.lines[*from].row)
+                .min()
+                .unwrap_or(i32::MAX);
+            // (A line that came under one both frames show.)
+            let mut above = None;
+            let mut came = i32::MAX;
+            let mut order: Vec<(&String, &usize)> = now.iter().collect();
+            order.sort_by_key(|(_, at)| **at);
+            for (id, _) in order {
+                match was.get(id) {
+                    Some(from) => above = Some(last.lines[*from].row),
+                    None => {
+                        if let Some(above) = above {
+                            came = above + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            // ("Working…" and the notes waiting ride on the end.)
+            let change = gone.min(came).min(last.end);
+            let moves: Vec<i32> = was
                 .iter()
                 .filter(|(_, from)| {
                     let row = last.lines[**from].row;
                     row < change && below.is_none_or(|below| row <= below)
                 })
                 .filter_map(|(id, from)| {
-                    let by = shot.lines[*now.get(id)?].row - last.lines[*from].row;
-                    (by > 0).then_some(by)
+                    let to = &shot.lines[*now.get(id)?];
+                    let from = &last.lines[*from];
+                    (to.text == from.text).then_some(to.row - from.row)
                 })
                 .collect();
-            if down.iter().all(|by| (by - lost).abs() <= 1) {
+            if lost > 0 && !moves.is_empty() && moves.iter().all(|by| (by - lost).abs() <= 1) {
                 self.meter
                     .allowed
                     .entry((Allowed::EndShorter, step, self.view))
@@ -1796,6 +1863,7 @@ impl<'m> Run<'m> {
         // fold that capped the view goes to the end.
         let capped_closes = last.capped && !opened && !shot.capped;
         self.lifting = last.followed && opened;
+        self.closing = !opened;
         let mut shot = shot;
         let mut row = Some(row);
         for _ in 0..4 {
@@ -1823,6 +1891,7 @@ impl<'m> Run<'m> {
             shot = self.shot();
         }
         self.lifting = false;
+        self.closing = false;
         self.scroll_up();
     }
 
@@ -2123,6 +2192,16 @@ fn no_line_moves_down_as_an_agent_works() {
 /// the end lost.
 #[test]
 fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
+    // (The row at the top got `by` shorter.)
+    let lose = |shot: &mut Shot, by: f32| {
+        let top = shot.top_row;
+        let row = shot
+            .heights
+            .iter_mut()
+            .find(|(key, _)| Some(*key) == top)
+            .unwrap();
+        row.1 = row.1.map(|height| height - by);
+    };
     let mut meter = Meter::default();
     {
         let mut run = Run::with_history(0, ((900., 640.), 1.), 4, &mut meter);
@@ -2149,9 +2228,22 @@ fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
         for line in &mut shot.lines {
             line.row += 5;
         }
-        shot.content -= 5;
+        lose(&mut shot, 5.);
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 1);
+        // One line of many down by what the rows lost isn't.
+        let mut shot = last.clone();
+        shot.lines[at].row += 5;
+        lose(&mut shot, 5.);
+        run.measure(Step::ReplyGrows, &shot, None);
+        assert_eq!(run.meter.shifted(), 2);
+        // Nor, reading, a line that jumps up.
+        run.last.as_mut().unwrap().following = false;
+        let mut shot = last.clone();
+        shot.following = false;
+        shot.lines[at].row -= 5;
+        run.measure(Step::ReplyGrows, &shot, None);
+        assert_eq!(run.meter.shifted(), 3);
     }
 }
 
