@@ -17,8 +17,9 @@ path = "src/main.rs"
 
 [features]
 default = ["dictation", "code-mode"]
-# Dictation: Arko's speech engine and the kit's microphone (cpal, which needs ALSA's
-# development files on Linux, `libasound2-dev`). Without it the record button doesn't show.
+# Dictation: Arko's speech engine and the kit's microphone, which records through Capta (the
+# sound server's protocol on Linux, WASAPI on Windows, Core Audio on macOS). Without it the record
+# button doesn't show.
 dictation = ["arko/dictation", "gpui-kit/speech"]
 # Code mode: the agents' run_code tool, which runs their JavaScript on Arko's engine (Sandbolt)
 # in a child process, this same program started with the argument `code-runner`. Without it,
@@ -29,7 +30,7 @@ code-mode = ["arko/code-mode"]
 # GPUI Kit, Mesa Hills Research's fork, published as the `mhr-gpui-kit` crates. It pins the
 # matching mhr-gpui release and re-exports it, so GPUI is `gpui_kit::*` and needs no entry of
 # its own.
-gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.4", features = ["fonts", "tree-sitter-languages", "writing"] }
+gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.5", features = ["fonts", "tree-sitter-languages", "writing"] }
 # Arko's engine, as a library: no terminal crates, the web page's server kept.
 arko = { package = "arko-tui", version = "=0.26.2", default-features = false, features = ["remote"] }
 anyhow = "1.0"
@@ -66,7 +67,7 @@ uuid = "1"
 [dev-dependencies]
 # The same GPUI Kit with GPUI's test harness, for tests that click and type
 # into real windows on a fake clock.
-gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.4", features = ["test-support"] }
+gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.5", features = ["test-support"] }
 arko = { package = "arko-tui", version = "=0.26.2", default-features = false, features = ["remote", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 # The feed's events as arko gets them from the framework, for tests that

@@ -45,12 +45,11 @@ Install a current stable [Rust toolchain](https://rustup.rs). The app's minimum 
 
 ```sh
 sudo apt install build-essential pkg-config cmake libfontconfig-dev libwayland-dev \
-  libxkbcommon-x11-dev libx11-xcb-dev libasound2-dev libvulkan1 mesa-vulkan-drivers
+  libxkbcommon-x11-dev libx11-xcb-dev libvulkan1 mesa-vulkan-drivers
 ```
 
-Dictation uses ALSA for the microphone on Linux. Build with
-`--no-default-features --features code-mode` to leave dictation out, which also drops the need for
-`libasound2-dev`.
+On Linux, dictation records through PulseAudio or PipeWire, which desktop distributions run by
+default. Build with `--no-default-features --features code-mode` to leave dictation out.
 
 Clone the repository and build it. Cargo fetches Arko, Arko Framework, GPUI Kit (the
 `mhr-gpui-kit` crates) and GPUI (the `mhr-gpui` crates) from crates.io.
