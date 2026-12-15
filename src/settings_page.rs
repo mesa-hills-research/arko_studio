@@ -1,8 +1,7 @@
-//! Settings (Mod+,): a page in the window, in place of the transcript, with
-//! the app's preferences in pages. Esc or the close button goes back.
-//!
-//! The session's own live settings are in its info popover; these are the
-//! app's preferences and the defaults for new sessions.
+//! Settings (Mod+,) replaces the transcript with pages for app
+//! preferences and defaults for new sessions. Esc or the close button
+//! returns to the transcript. The Session info popover holds the current
+//! session's live settings.
 
 use gpui_kit::component::font_picker::{
     FontPicker, FontPickerEvent, FontPickerState, FontSettings,
@@ -43,7 +42,7 @@ actions!(settings_page, [CloseSettings]);
 /// The key context of the Settings page.
 pub const CONTEXT: &str = "SettingsPage";
 
-/// The pages, in their order in the page list.
+/// Settings pages in display order.
 pub const PAGES: [&str; 9] = [
     "Appearance",
     "Input",
@@ -56,7 +55,7 @@ pub const PAGES: [&str; 9] = [
     "Advanced",
 ];
 
-/// Where each page is in [`PAGES`].
+/// The page indices in [`PAGES`].
 pub const APPEARANCE_PAGE: usize = 0;
 pub const INPUT_PAGE: usize = 1;
 pub const ACCOUNTS_PAGE: usize = 2;
@@ -87,17 +86,19 @@ pub struct SettingsPage {
     sessions: Entity<SessionsPage>,
     web_page: Entity<WebPageSettings>,
     extensions: Entity<ExtensionsPage>,
-    /// How many times Models & accounts and Extensions changed: the keys of
-    /// their groups, which draw again only then.
+    /// Revision counters for Models & accounts and Extensions. Their
+    /// groups use these counters as keys and redraw only when the
+    /// counters change.
     accounts_revision: u64,
     extensions_revision: u64,
     /// Dictation's cleanup, on Input.
     cleanup: dictation::CleanupSetting,
-    /// The page to show, set from outside (the command palette), and how
-    /// many times it was: the page list starts afresh on it each time.
+    /// The page requested externally (for example, from the command
+    /// palette) and the request count. Each request restarts the page
+    /// list at this page.
     page: usize,
     shown: usize,
-    /// The preferences the pages show, as they were drawn.
+    /// The preferences displayed at the last render.
     shown_prefs: prefs::Prefs,
     /// How many times the pages were built (tests).
     #[cfg(test)]
@@ -105,8 +106,8 @@ pub struct SettingsPage {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Whether the preferences Settings shows changed since `seen`, which then
-/// takes them: a page draws again only then.
+/// Checks whether the visible preferences have changed since `seen`. Only
+/// a change updates `seen` and triggers a redraw.
 fn shown_changed(seen: &mut prefs::Prefs, cx: &App) -> bool {
     let shown = shown_prefs(prefs::get(cx));
     if shown == *seen {
@@ -116,9 +117,9 @@ fn shown_changed(seen: &mut prefs::Prefs, cx: &App) -> bool {
     true
 }
 
-/// A Settings group's key, which it draws again only when it changes: a
-/// hash of what its rows show. `title` tells apart the groups a page shows
-/// in turn at one place.
+/// Hashes the contents of the rows so a Settings group redraws only when
+/// its key changes. `title` distinguishes groups that alternate in the
+/// same position.
 fn group_key(title: &str, shown: &impl Serialize) -> u64 {
     use std::hash::{DefaultHasher, Hash as _, Hasher};
 
@@ -138,13 +139,14 @@ fn group_key(title: &str, shown: &impl Serialize) -> u64 {
 
     let mut hashing = Hashing(DefaultHasher::new());
     title.hash(&mut hashing.0);
-    // Plain values, which serialize without failing.
+    // These plain values always serialize.
     serde_json::to_writer(&mut hashing, shown).ok();
     hashing.0.finish()
 }
 
-/// The preferences Settings shows: all but where the window is and how
-/// wide its panes are, which a resize or a drag changes many times a second.
+/// Returns the preferences visible in Settings. Excludes window position
+/// and pane widths because dragging or resizing can change them many
+/// times per second.
 fn shown_prefs(prefs: &prefs::Prefs) -> prefs::Prefs {
     prefs::Prefs {
         window: None,
@@ -161,8 +163,8 @@ impl SettingsPage {
         let sessions = cx.new(|cx| SessionsPage::new(window, cx));
         let web_page = cx.new(|cx| WebPageSettings::new(window, cx));
         let extensions = cx.new(ExtensionsPage::new);
-        // The fonts the pickers list are read in the background, the first
-        // time: the pickers show once they're there.
+        // Load the font lists in the background on first use. Show the
+        // pickers when the lists are ready.
         fonts::load_picker_catalog(cx);
         let subscriptions = vec![
             cx.observe(&accounts, |this, _, cx| {
@@ -179,9 +181,9 @@ impl SettingsPage {
             cx.observe_global_in::<fonts::PickerCatalog>(window, |this, window, cx| {
                 this.make_font_pickers(window, cx)
             }),
-            // Settings shows the preferences as they change, here or elsewhere
-            // (a zoom shortcut, another window), but not the window's
-            // placement and its panes' widths, which it doesn't show.
+            // Track changes from Settings, zoom shortcuts, and other windows.
+            // Ignore window position and pane widths because Settings doesn't
+            // display them.
             cx.observe_global::<prefs::PrefsStore>(|this, cx| {
                 if shown_changed(&mut this.shown_prefs, cx) {
                     cx.notify();
@@ -265,7 +267,7 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The font pickers, `None` while the fonts they list are read.
+    /// Returns the font pickers or `None` while the font lists load.
     pub fn font_pickers(&self) -> Option<(&Entity<FontPickerState>, &Entity<FontPickerState>)> {
         Some((self.ui_font.as_ref()?, self.code_font.as_ref()?))
     }
@@ -277,9 +279,9 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// On Models & accounts, points at what the group of models `way`
-    /// needs ("OpenAI, with your API key"): its row is marked and has the
-    /// keyboard focus.
+    /// Highlights and focuses the row in Models & accounts for the
+    /// credentials required by model group `way` (for example, "OpenAI,
+    /// with your API key").
     pub fn point_at_account(
         &mut self,
         way: Option<&str>,
@@ -291,7 +293,8 @@ impl SettingsPage {
             .update(cx, |accounts, cx| accounts.point_at(account, window, cx));
     }
 
-    /// The page last asked for with [`Self::show_page`].
+    /// Returns the index of the last page requested by
+    /// [`Self::show_page`].
     pub fn page(&self) -> usize {
         self.page
     }
@@ -324,7 +327,7 @@ impl SettingsPage {
         &self.extensions
     }
 
-    /// Asks for a font file, copies it into Arko's folder and offers it in
+    /// Asks for a font file, copies it into Arko's folder, and offers it in
     /// both font lists.
     fn add_font_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -346,10 +349,10 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Copies the font file at `path` into Arko's folder and offers it in
-    /// both font lists, saying how that went. The file is read, copied and
-    /// registered with the text system once, off the UI thread, and the
-    /// font lists hear of it as their catalog changes.
+    /// Copies the font at `path` to Arko's data folder, offers it in both
+    /// lists, and reports the result. Reads, copies, and registers the font
+    /// once off the UI thread. The lists update when their catalog
+    /// changes.
     pub fn add_font_from(
         &mut self,
         path: std::path::PathBuf,
@@ -414,8 +417,8 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Adds the files of `files` that are MCP config files, read in the
-    /// background, and says why each other one isn't added.
+    /// Reads `files` in the background, adds the MCP configuration files,
+    /// and explains why each other file was skipped.
     pub fn add_checked_mcp_configs(
         &mut self,
         files: Vec<std::path::PathBuf>,
@@ -456,8 +459,9 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Adds MCP config files every session reads, each once. Extensions
-    /// lists their servers as it hears of them.
+    /// Adds MCP configuration files for every session to read. Adds each
+    /// file only once. Extensions lists the servers as it learns about
+    /// them.
     pub fn add_mcp_configs(&mut self, files: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         prefs::update(cx, |prefs| {
             for file in files {
@@ -754,10 +758,10 @@ impl SettingsPage {
     }
 }
 
-/// A font picker showing a family and its size, or, while the installed
-/// fonts are read, the chosen family and size. `monospace_filter` offers
-/// Monospace only, which the code font starts with, and which the interface
-/// font has no use for.
+/// Builds a font picker for a family and size. While installed fonts
+/// load, shows the selected family and size. `monospace_filter` offers
+/// Monospace only. The code font starts with this filter on and the
+/// interface font doesn't use it.
 fn font_picker(
     picker: Option<&Entity<FontPickerState>>,
     choice: &prefs::FontChoice,
@@ -1115,8 +1119,7 @@ fn advanced_page(
             ),
         );
     }
-    // What Extensions read of each file: one that isn't there, or can't be
-    // read, is left out of the sessions.
+    // Extensions omits missing or unreadable files from sessions.
     let mut files: Vec<SettingItem> = prefs::get(cx)
         .advanced
         .mcp_config

@@ -1,42 +1,41 @@
-//! The writes of the settings kept in Arko's folder, kept apart from
-//! Settings so that the last change is written whether or not Settings is
-//! still open. Each kind of setting has its own queue. One write of it runs
-//! at a time, and changes that come meanwhile leave only the latest to be
-//! written next, so what is saved is what was chosen last.
+//! Saves settings in Arko's folder even after Settings closes. The app keeps
+//! a separate queue for each setting and writes one value at a time per
+//! queue. If the user changes a setting during a write, only the latest
+//! choice waits for the next write.
 //!
-//! A setting's saves are the app's, and anything that shows the setting
-//! observes them ([`observe_saves`], [`save_state`]): the choice being saved,
-//! why the last save failed, and how many went through. Each save that goes
-//! through runs its setting's follow-up, also when a later one waits.
+//! Views that display a setting use [`observe_saves`] and [`save_state`] to
+//! track the value being saved, the last error, and the number of successful
+//! saves across the app. Each successful save runs its callback even if
+//! another write is queued.
 //!
-//! What shows a setting also reads its file, off the UI thread. A read that
-//! began before a save was asked for or ended may hold what the file held
-//! before, so it shows only if [`Read::is_current`] says so.
+//! Views also read the setting's file off the UI thread. A read that began
+//! before a save was requested or finished may return the old value. Display
+//! the result only if [`Read::is_current`] returns true.
 
 use gpui_kit::{App, AppContext as _, BorrowAppContext as _, Context, Subscription};
 
 use super::SharedBackend;
 
-/// How a setting is written through the backend, off the UI thread.
+/// A function that writes a setting through the backend off the UI thread.
 pub type Write<T> = fn(&SharedBackend, T) -> Result<(), String>;
 
-/// What follows a save that went through, such as telling the sessions.
+/// A callback for a successful save, for example to notify open sessions.
 pub type Saved = fn(&mut App);
 
-/// The saves of the setting `T`.
+/// The write queue and save status for setting `T`.
 struct Writes<T> {
-    /// The latest value asked for that no write has taken yet, how it's
-    /// written and what follows its save.
+    /// The latest queued value, its write function, and the callback to run
+    /// on success.
     pending: Option<(T, Write<T>, Saved)>,
-    /// The latest value asked for, until the writes end.
+    /// The most recently requested value until all writes finish.
     latest: Option<T>,
     running: bool,
-    /// Why the last save failed, until a choice or a save after it.
+    /// The last save error. A new choice or a successful save clears it.
     error: Option<String>,
-    /// How many saves went through.
+    /// The number of successful saves.
     saved: u64,
-    /// Counts the saves asked for and the writes that ended, which a
-    /// [`Read`] compares.
+    /// A counter for [`Read`] to check. Each save request and each
+    /// completed write increments it.
     changes: u64,
 }
 
@@ -55,18 +54,18 @@ impl<T> Default for Writes<T> {
 
 impl<T: 'static> gpui_kit::Global for Writes<T> {}
 
-/// What the app knows of the saves of the setting `T`.
+/// The app's current save status for setting `T`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveState<T> {
-    /// The latest choice, while its save hasn't ended.
+    /// The latest choice until its save finishes.
     pub pending: Option<T>,
-    /// Why the last save failed, until a choice or a save after it.
+    /// The last save error. A new choice or a successful save clears it.
     pub error: Option<String>,
-    /// How many saves went through.
+    /// The number of successful saves.
     pub saved: u64,
 }
 
-/// The saves of the setting `T` now.
+/// Returns the current save status for setting `T`.
 pub fn save_state<T: Clone + 'static>(cx: &App) -> SaveState<T> {
     match cx.try_global::<Writes<T>>() {
         Some(writes) => SaveState {
@@ -82,15 +81,16 @@ pub fn save_state<T: Clone + 'static>(cx: &App) -> SaveState<T> {
     }
 }
 
-/// A read of the setting `T`'s file, begun at one moment, which tells
-/// whether what it finds may show.
+/// A snapshot of the change counter when a read of the file for setting `T`
+/// begins. Use it to check whether the value is still current before
+/// displaying it.
 #[must_use]
 pub struct Read<T> {
     changes: u64,
     setting: std::marker::PhantomData<fn() -> T>,
 }
 
-/// Begins a read of the setting `T`, as its read off the UI thread starts.
+/// Records the change counter when a background read of setting `T` starts.
 pub fn begin_read<T: 'static>(cx: &App) -> Read<T> {
     Read {
         changes: cx
@@ -101,15 +101,16 @@ pub fn begin_read<T: 'static>(cx: &App) -> Read<T> {
 }
 
 impl<T: 'static> Read<T> {
-    /// Whether what the read found may show. It may if no save of `T` was
-    /// asked for or ended since the read began, and none waits.
+    /// Returns false if a save of `T` is pending or if one was requested
+    /// or completed since the read began. Otherwise the value can be
+    /// displayed.
     pub fn is_current(self, cx: &App) -> bool {
         cx.try_global::<Writes<T>>()
             .is_none_or(|writes| writes.changes == self.changes && writes.latest.is_none())
     }
 }
 
-/// Calls `changed` whenever the saves of the setting `T` change.
+/// Calls `changed` when the save status for setting `T` changes.
 pub fn observe_saves<T: 'static, V: 'static>(
     cx: &mut Context<V>,
     changed: impl FnMut(&mut V, &mut Context<V>) + 'static,
@@ -117,10 +118,9 @@ pub fn observe_saves<T: 'static, V: 'static>(
     cx.observe_global::<Writes<T>>(changed)
 }
 
-/// Writes `value` with `write`, after the write of the same setting that is
-/// running, if one is, and in place of any that waits. `saved` follows if
-/// its save goes through. How the saves go is the setting's
-/// [`save_state`].
+/// Queues `value` for `write` and calls `saved` if the write succeeds. The
+/// new value replaces any queued value for this setting and waits for any
+/// write in progress. [`save_state`] reports the save status.
 pub fn write_latest<T: Clone + Send + 'static>(
     value: T,
     write: Write<T>,
@@ -162,7 +162,7 @@ fn write_next<T: Clone + Send + 'static>(cx: &mut App) {
             if result.is_ok() {
                 saved(cx);
             }
-            // Asked after the follow-up, which may ask for another save.
+            // Check after the callback because it can request another save.
             let more = cx.update_global::<Writes<T>, _>(|writes, _| {
                 let more = writes.pending.is_some();
                 if !more {
@@ -194,7 +194,7 @@ mod tests {
         cx.set_global(SharedBackend(Arc::new(backend)));
     }
 
-    /// A setting whose first save's follow-up asks for another save.
+    /// A setting that requests another save in the first save's callback.
     #[derive(Clone)]
     struct FollowedUp(u32);
 
@@ -222,8 +222,8 @@ mod tests {
         assert!(cx.read(save_state::<FollowedUp>).pending.is_none());
     }
 
-    /// Settings saved to nowhere, one for each test so that tests running at
-    /// once don't share their saves.
+    /// Each test gets a separate setting type so parallel tests don't share
+    /// save state. The writes discard their values.
     #[derive(Clone)]
     struct NeverSaved;
     #[derive(Clone)]

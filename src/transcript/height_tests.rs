@@ -1,5 +1,5 @@
-//! The rows' estimated heights against the heights the list measures, and
-//! what the list counts for rows that change while it doesn't draw them.
+//! Compares estimated row heights with the list's measurements and checks
+//! how the list accounts for off-screen rows that change.
 
 use arko::images::ImageRef;
 use arko::remote::{Delivery, Feed, Kind, Level, Source, WorkerChange};
@@ -87,7 +87,8 @@ fn code_run(feed: &Feed, words: &str) {
     let map = |value: serde_json::Value| -> HashMap<String, serde_json::Value> {
         value.as_object().unwrap().clone().into_iter().collect()
     };
-    // Lines of long words, which wrap a word sooner than characters would.
+    // Long words force a line break sooner than the character count
+    // suggests.
     let long = "word".repeat(8);
     let comments: String = (0..12)
         .map(|_| format!("// {long} {long} {long}\n"))
@@ -136,8 +137,8 @@ fn code_run(feed: &Feed, words: &str) {
     });
 }
 
-/// A transcript with a row of every kind, and prose and code of many
-/// lengths.
+/// Builds a transcript with every row type and varying lengths of prose and
+/// code.
 pub(super) fn every_kind(feed: &Feed) {
     let words = "The list measures a row when it draws it, and estimates the rest from its text. ";
     feed.conversation("New conversation");
@@ -178,9 +179,9 @@ pub(super) fn every_kind(feed: &Feed) {
         "edit_file",
         "Edited src/a.rs at lines 1-3",
     );
-    // A chain of commands in its strip, a long command, a write, a long
-    // message, a search whose line wraps, and a failure that opens to its
-    // words.
+    // Examples include a command chain in its strip, a long command, a
+    // write, and a long message. The search line wraps and the failed call
+    // opens to show the error.
     let id = call(
         feed,
         "main",
@@ -208,7 +209,7 @@ pub(super) fn every_kind(feed: &Feed) {
         &[("to", "r1".into()), ("message", words.repeat(2).into())],
     );
     result(feed, "main", id, "message_agent", "Sent to r1.");
-    // A message whose first paragraph is cut, which Show all opens.
+    // Show all reveals the rest of the truncated first paragraph.
     let message = format!("{}\n\nA second paragraph.", words.repeat(8));
     let id = call(
         feed,
@@ -243,11 +244,11 @@ pub(super) fn every_kind(feed: &Feed) {
         ),
         None,
     );
-    // A code run, with a line of code that wraps, a call of its code that
-    // went well and one that failed, and its result.
+    // The script wraps a line and makes two calls. One succeeds and the
+    // other fails. The run also has a result.
     code_run(feed, words);
-    // Long lines that go on at their own indent: a command's output, one
-    // a word too long for a row, and a file's lines past their numbers.
+    // Continuation lines keep their indentation in command output and align
+    // with file text after line numbers. One word is too long for a row.
     let id = call(feed, "main", "shell", &[("command", "cargo build".into())]);
     let output = format!(
         "exit code 0\nwarning: unused\n    {}\n        {}\n",
@@ -307,8 +308,8 @@ pub(super) fn every_kind(feed: &Feed) {
         ],
         false,
     );
-    // Settled, so the record shows them: a long answer wraps too, in the
-    // bubble under the card.
+    // Settled questions appear in the record. The long answer wraps in the
+    // bubble below the card.
     feed.set_question_state(
         "q1",
         arko::questions::QuestionState::Answered {
@@ -322,7 +323,7 @@ pub(super) fn every_kind(feed: &Feed) {
         },
     );
     feed.set_question_state("q3", arko::questions::QuestionState::Dismissed);
-    // A lone question, its answer unnumbered.
+    // A single question has an unnumbered answer.
     crate::questions::ask(feed, &[("q4", "Rename the module?")], false);
     feed.set_question_state(
         "q4",
@@ -354,8 +355,8 @@ fn open_calls(feed: &Feed, view: &Entity<TranscriptView>, cx: &mut gpui_kit::App
     });
 }
 
-/// Row `ix`'s key, the height the list measured, the estimate, and how far
-/// the estimate may be off (a pixel, or a line for wrapped prose).
+/// Returns the key, measured height, estimate, and error tolerance for row
+/// `ix`. Estimates may differ by a pixel or by a line for wrapped prose.
 fn height(view: &TranscriptView, ix: usize, cx: &gpui_kit::App) -> (RowKey, f32, f32, f32) {
     let state = view.list.handle();
     let measured = state
@@ -371,8 +372,8 @@ fn height(view: &TranscriptView, ix: usize, cx: &gpui_kit::App) -> (RowKey, f32,
             .get(&id)
             .and_then(|ui| ui.doc.as_ref()?.blocks.get(block))
             .is_some_and(|block| !matches!(block.facts, BlockFacts::Code(_))),
-        // An open call whose line cut its words, which show whole under it
-        // and wrap, or a long command that wraps in its strip.
+        // An expanded call shows the full text below a truncated line and
+        // wraps it there. A long command wraps in its strip.
         RowKey::Call(id) => {
             let room = super::row::room(width, row.rail != Rail::No, metrics.rem);
             view.ui.get(&id).and_then(|ui| ui.expanded) == Some(true)
@@ -413,8 +414,8 @@ fn height(view: &TranscriptView, ix: usize, cx: &gpui_kit::App) -> (RowKey, f32,
     )
 }
 
-/// Each row's key, the height the list measured, the estimate and how far
-/// it may be off.
+/// Returns the key, measured height, estimate, and error tolerance for each
+/// row.
 fn heights(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -446,8 +447,8 @@ fn assert_close(heights: &[(RowKey, f32, f32, f32)], width: f32) {
     }
 }
 
-/// Transcripts laid out with the text system the app has on Linux and its
-/// bundled fonts, where characters differ in width as they do on screen.
+/// Lays out transcripts with the app's Linux text system and bundled fonts
+/// so character widths vary as they do on screen.
 #[cfg(target_os = "linux")]
 pub(super) mod real {
     use std::sync::Arc;
@@ -492,9 +493,9 @@ pub(super) mod real {
         cx.run_until_parked();
     }
 
-    /// The transcript of `feed` in a window `width` by `height`, with every
-    /// entry ready to show, its rows not drawn counted at estimated heights
-    /// when `estimates` says so.
+    /// Displays the transcript for `feed` in a window of size `width` by
+    /// `height` with all entries ready. The list uses height estimates for
+    /// undrawn rows if `estimates` is enabled.
     pub fn open(
         cx: &mut HeadlessAppContext,
         feed: &Feed,
@@ -559,9 +560,9 @@ fn rows_are_estimated_at_the_height_they_measure_in_the_apps_fonts() {
     }
 }
 
-/// A code run's code of wide characters, drawn in the app's fonts, which
-/// take their width from a fallback font, is estimated at the rows it
-/// draws, in Full and in Quiet.
+/// Checks that the estimated row count for a script with wide characters
+/// matches the layout in Full and Quiet. The app's fonts use a fallback font
+/// for those widths.
 #[cfg(target_os = "linux")]
 #[test]
 fn wide_characters_are_estimated_at_the_width_they_draw_in_the_apps_fonts() {
@@ -675,8 +676,8 @@ fn rows_are_estimated_at_the_height_they_measure(cx: &mut TestAppContext) {
     cx.update(|cx| prefs::update(cx, |prefs| prefs.appearance.render_markdown = false));
     settle(cx, window);
     assert_close(&heights(cx, window, &view), 800.);
-    // Calls in Quiet rows, closed and then open, with the calls of a row of
-    // several on its rail, and counted (Messages), closed and then open.
+    // Checks closed and open Quiet rows and turn counts in Messages. A Quiet
+    // group with multiple calls shows the calls on its rail when open.
     cx.update(|cx| {
         prefs::update(cx, |prefs| {
             prefs.appearance.render_markdown = true;
@@ -842,8 +843,8 @@ fn a_zoom_counts_the_rows_not_drawn_at_their_new_size(cx: &mut TestAppContext) {
         });
         settle(cx, window);
     }
-    // (Back at the end, which closes the blank the last rows at the top left
-    // below it, which the scroll range keeps.)
+    // Returning to the end closes the blank space left below the last rows
+    // when they were at the top. The scroll range includes that space.
     view.update(cx, |view, cx| view.scroll_to_end(cx));
     settle(cx, window);
     let drawn = range(cx, &view);

@@ -1,30 +1,30 @@
-//! A meter of how the transcript's lines move while an agent works, in the
-//! window as the app draws it, with the session's column, the composer and
-//! what opens above it, in the app's fonts. A scripted session takes every
-//! live step of a turn many times, in the Full, Quiet and Messages views, at
-//! several window sizes, with the reader following the end and with the
-//! reader scrolled up. Between the turns' steps the approval tray and the
-//! question chip open and close, the composer grows and shrinks, the command
-//! menu opens and closes, and the window gets shorter and taller again.
+//! Measures how transcript lines move while an agent works. Each frame uses
+//! the app's fonts and shows the session column, composer, and panels. A
+//! scripted session repeats each step of a turn in Full, Quiet, and Messages
+//! at several window sizes. The reader either follows the end or scrolls up.
+//! Between steps, the approval tray, question chip, and command menu open
+//! and close. The composer and window grow and shrink.
 //!
-//! Every word the session says is a word no other line has (`w` and a
-//! number), so each line of text on the screen is found again in the next
-//! frame by its first such word, on the device pixel row its glyphs stand on
-//! ([`gpui_kit::Window::painted_text`]). Following, a line may move up and
-//! never down. Scrolled up, no line moves. A fold the reader opens or
-//! closes moves neither its line nor any line above it, up or down, but one
-//! a follower opens, which moves the lines up as a following frame does, to
-//! keep the end in view. Four moves are allowed. "Working…" and the notes
-//! waiting at the end go down as what comes above them takes their place,
-//! into the blank space below the end. A taller view moves the lines down by
-//! what a shorter one moved them up. Closing the fold that capped a
-//! follower's view goes to the end. An end in sight that gets shorter stays
-//! on the bottom edge while rows are hidden above, a follower's and one a
-//! fold closed, and the lines come down with it. The reader's own moves (a
-//! scroll, another view) aren't counted.
+//! Each generated word is unique (`w` followed by a number). The meter uses
+//! the first unique word on each line to find that line in the next frame.
+//! It compares the device pixel rows of the glyphs reported by
+//! [`gpui_kit::Window::painted_text`].
 //!
-//! `SHIFT_METER_SEEDS` plays that many sessions at more sizes, and
-//! `SHIFT_METER_OUT` names a file for the tables of every step and view.
+//! While following, lines may move up but not down. When the reader has
+//! scrolled up, lines must stay still. Toggling a fold should leave its line
+//! and those above it in place. Opening a fold while following can shift
+//! those lines up to keep the end in view. The meter ignores the reader's
+//! own moves (scrolls and view changes).
+//!
+//! There are four exceptions. New output can push "Working…" and
+//! pending notes into the space below the end. A taller view can undo the
+//! upward shift from a shorter view. Closing a fold that capped the view
+//! while following returns to the end. Finally, when the visible transcript
+//! gets shorter while following or closing a fold, lines can move down to
+//! keep the end at the bottom while rows remain hidden above.
+//!
+//! Set `SHIFT_METER_SEEDS` to run that many sessions at more sizes and
+//! `SHIFT_METER_OUT` to write tables for every step and view to a file.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -72,8 +72,7 @@ impl Rng {
     }
 }
 
-/// A step of a turn, or of what happens around it, which the frames it
-/// makes are counted under.
+/// A session or UI event used to group the frames it produces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Step {
     Asked,
@@ -202,8 +201,8 @@ impl Step {
     }
 }
 
-/// The frames of a step, how many moved a line, and by how many device
-/// pixels at most and in all (each frame's largest move).
+/// Frame count and number of frames with a line shift in one step. The
+/// maximum and total use the largest shift in each frame in device pixels.
 #[derive(Debug, Default, Clone, Copy)]
 struct Tally {
     frames: u32,
@@ -250,25 +249,24 @@ enum Reader {
     Up,
 }
 
-/// How a frame moved its lines, which sorts the moves by cause.
+/// The pattern of line movement in a frame used to identify the cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum How {
     /// The reader toggled a fold, and the clicked line or a line above it
     /// moved.
     Toggled,
-    /// Following, every line on the screen moved down (the end came down
-    /// to the bottom).
+    /// Every line moved down while following as the end reached the bottom.
     AllDown,
-    /// Following, lines below a change moved down, and the transcript was
-    /// shorter than the screen, its start at the top.
+    /// Lines below a change moved down while following. The whole transcript
+    /// fit on screen and started at the top.
     Short,
-    /// Following, lines below a change moved down, with blank space below
-    /// the end.
+    /// Lines below a change moved down while following with space below the
+    /// end.
     Gap,
-    /// Following, lines below a change moved down, with the end at the
+    /// Lines below a change moved down while following with the end at the
     /// bottom.
     AtEnd,
-    /// Scrolled up, a line moved.
+    /// A line moved while the reader was scrolled up.
     Up,
 }
 
@@ -284,46 +282,47 @@ enum What {
 
 type Cause = (How, What);
 
-/// A window's width and height, and its pixel ratio in hundredths.
+/// Window width, height, and pixel ratio in hundredths.
 type WindowSize = (u32, u32, u32);
 
 /// A move the meter allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Allowed {
-    /// "Working…" or a note waiting at the end went down into the blank
-    /// space below the end, as what came above them took their place.
+    /// New output pushed "Working…" or a pending note into the space below
+    /// the end.
     Room,
-    /// A taller view gave back what a shorter one took.
+    /// The view grew taller and reversed an earlier upward shift.
     GiveBack,
-    /// A follower closed the fold that capped the view, which goes to the
-    /// end.
+    /// Closing the fold that capped the view while following returned the
+    /// view to the end.
     CapCloses,
-    /// An end in sight got shorter on the bottom edge, as a follower's does
-    /// and as a fold closed leaves it, and the lines came down with it.
+    /// The visible transcript got shorter while following or closing a fold.
+    /// Lines moved down to keep the end at the bottom.
     EndShorter,
 }
 
 /// What the sessions measured.
 #[derive(Default)]
 struct Meter {
-    /// By step, view and where the reader was.
+    /// Frame counts and shifts by step, view, and reader position.
     tallies: BTreeMap<(Step, usize, Reader), Tally>,
-    /// By the window's size and pixel ratio (in hundredths), view and where
-    /// the reader was.
+    /// Counts and shifts by window size and pixel ratio (in hundredths),
+    /// view, and reader position.
     sizes: BTreeMap<(WindowSize, usize, Reader), Tally>,
-    /// The frames that moved a line, by cause, step and view.
+    /// Frames with a shift by cause, step, and view.
     causes: BTreeMap<(Cause, Step, usize), Tally>,
     /// The moves the meter allows, by step and view.
     allowed: BTreeMap<(Allowed, Step, usize), Tally>,
-    /// The largest move of each cause in each step and view, with the
-    /// screens before and after.
+    /// Largest shift for each cause, step, and view with the frames before
+    /// and after.
     examples: BTreeMap<(Cause, Step, usize), (u32, String)>,
-    /// Round trips (a panel, the composer, the menu, the window) that left
-    /// a line off its row, by step and view, with the largest move.
+    /// Round trips that left a line out of place after a panel, the
+    /// composer, the menu, or the window returned to its original state.
+    /// Tallies include the largest shift per step and view.
     trips: BTreeMap<(Step, usize), Tally>,
     trip_examples: BTreeMap<(Step, usize), (u32, String)>,
-    /// The frames whose lines moved sideways on their rows, by step and
-    /// view, with the largest move.
+    /// Frames with horizontal movement and the largest such shift per step
+    /// and view.
     sideways: BTreeMap<(Step, usize), Tally>,
     side_examples: BTreeMap<(Step, usize), (u32, String)>,
 }
@@ -341,8 +340,9 @@ impl Meter {
         self.trips.values().map(|tally| tally.shifted).sum()
     }
 
-    /// A row for each step and a column for each view and where the reader
-    /// was, each cell "frames · shifted · max / total px".
+    /// Builds a table with one row per step and one column per combination
+    /// of view and reader position. Cells show "frames · shifted · max /
+    /// total px".
     fn table(&self) -> String {
         let mut out = String::new();
         let columns: Vec<String> = (0..VIEWS.len())
@@ -533,8 +533,8 @@ impl Meter {
     }
 }
 
-/// The words of `text` the session made, `w` and a number, past a word
-/// cut short.
+/// Returns the generated words (`w` followed by a number) in `text`,
+/// skipping any truncated at an ellipsis.
 fn words(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = None;
@@ -563,7 +563,6 @@ fn words(text: &str) -> Vec<&str> {
     out
 }
 
-/// What "Working…" says.
 const WORKING: &str = "Working…";
 
 /// A line of text on the screen.
@@ -576,10 +575,9 @@ struct Line {
     text: String,
 }
 
-/// Each line of `lines` by what tells it from every other line there, its
-/// first word no other line has, or "Working…", with its index in `lines`.
-/// Lines that share all their words, and lines of no word of the session,
-/// are left out.
+/// Maps each line's first unique generated word to its index in `lines`. A
+/// single "Working…" line gets its own key. Skips other lines without a
+/// unique word.
 fn ids(lines: &[Line]) -> HashMap<String, usize> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let all: Vec<Vec<&str>> = lines.iter().map(|line| words(&line.text)).collect();
@@ -610,27 +608,28 @@ fn ids(lines: &[Line]) -> HashMap<String, usize> {
 /// How the lines of a frame moved from the frame before.
 #[derive(Default)]
 struct Moved {
-    /// The most device pixels a line moved that no rule allows, down while
-    /// following and at all while reading.
+    /// Largest unexpected shift in device pixels. Only downward shifts count
+    /// while following. Both directions count while reading.
     px: u32,
     /// The line that moved most, from where to where.
     line: Option<(String, i32, i32)>,
     /// The highest line both frames show moved down too, so every line did.
     all: bool,
-    /// The most a line below what changed moved, down into the blank below
-    /// the end while following, either way while reading (rule 10).
+    /// Largest shift below the change (rule 10). While following, only
+    /// downward shifts into blank space count. While reading, both
+    /// directions count.
     room: u32,
     /// The most any line moved up.
     up: u32,
-    /// The most a line whose text stayed moved sideways, and which, from
-    /// what column to what column.
+    /// Largest horizontal shift of an unchanged line. `side_line` records
+    /// the line and the old and new columns.
     side: u32,
     side_line: Option<(String, i32, i32)>,
 }
 
-/// The device row in `before` from which the lines are below what changed
-/// in `after`. That is the first line that went or says something else, or
-/// the first line that came, at the line above it.
+/// Returns the first affected device row in `before`. For a deletion or
+/// edit, uses the first missing or changed line. For an insertion, uses the
+/// row immediately below the preceding line.
 fn changed_from(before: &[Line], after: &[Line]) -> i32 {
     let (was, now) = (ids(before), ids(after));
     let id_of = |ids: &HashMap<String, usize>, at: usize| {
@@ -667,13 +666,14 @@ fn changed_from(before: &[Line], after: &[Line]) -> i32 {
     from
 }
 
-/// How the lines of `before` that `after` shows again moved, where a line
-/// going up counts only when `following` is false. Lines of `before` below
-/// the row `below` are left out (the fold a click toggled there moves
-/// them), and the clicked line and those above it count that move at all.
-/// `blank` is the blank space below the end before, and from the rows
-/// `ends` on (before, after) the frames show "Working…" and the notes
-/// waiting.
+/// Measures movement of lines visible in both frames. Upward shifts count
+/// only when `following` is false. After a fold toggles, lines below the
+/// clicked row (`below`) can move freely. The meter still checks the clicked
+/// line and those above it.
+///
+/// `blank` is the space below the end in the previous frame. The two rows in
+/// `ends` mark the start of "Working…" and pending notes before and after
+/// the change.
 fn moves(
     before: &[Line],
     after: &[Line],
@@ -710,9 +710,9 @@ fn moves(
         } else {
             0
         };
-        // (Output that grows on the screen pushes what is below it into the
-        // blank, and while the reader reads, past the bottom edge. "Working…"
-        // and the notes waiting ride on the end.)
+        // Growing output pushes lines into the available space or past the
+        // bottom when the reader has scrolled up. "Working…" and pending
+        // notes move with the end.
         let rides = (to >= ends.1 && to > from) || (from >= ends.0 && !following);
         if px > 0
             && below.is_none()
@@ -733,22 +733,21 @@ fn moves(
     moved
 }
 
-/// A frame's transcript as it was painted, and how the view stood.
+/// Transcript text and view state for one rendered frame.
 #[derive(Clone)]
 struct Shot {
-    /// Each line of text in the transcript, top to bottom, its pieces on
-    /// one row joined.
+    /// Transcript lines from top to bottom with fragments on the same row
+    /// joined.
     lines: Vec<Line>,
     following: bool,
     /// The frame followed the end.
     followed: bool,
     /// A fold the follower opened caps the view.
     capped: bool,
-    /// How far the end is below the bottom edge, in device pixels, and
-    /// above it, below zero, by the blank's height.
+    /// Distance from the bottom edge to the end in device pixels. Negative
+    /// values indicate blank space below the end.
     below: i32,
-    /// Each row's key and its height as measured, in logical pixels, in
-    /// order.
+    /// Row keys in display order with measured heights in logical pixels.
     heights: Vec<(RowKey, Option<f32>)>,
     /// The row at the top of the screen.
     top_row: Option<RowKey>,
@@ -758,17 +757,17 @@ struct Shot {
     blank: i32,
     /// The transcript's start shows at its top.
     start: bool,
-    /// The device row "Working…" and the notes waiting start at, or the
-    /// bottom of the screen.
+    /// Device row where "Working…" and pending notes start or the bottom of
+    /// the screen if neither appears.
     end: i32,
-    /// The device rows the transcript shows, from and to.
+    /// First and last visible device rows of the transcript.
     top: i32,
     bottom: i32,
 }
 
 impl Shot {
-    /// How much shorter the rows from the last frame's top row to the end
-    /// got since `last`, in device pixels, or nothing where that row went.
+    /// Returns the decrease in height from the previous top row to the end
+    /// in device pixels. Returns zero if that row is missing.
     fn lost_since(&self, last: &Shot) -> i32 {
         let Some(top) = last.top_row else {
             return 0;
@@ -814,7 +813,7 @@ impl Shot {
     }
 }
 
-/// What is live at the end of the transcript, which names the next step.
+/// The activity at the end of the transcript determines the next step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Live {
     Working,
@@ -823,8 +822,8 @@ enum Live {
     Result,
 }
 
-/// A session, played into the app's window a change at a time, each frame
-/// drawn and measured.
+/// A session played one change at a time in an app window. The meter records
+/// each frame.
 struct Run<'m> {
     cx: HeadlessAppContext,
     window: AnyWindowHandle,
@@ -850,19 +849,19 @@ struct Run<'m> {
     /// A message waiting to be read.
     waiting: Option<String>,
     notes: u64,
-    /// What shorter views took since the reader last started following, in
-    /// device pixels, which taller ones may give back.
+    /// Height lost to shorter views since the reader started following, in
+    /// device pixels. Taller views can restore it.
     taken: i32,
-    /// The frames measured are of a fold a follower opened, whose line and
-    /// those above it may go up to keep the end in view.
+    /// The reader opened a fold while following. Its line and those above
+    /// may move up to keep the end in view.
     lifting: bool,
-    /// The frames measured are of a fold the reader closed, which leaves no
-    /// blank below the end while rows are hidden above.
+    /// The reader closed a fold. The end stays at the bottom while earlier
+    /// rows remain above the screen.
     closing: bool,
 }
 
-/// An app in a headless window with the app's fonts, `size` logical pixels,
-/// showing a session that follows `feed`.
+/// Opens a headless window with the app's fonts and a session that follows
+/// `feed`. The window size is in logical pixels.
 fn open(
     size: (f32, f32),
     scale: f32,
@@ -921,8 +920,8 @@ impl<'m> Run<'m> {
         meter: &'m mut Meter,
     ) -> Self {
         let mut run = Self::bare(seed, view, (size, scale), scrolled, thinking, meter);
-        // A history the turns come after, so the transcript fills the
-        // screen in some sessions and not in others.
+        // Varies the amount of history so only some sessions fill the
+        // screen.
         let earlier = run.rng.below(4);
         run.history(earlier);
         run
@@ -976,7 +975,7 @@ impl<'m> Run<'m> {
         run
     }
 
-    /// The session's history, `earlier` turns, drawn and settled.
+    /// Draws `earlier` turns of history and waits for the layout to settle.
     fn history(&mut self, earlier: u64) {
         let run = self;
         for _ in 0..earlier {
@@ -997,7 +996,7 @@ impl<'m> Run<'m> {
         run.last = Some(shot);
     }
 
-    /// `n` words no other text has.
+    /// Generates `n` unique words.
     fn words(&mut self, n: u64) -> String {
         let words: Vec<String> = (0..n.max(1))
             .map(|_| {
@@ -1008,8 +1007,8 @@ impl<'m> Run<'m> {
         words.join(" ")
     }
 
-    /// A name several lines may have, which the meter doesn't find a line
-    /// by.
+    /// Generates a name that can recur on several lines. The meter ignores
+    /// these names when matching lines.
     fn name(&mut self, kind: char) -> String {
         self.word += 1;
         format!("{kind}{}", self.word)
@@ -1048,18 +1047,18 @@ impl<'m> Run<'m> {
         real::settle(&mut self.cx, self.window);
     }
 
-    /// Lets through what waits and draws a frame.
+    /// Processes pending work and draws a frame.
     fn draw(&mut self) {
         self.wait(20);
         self.cx.run_until_parked();
         real::frame(&mut self.cx, self.window);
     }
 
-    /// The transcript as the frame just drawn painted it.
+    /// Returns the transcript as drawn in the latest frame.
     fn shot(&mut self) -> Shot {
         let transcript = self.transcript();
         let window = self.window;
-        // (Text that floats over the transcript isn't its.)
+        // Exclude text in overlays above the transcript.
         let (lines, scale, over, rem) = self
             .cx
             .update_window(window, |_, window, _| {
@@ -1176,10 +1175,9 @@ impl<'m> Run<'m> {
         })
     }
 
-    /// Draws the frames a change makes, until they stop changing, and
-    /// counts each under `step`. Lines below the row `below` of the frame
-    /// before aren't counted in the first (a fold toggled on that row moves
-    /// them).
+    /// Draws until frames stop changing and counts each under `step`. The
+    /// first frame excludes movement below the toggled fold at row `below`
+    /// in the previous frame.
     fn frames_below(&mut self, step: Step, below: Option<i32>) {
         let mut below = below;
         for _ in 0..4 {
@@ -1202,9 +1200,8 @@ impl<'m> Run<'m> {
         self.frames_below(step, None);
     }
 
-    /// Counts how the lines of `shot` moved from the last frame's. Lines
-    /// below the row `below` of the last frame aren't counted, and a line
-    /// above it counts that moves up as well as down.
+    /// Measures line shifts since the previous frame. Ignores lines below
+    /// `below` and checks for shifts in either direction above it.
     fn measure(&mut self, step: Step, shot: &Shot, below: Option<i32>) {
         let Some(last) = &self.last else {
             return;
@@ -1222,8 +1219,8 @@ impl<'m> Run<'m> {
             );
         }
         let following = shot.following && last.following;
-        // (Following, a line may go up as what comes at the end pushes it,
-        // but not in the frame of a toggle, unless a follower opened it.)
+        // Following allows lines to move up with new output. During a fold
+        // toggle, only opening a fold while following allows this.
         let moved = moves(
             &last.lines,
             &shot.lines,
@@ -1240,18 +1237,17 @@ impl<'m> Run<'m> {
                 .add(moved.room);
         }
         let mut px = moved.px;
-        // An end that got shorter, followed or with a fold the reader
-        // closed, comes to the bottom edge while rows are hidden above, or
-        // the start to the top edge where all of it fits, and the lines above
-        // what changed come down with it, every one of them by what the rows
-        // lost and the end was below the bottom edge.
+        // When the transcript gets shorter while following or closing a
+        // fold, the end stays at the bottom. If everything fits, the start
+        // stays at the top. Lines above the change can move down by the same
+        // amount.
         if px > 0 && (shot.below.abs() <= 1 || shot.start) && (following || self.closing) {
-            // (Where all of it fits now, its start on the top edge, by what
-            // it lost less the blank below the end.)
+            // Subtract the previous distance below the bottom edge and any
+            // blank space now visible below the end.
             let lost = shot.lost_since(last) - last.below + shot.below.min(0);
             let (was, now) = (ids(&last.lines), ids(&shot.lines));
-            // (Lines below the first that went or says something else go
-            // with the end. Lines that come at the top are the view's.)
+            // Lines below the first missing or changed line follow the end.
+            // Ignore lines newly visible at the top of the view.
             let gone = was
                 .iter()
                 .filter(|(id, from)| {
@@ -1261,7 +1257,7 @@ impl<'m> Run<'m> {
                 .map(|(_, from)| last.lines[*from].row)
                 .min()
                 .unwrap_or(i32::MAX);
-            // (A line that came under one both frames show.)
+            // Find a new line below one visible in both frames.
             let mut above = None;
             let mut came = i32::MAX;
             let mut order: Vec<(&String, &usize)> = now.iter().collect();
@@ -1277,7 +1273,6 @@ impl<'m> Run<'m> {
                     }
                 }
             }
-            // ("Working…" and the notes waiting ride on the end.)
             let change = gone.min(came).min(last.end);
             let moves: Vec<i32> = was
                 .iter()
@@ -1302,8 +1297,7 @@ impl<'m> Run<'m> {
         }
         // A line whose text stays keeps its column.
         let side = moved.side;
-        // A shorter view takes, and a taller one gives back what shorter ones
-        // took, while following.
+        // While following, the view can grow back by as much as it shrank.
         if following && step.takes() {
             self.taken += moved.up as i32;
         }
@@ -1414,8 +1408,8 @@ impl<'m> Run<'m> {
         }
     }
 
-    /// Counts the frame `shot` under the move `allowed`, by the most a line
-    /// moved from the last frame's place, which the meter allows.
+    /// Records the largest line shift from the previous frame to `shot`
+    /// under the permitted movement `allowed`.
     fn allow(&mut self, allowed: Allowed, step: Step, shot: &Shot) {
         let Some(last) = &self.last else {
             return;
@@ -1436,14 +1430,14 @@ impl<'m> Run<'m> {
             .add(most);
     }
 
-    /// How many rows the transcript has.
     fn row_count(&mut self) -> usize {
         self.transcript().map_or(0, |transcript| {
             self.cx.update(|cx| transcript.read(cx).rows.len())
         })
     }
 
-    /// A frame the reader's own move made, which nothing is counted for.
+    /// Updates the reference frame after the reader's own move without
+    /// counting the shift.
     fn moved(&mut self) {
         for _ in 0..3 {
             self.draw();
@@ -1452,7 +1446,7 @@ impl<'m> Run<'m> {
         self.last = Some(shot);
     }
 
-    /// The wheel over the transcript, up by `dy` when positive.
+    /// Scrolls over the transcript. A positive `dy` scrolls up.
     fn wheel(&mut self, dy: f32) {
         let Some(last) = &self.last else {
             return;
@@ -1474,8 +1468,8 @@ impl<'m> Run<'m> {
             .unwrap();
     }
 
-    /// A reader who keeps scrolled up and follows again scrolls up a few
-    /// lines.
+    /// Scrolls up a few lines if a reader who wants to stay scrolled up
+    /// starts following again.
     fn scroll_up(&mut self) {
         let following = self.last.as_ref().is_some_and(|last| last.following);
         if self.scrolled && following {
@@ -1486,11 +1480,10 @@ impl<'m> Run<'m> {
         }
     }
 
-    /// Now and then, what may come at any time (a notice, a job's end, a
-    /// message the user sends meanwhile, the reader toggling a fold, a panel
-    /// or the composer or the menu that opens and closes, or the window
-    /// getting shorter and taller again). Returns whether a notice came, after
-    /// which the agent's text goes on in an item of its own.
+    /// Occasionally inserts a notice, job completion, user message, fold
+    /// toggle, panel change, or resize. The composer and menu can change
+    /// too. Returns true after a notice because subsequent agent text starts
+    /// a new item.
     fn meanwhile(&mut self) -> bool {
         let notice = self.rng.chance(6);
         if notice {
@@ -1538,9 +1531,10 @@ impl<'m> Run<'m> {
         }
     }
 
-    /// One of the panels, the composer, the menu or the window's height
-    /// changes, now and then with output meanwhile, and changes back. With
-    /// nothing between, every line is back on its row.
+    /// Changes a panel, the composer, the menu, the window height, or the
+    /// view and then changes it back. The session sometimes produces output
+    /// in between. Without new output, lines should return to their original
+    /// rows.
     fn round_trip(&mut self) {
         let before = self.last.clone();
         let output = self.rng.chance(25);
@@ -1571,10 +1565,10 @@ impl<'m> Run<'m> {
         } else {
             self.frames(close);
         }
-        // (The chip comes with the agent's questions, which are output.
-        // Another view closes a follower's blank, as End does, and one that
-        // shows the end of a follower whose end a fold took off the screen
-        // follows there, so the way back is at the end.)
+        // The question chip comes with new output. Switching views while
+        // following removes blank space like End does. If a fold pushed the
+        // end off screen and another view reveals it, switching back also
+        // returns to the end.
         let closes = kind == 5
             && before
                 .as_ref()
@@ -1698,7 +1692,7 @@ impl<'m> Run<'m> {
         }
     }
 
-    /// Clicks at `position`, pressed and let go.
+    /// Simulates a mouse press and release at `position`.
     fn click(&mut self, position: Point<Pixels>) {
         self.cx
             .update_window(self.window, |_, window, cx| {
@@ -1734,12 +1728,13 @@ impl<'m> Run<'m> {
                 );
             })
             .unwrap();
-        // (A click on an open thought closes it once it proves single.)
+        // A single click closes an open thought once the double-click
+        // interval expires.
         self.wait(600);
     }
 
-    /// The folds on the screen, bottom first, by their rows' keys and their
-    /// toggles' ids.
+    /// Returns the row key and toggle ID of each visible fold from bottom to
+    /// top.
     fn folds(&mut self) -> Vec<(RowKey, ElementId)> {
         let Some(transcript) = self.transcript() else {
             return Vec::new();
@@ -1767,7 +1762,7 @@ impl<'m> Run<'m> {
             .collect()
     }
 
-    /// The height of the row `key` as last laid out, if it was.
+    /// Returns the height of row `key` at its last layout, if available.
     fn row_height(&mut self, key: RowKey) -> Option<f32> {
         let transcript = self.transcript()?;
         self.cx.update(|cx| {
@@ -1780,8 +1775,8 @@ impl<'m> Run<'m> {
         })
     }
 
-    /// Where to click the toggle `id`, on its first line, if it shows wholly
-    /// inside the transcript.
+    /// Returns a click position on the first line of toggle `id` if fully
+    /// visible in the transcript.
     fn toggle_at(&mut self, id: &ElementId) -> Option<Point<Pixels>> {
         let last = self.last.clone()?;
         let id = id.clone();
@@ -1805,8 +1800,8 @@ impl<'m> Run<'m> {
         ))
     }
 
-    /// Toggles the lowest fold among the screen's last rows, or toggles
-    /// back the one the reader toggled.
+    /// Toggles the lowest fold among the last visible rows or reverses the
+    /// previous toggle.
     fn toggle(&mut self) {
         let candidates = match self.opened.take() {
             Some(fold) => vec![fold],
@@ -1860,10 +1855,9 @@ impl<'m> Run<'m> {
         if opened {
             self.opened = Some((key, id));
         }
-        // The frames the toggle makes keep the clicked line and every line
-        // above it on their rows. A follower's fold opened moves them up as
-        // a following frame does, to keep the end in view, and closing the
-        // fold that capped the view goes to the end.
+        // The clicked line and those above it should stay in place. While
+        // following, opening a fold can move lines up to keep the end
+        // visible. Closing a fold that capped the view returns to the end.
         let capped_closes = last.capped && !opened && !shot.capped;
         self.lifting = last.followed && opened;
         self.closing = !opened;
@@ -1898,7 +1892,7 @@ impl<'m> Run<'m> {
         self.scroll_up();
     }
 
-    /// A thought streams, from what was live.
+    /// Streams a thought after the current activity.
     fn think(&mut self) {
         if self.live == Live::Reply {
             return;
@@ -1919,8 +1913,8 @@ impl<'m> Run<'m> {
         }
     }
 
-    /// A call, which comes after what is live, its result, and Working…
-    /// after it.
+    /// Adds a call after the current activity, then the result and
+    /// "Working…".
     fn call(&mut self) {
         let step = if self.live == Live::Thought {
             Step::ThoughtCall
@@ -1990,8 +1984,8 @@ impl<'m> Run<'m> {
         self.meanwhile();
     }
 
-    /// The reply streams, from what was live, in pieces, and now and then
-    /// a pause, after which Working… shows and a call may come.
+    /// Streams the reply in chunks after the current activity. Pauses can
+    /// bring back "Working…" and lead to a call.
     fn reply(&mut self) {
         let step = match self.live {
             Live::Result => Step::CallReply,
@@ -2086,11 +2080,10 @@ impl<'m> Run<'m> {
     }
 }
 
-/// The pixel ratios the meter plays at, by turns.
+/// Pixel ratios used in rotation.
 const SCALES: [f32; 4] = [1., 1.25, 1.5, 2.];
 
-/// The window sizes the meter plays at, the first three in the test's own
-/// run.
+/// Window sizes for the meter. The default run uses the first three.
 const SIZES: [(f32, f32); 6] = [
     (900., 640.),
     (1300., 900.),
@@ -2100,10 +2093,10 @@ const SIZES: [(f32, f32); 6] = [
     (1500., 1000.),
 ];
 
-/// Plays sessions in every view, with the reader following and with the
-/// reader scrolled up, the agent's thinking folded and shown whole:
-/// `seeds` of them at every size, else one at each of the first three
-/// sizes, its thinking folded or whole by turns.
+/// Runs each view both while following and while scrolled up. With `seeds`,
+/// runs that many sessions at every size with thinking both folded and
+/// expanded. Otherwise, runs one at each of the first three sizes and
+/// alternates between folded and expanded thinking.
 fn measure(seeds: Option<u64>) -> Meter {
     let mut meter = Meter::default();
     let (sizes, turns) = match seeds {
@@ -2139,11 +2132,6 @@ fn measure(seeds: Option<u64>) -> Meter {
     meter
 }
 
-/// Following a session, no line moves down from one frame to the next,
-/// and scrolled up none moves at all, through every live step of a turn
-/// and every panel, menu and resize around it, in every view, but for the
-/// moves the meter allows. What opens and closes again puts every line
-/// back on its row.
 #[path = "following_tests.rs"]
 mod following;
 
@@ -2190,9 +2178,9 @@ fn no_line_moves_down_as_an_agent_works() {
     );
 }
 
-/// The meter counts a line that jumps down while the end stays on the
-/// bottom edge and nothing got shorter, and lets the lines come down by what
-/// the end lost.
+/// Checks that downward shifts count when the end remains at the bottom and
+/// the transcript hasn't shrunk. If it has shrunk, the lines can move down
+/// by the height lost.
 #[test]
 fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
     // (The row at the top got `by` shorter.)
@@ -2226,7 +2214,7 @@ fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
         shot.lines[at].row += 5;
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 1, "{id} went down 5 device px");
-        // Every line down by what the rows lost is the end getting shorter.
+        // All lines moved down by the height lost.
         let mut shot = last.clone();
         for line in &mut shot.lines {
             line.row += 5;
@@ -2234,14 +2222,14 @@ fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
         lose(&mut shot, 5.);
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 1);
-        // One line of many down by what the rows lost isn't.
+        // A single line moving down by that amount still counts as a shift.
         let mut shot = last.clone();
         shot.lines[at].row += 5;
         lose(&mut shot, 5.);
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 2);
-        // Where all of it fits now, every line down by what the rows lost
-        // less the blank below the end is the start coming to the top edge.
+        // Everything fits now. The start aligns with the top edge, so
+        // subtract the new gap below the end from the allowed movement.
         let mut shot = last.clone();
         for line in &mut shot.lines {
             line.row += 30;
@@ -2250,13 +2238,13 @@ fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
         (shot.start, shot.below) = (true, -18);
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 2);
-        // Down by all the rows lost isn't, then.
+        // Moving by the full height lost would overshoot.
         for line in &mut shot.lines {
             line.row += 18;
         }
         run.measure(Step::ReplyGrows, &shot, None);
         assert_eq!(run.meter.shifted(), 3);
-        // Nor, reading, a line that jumps up.
+        // An upward shift also counts when the reader has scrolled up.
         run.last.as_mut().unwrap().following = false;
         let mut shot = last.clone();
         shot.following = false;
@@ -2266,8 +2254,8 @@ fn the_meter_counts_a_line_that_jumps_down_at_the_end() {
     }
 }
 
-/// A session's window for the answer panel's tests, `size` logical pixels,
-/// in Quiet, with twelve turns of history drawn and settled.
+/// Opens a Quiet session for answer panel tests and waits for twelve turns
+/// of history to settle. The window size is in logical pixels.
 fn with_turns(
     size: (f32, f32),
 ) -> (
@@ -2362,15 +2350,13 @@ fn transcript_end(
     (transcript, row)
 }
 
-/// The answer panel takes its room from the transcript, in the column
-/// above the composer. A follower's end stays in sight above it as the
-/// agent asks and the panel opens, and as the panel closes and opens again,
-/// with no more blank under the end than before.
+/// Checks that the answer panel takes space from the transcript above the
+/// composer. While following, the end stays visible with the same gap below
+/// it as the panel opens, closes, and reopens.
 #[test]
 fn a_followers_end_stays_above_the_answer_panel() {
-    // (Tall enough that the panel takes less than the view keeps, which
-    // GPUI's list needs to give the lines back as it closes, as the test
-    // below says.)
+    // The panel here takes less space than the transcript keeps. The tall
+    // tray test below covers the opposite case.
     let (mut cx, window, workspace, session, feed) = with_turns((900., 900.));
     let (before, end) = transcript_end(&mut cx, window, &workspace);
     let blank = before.bottom() - end.bottom();
@@ -2394,8 +2380,8 @@ fn a_followers_end_stays_above_the_answer_panel() {
     let asked = check(&mut cx, "asked");
     assert!(asked.bottom() <= panel.top(), "{asked:?} {panel:?}");
     let view = cx.update(|cx| workspace.read(cx).session_view().clone());
-    // Closed, with its questions still open, which the chip above the
-    // composer says.
+    // The chip above the composer indicates pending questions after the
+    // panel closes.
     cx.update(|cx| {
         let panel = view.read(cx).answer_panel().cloned().unwrap();
         panel.update(cx, |_, cx| {
@@ -2416,8 +2402,8 @@ fn a_followers_end_stays_above_the_answer_panel() {
     assert_eq!(opened.size.height, asked.size.height);
 }
 
-/// A reader scrolled up keeps the lines they read where they are as the
-/// answer panel opens below them.
+/// Checks that opening the answer panel preserves line positions when the
+/// reader has scrolled up.
 #[test]
 fn a_reader_keeps_their_place_as_the_answer_panel_opens() {
     let (mut cx, window, workspace, session, feed) = with_turns((900., 700.));
@@ -2463,12 +2449,11 @@ fn a_reader_keeps_their_place_as_the_answer_panel_opens() {
     assert!((now.top() - top.1).abs() < px(0.5), "{top:?} now {now:?}");
 }
 
-/// In a short window with the composer expanded, the answer panel and the
-/// approval tray give way to the transcript's newest lines and the
-/// composer, which stay in sight, and scroll together, with room for a
-/// whole button. At the window's smallest, zoomed to 150 %, the transcript
-/// gives way too, and at 200 % the composer scrolls with them, so every
-/// button stays within reach.
+/// Checks that the answer panel and approval tray scroll together in a short
+/// window with the composer expanded. The newest lines and composer stay
+/// visible with room for a whole button. At the smallest window size and
+/// 150% zoom, the transcript also gives up space. At 200%, the composer
+/// scrolls with the panels so every button remains accessible.
 #[test]
 fn the_panel_and_the_tray_give_way_in_a_short_window() {
     for (size, zoom) in [
@@ -2501,8 +2486,8 @@ fn the_panel_and_the_tray_give_way_in_a_short_window() {
             .update_window(window, |_, window, _| window.rem_size())
             .unwrap();
         let transcript = transcript_bounds(&mut cx, &workspace);
-        // (The column reaches past its rows by the room it keeps for their
-        // shadows, which the transcript and the composer stand under.)
+        // Exclude space reserved for shadows. The transcript and composer
+        // extend under the shadows.
         let room = px(12.);
         let column = bounds_of(&mut cx, window, "composer-above").unwrap();
         let above = Bounds::from_corners(
@@ -2512,7 +2497,6 @@ fn the_panel_and_the_tray_give_way_in_a_short_window() {
         let composer = bounds_of(&mut cx, window, "composer").unwrap();
         let send = bounds_of(&mut cx, window, "answer-send").unwrap();
         let approve = bounds_of(&mut cx, window, "approval-approve").unwrap();
-        // (At 150 % in the smallest window the transcript gives way too.)
         if zoom == 1. {
             assert!(
                 transcript.size.height >= rem * 4. - px(0.5),
@@ -2520,7 +2504,6 @@ fn the_panel_and_the_tray_give_way_in_a_short_window() {
             );
             assert!(transcript.bottom() <= above.top() + px(0.5), "{size:?}");
         }
-        // (Where nothing else fits, the composer scrolls with them.)
         let composer_scrolls = cx
             .update_window(window, |_, window, _| {
                 window
@@ -2582,10 +2565,9 @@ fn the_panel_and_the_tray_give_way_in_a_short_window() {
     }
 }
 
-/// A view that got shorter than the end moved below it gives the lines
-/// back as it gets taller again, also where the end went more than the new
-/// view's height below its bottom edge, so a tall approval tray that closes
-/// leaves no blank under a follower's end.
+/// Checks that closing a tall approval tray restores the lines without
+/// leaving extra space below the end while following. The end can fall more
+/// than a full viewport below the bottom edge while the tray is open.
 #[test]
 fn a_tall_tray_that_closes_gives_the_lines_back() {
     let (mut cx, window, workspace, session, feed) = with_turns((900., 700.));

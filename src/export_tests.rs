@@ -1,5 +1,4 @@
-//! Exporting a conversation of arko's real engine, its model answered by
-//! the mock server.
+//! Tests conversation exports with the Arko engine and a mock model server.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,8 +13,8 @@ use crate::tests::{act, open};
 
 #[gpui_kit::test]
 fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext) {
-    // The reply to the plums takes a moment, long enough to try an export
-    // while it runs.
+    // Delay the reply about plums so the test can try to export during the
+    // turn.
     let mock = Mock::start(|_, body| {
         if body.contains("And the plums?") && !body.contains("And the figs?") {
             crate::testing::reply_after("a1", "Seven **pears**.", Duration::from_millis(1500))
@@ -32,7 +31,6 @@ fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
     let (window, workspace) = open(cx, 1300.);
     let view = cx.read(|cx| workspace.read(cx).session_view().clone());
-    // Before a conversation there is nothing to export.
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(crate::menus::ExportMarkdown), cx)
     });
@@ -64,8 +62,8 @@ fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext
     let session = cx.read(|cx| view.read(cx).live_session().unwrap().clone());
     act(cx, window, |window, cx| window.input("And the plums?", cx));
     act(cx, window, |window, cx| window.press("enter", cx));
-    // While the reply comes, the session says to export after it, and no
-    // file is chosen or written.
+    // During a turn, Studio asks the user to wait for the reply before
+    // exporting. It neither prompts for a file nor writes one.
     wait_until(cx, "the turn", |cx| {
         cx.read(|cx| session.read(cx).is_working())
     });
@@ -91,8 +89,9 @@ fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext
                     == 2
         })
     });
-    // A message sent as the export starts: the session refuses it, or what
-    // it read is out of date. Either way no file is chosen.
+    // Send a message as the export starts. The session either refuses the
+    // export or returns an outdated conversation. In both cases the save
+    // dialog stays closed.
     let before = notes(cx);
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(crate::menus::ExportMarkdown), cx);
@@ -128,7 +127,8 @@ fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext
                     == 3
         })
     });
-    // The UI has only a late part, as it does when a long feed was trimmed.
+    // Simulate a long feed that's been trimmed. The UI has only the end of
+    // the conversation.
     let feed = cx.read(|cx| {
         view.read(cx)
             .live_session()
@@ -158,7 +158,7 @@ fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(crate::menus::ExportMarkdown), cx)
     });
-    // The save dialog opens only after the saved history was read.
+    // Studio reads the saved history before opening the save dialog.
     wait_until(cx, "the save dialog", |cx| cx.did_prompt_for_new_path());
     let file = temp.path().join("pears.md");
     cx.simulate_new_path_selection(|folder| {
@@ -220,8 +220,9 @@ fn export_writes_the_conversation_where_the_user_chooses(cx: &mut TestAppContext
     });
 }
 
-/// The save dialog can't open (Linux without a desktop portal): Arko offers
-/// to save the conversation in the folder the dialog would have opened.
+/// Checks the fallback when the save dialog can't open (for example, on
+/// Linux without a desktop portal). Studio offers to save the conversation
+/// in the folder the dialog would have opened.
 #[gpui_kit::test]
 fn when_the_save_dialog_cant_open_the_export_is_offered_a_place(cx: &mut TestAppContext) {
     use crate::backend::FakeBackend;

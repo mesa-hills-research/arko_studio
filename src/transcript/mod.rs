@@ -1,17 +1,18 @@
-//! The transcript: a session's feed as the reader sees it, in the main
-//! column (the main agent's) and in the workers panel (a worker's).
+//! The transcript shows a session's feed in the main column for the main
+//! agent and in the workers panel for a worker.
 //!
-//! A [`TranscriptView`] subscribes to the session's [`Feed`] itself. The
-//! updates are drained off the UI thread into an inbox and applied once per
-//! frame, when the view draws ([`inbox`]). The rows live in a virtualized
-//! list that follows the latest row while the reader is at the bottom and
-//! keeps the reader's place otherwise ([`list`]). An
-//! assistant's text is one Markdown document per entry, shown as one row per
-//! top-level block, so a long answer only lays out the blocks on screen and
-//! a finished block is never parsed again.
+//! Each [`TranscriptView`] subscribes directly to the session's [`Feed`]. A
+//! background task drains updates into an inbox. The view applies them once
+//! per frame when it draws ([`inbox`]). The virtualized list follows new
+//! rows while the reader is at the bottom and otherwise keeps the reader's
+//! place ([`list`]).
 //!
-//! Mount it with [`TranscriptView::cached`], so that what happens around it
-//! (a keystroke in the composer) doesn't draw it again.
+//! Each assistant entry has one Markdown document with a row per top-level
+//! block. Even for a long answer, only the blocks on screen need layout.
+//! Finished blocks don't need parsing again.
+//!
+//! Mount the view with [`TranscriptView::cached`] to avoid redrawing it for
+//! unrelated changes such as a keystroke in the composer.
 
 mod code_run;
 #[cfg(test)]
@@ -77,7 +78,7 @@ pub use model::AgentFilter;
 use model::{Changes, Count, Layout, Model, QuietRow, Row, RowKey, Waiting};
 pub use nav::{FocusTranscript, Leave, SelectNext, SelectPrevious, ToggleRow};
 
-/// The key context of the transcript, for its key bindings.
+/// The key context for transcript shortcuts.
 pub const CONTEXT: &str = "Transcript";
 
 gpui_kit::actions!(
@@ -94,33 +95,34 @@ gpui_kit::actions!(
     ]
 );
 
-/// Whether every Markdown text shows as its source, which View › Show
-/// Markdown Source sets, in every window until the app closes. Each entry
-/// can still be turned the other way from its menu.
+/// The View › Show Markdown Source setting. It applies to all windows until
+/// the app closes. Readers can still switch individual entries through their
+/// menus.
 #[derive(Default)]
 pub(crate) struct ShowSource(bool);
 
 impl Global for ShowSource {}
 
-/// Whether the session shows Markdown text as its source.
+/// Returns whether the app displays Markdown source by default.
 pub fn show_source(cx: &App) -> bool {
     cx.try_global::<ShowSource>().is_some_and(|show| show.0)
 }
 
-/// Turns the session's source view on or off, for every transcript. Each
-/// shows every entry that way, whatever its reader chose before.
+/// Turns source view on or off for all transcripts in every window. The new
+/// setting overrides earlier choices for individual entries.
 pub fn set_show_source(show: bool, cx: &mut App) {
     cx.set_global(ShowSource(show));
 }
 
-/// Sets up what the transcripts share, before the first window.
+/// Initializes shared transcript settings and menus before the first window
+/// opens.
 pub fn init(cx: &mut App) {
     cx.set_global(ShowSource(false));
     menu::init(cx);
 }
 
-/// How much of a screen Page Up and Page Down scroll: a few lines stay in
-/// sight.
+/// The fraction of a screen scrolled by Page Up and Page Down. A few lines
+/// remain visible.
 const PAGE: f32 = 0.9;
 
 /// How long the hover actions stay after the pointer left their entry.
@@ -137,46 +139,46 @@ pub const CODE_LINES: usize = 40;
 /// embedded images).
 const IMAGE_BUDGET: usize = 64 * 1024 * 1024;
 
-/// How many bytes of encoded images, read from the session's store, a
-/// transcript keeps ready for the image cache: those drawn last.
+/// The maximum bytes of encoded image data kept ready for the image cache.
+/// The transcript retains the most recently drawn images from the session
+/// store.
 const IMAGE_COPIES: usize = 32 * 1024 * 1024;
 
-/// How many block rows keep their views, those drawn last: some screens'
-/// worth, so that scrolling back a little finds them ready.
+/// The number of recently drawn block views to keep. A few screens' worth
+/// lets the reader scroll back a short way without rebuilding them.
 const BLOCK_VIEWS: usize = 200;
 
 /// How many views are made between two looks for views to let go.
 const RELEASE_EVERY: usize = 50;
 
-/// The latest entries made ready to show when a transcript starts over (a
-/// session opens, another conversation): the reader sees the end of it at
-/// once, and the older entries are made ready a few at a time.
+/// The number of recent entries prepared when a session opens or the
+/// conversation changes. The reader sees the end immediately. Earlier
+/// entries load a few at a time.
 const FIRST_ENTRIES: usize = 200;
-/// Older entries made ready per frame after the first: each is a Markdown
-/// parse at most, so a frame stays well under 16 ms.
+/// The number of older entries prepared per frame after the first. Each
+/// takes at most one Markdown parse to keep the frame well under 16 ms.
 const ENTRIES_PER_FRAME: usize = 100;
 
-/// How long, in milliseconds, the agent's text stops coming before
-/// "Working…" shows under it: the model may be writing a call, which shows
-/// only once it's whole.
+/// The delay in milliseconds before "Working…" appears below stalled text.
+/// The model may be writing a call that won't appear until it's complete.
 const STALL_MS: i64 = 2000;
 
-/// What the transcript asks of the views around it.
+/// Requests from the transcript to surrounding views.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptEvent {
-    /// The reader opened a worker's card: show that worker in the workers
-    /// panel.
+    /// A request to show a worker in the workers panel after the reader
+    /// opens its card.
     OpenWorker(SharedString),
     /// Edit the user's message, by its item.
     Edit(u64),
     /// Send the user's last message again for a new reply.
     Regenerate,
-    /// Branch: a new session with the conversation before the user's
-    /// message, by its item.
+    /// A request to branch into a new session with the conversation up to
+    /// but excluding the specified user message.
     Branch(u64),
-    /// Where the find is now: the find bar shows it.
+    /// The current search status for the Find bar.
     FindStatus(FindStatus),
-    /// Esc on the rows: the keyboard goes back to the composer.
+    /// A request to return focus to the composer after Esc on a row.
     Leave,
     /// Open the answer panel on the open questions of the card `item` (its
     /// line was clicked).
@@ -194,8 +196,7 @@ struct Settings {
     render_markdown: bool,
     stream_fade: bool,
     expand_thinking: bool,
-    /// The fonts, their sizes and the zoom, which every row's height
-    /// depends on.
+    /// The fonts, sizes, and zoom used to calculate all row heights.
     fonts: u64,
 }
 
@@ -221,12 +222,12 @@ impl Settings {
     }
 }
 
-/// An entry's text as Markdown: the document, and a view of each of its
-/// top-level blocks, which the rows show.
+/// The Markdown document for an entry and a row view for each top-level
+/// block.
 struct Doc {
     state: Entity<TextViewState>,
-    /// Exactly the text pushed to the document, which its blocks' source
-    /// ranges index.
+    /// The exact text passed to the document. Block source ranges index this
+    /// text.
     text: String,
     blocks: Vec<Block>,
     /// Changes when blocks are dropped (the text was replaced), so their
@@ -237,9 +238,9 @@ struct Doc {
 
 struct Block {
     id: TextBlockId,
-    /// The view of the block, made when its row is drawn: a long session
-    /// opens without a view per block of its history, and the views of
-    /// rows not drawn for long go ([`BLOCK_VIEWS`]).
+    /// The block view. Creating it on first draw avoids building a view for
+    /// every block when opening a long session. Unused views eventually
+    /// expire ([`BLOCK_VIEWS`]).
     view: Option<Entity<TextViewState>>,
     /// The frame its row was last drawn in.
     drawn: usize,
@@ -248,9 +249,8 @@ struct Block {
     /// The lines of its longest code block (one in a list item or a quote
     /// counts), for "Show all N lines".
     code_lines: usize,
-    /// What its row's height is estimated from, its characters or lines
-    /// shown rendered and the characters of each line of its source shown
-    /// as source.
+    /// Character or line counts for estimating row height in rendered mode
+    /// and the character count of each source line for source mode.
     facts: height::BlockFacts,
     lines: Vec<u32>,
 }
@@ -283,8 +283,8 @@ fn code_lines(text: &str, range: &Option<Range<usize>>, content: &TextBlockConte
     }
 }
 
-/// What the reader chose for an entry not made ready yet: what its
-/// [`EntryUi`] takes when it is.
+/// The reader's choices for an entry still in preparation. Its [`EntryUi`]
+/// adopts them once ready.
 #[derive(Debug, Clone, Copy, Default)]
 struct Chosen {
     expanded: Option<bool>,
@@ -296,19 +296,18 @@ struct Chosen {
 #[derive(Default)]
 struct EntryUi {
     doc: Option<Doc>,
-    /// A call's details or a thinking's text, opened or closed by the
-    /// reader. `None` follows the defaults.
+    /// Whether the reader expanded a call's details or a thought. `None`
+    /// uses the default.
     expanded: Option<bool>,
-    /// A thought's open state in the views of the other kind, Full or the
-    /// rest, which keep theirs apart.
+    /// The thought's expansion state in the other view mode. Full keeps its
+    /// own state separate from the other views.
     expanded_elsewhere: Option<bool>,
-    /// The Quiet row this call starts, opened or closed by the reader,
-    /// apart from the call's own details.
+    /// Whether the reader expanded the Quiet row starting with this call.
+    /// The call's own details expand separately.
     group_open: Option<bool>,
-    /// The reader turned the entry's source view the other way from the
-    /// session's ("View source", "View formatted"), so the text shows as
-    /// its Markdown source when the session's view doesn't, and the other
-    /// way round.
+    /// Whether the reader chose the opposite of the session's Markdown
+    /// setting for this entry. "View source" overrides formatted text and
+    /// "View formatted" overrides source view.
     flipped: bool,
     /// Code blocks shown whole, by block index.
     uncapped: HashSet<usize>,
@@ -318,12 +317,11 @@ struct EntryUi {
     diff: Option<Entity<DiffViewState>>,
     /// A user's message, as its row draws it.
     text: Option<SharedString>,
-    /// The characters of each line of a message's, a notice's or an
-    /// output's text, which its row's height is estimated from.
+    /// Character counts per line for estimating the height of a message,
+    /// notice, or output row.
     lines: Vec<u32>,
-    /// Whether its text's rows are a thinking's, in small text, and whether
-    /// a line ("Question", "From …") goes over its first block, for their
-    /// heights' estimates.
+    /// Flags for height estimates. Thoughts use small text. A label such as
+    /// "Question" or "From …" adds a line above the first block.
     small: bool,
     labeled: bool,
     /// How many images its item shows.
@@ -339,8 +337,8 @@ struct Run {
     handle: TextSelectionHandle,
     /// The frame its row was last drawn in.
     drawn: usize,
-    /// The text it was drawn with, which a selection that covers it copies
-    /// while it isn't drawn.
+    /// The last displayed text. A selection covering it copies this text
+    /// even when the row is off screen.
     text: SharedString,
     /// For a text drawn broken ([`wrap::Plan`]), what a copy of it takes,
     /// and what keeps that current.
@@ -369,8 +367,8 @@ fn text_look(item: &arko::remote::Item, filter: &AgentFilter) -> (bool, bool) {
     (item.kind == Kind::Thinking, labeled)
 }
 
-/// Whether the rows of an entry of `kind` show its text as plain text,
-/// whose lines its height is estimated from ([`EntryUi::lines`]).
+/// Returns whether entries of `kind` use plain text rows with heights
+/// estimated from their lines ([`EntryUi::lines`]).
 fn plain_text(kind: Kind) -> bool {
     matches!(kind, Kind::User | Kind::Notice | Kind::Output)
 }
@@ -381,11 +379,10 @@ pub type Clock = Rc<dyn Fn() -> i64>;
 /// Reads an image's bytes and format by its ID in the session's store.
 type ImageLookup = Rc<dyn Fn(u64) -> Option<(Arc<[u8]>, ImageFormat)>>;
 
-/// Images read from the session's store, ready for the image cache: those
-/// drawn last, up to [`IMAGE_COPIES`] bytes. The image cache takes a GPUI
-/// `Image`, which owns its bytes, so an image is copied out of the store
-/// as it is drawn, and the copy goes when other images take its place or
-/// when the store lets the image go.
+/// The most recently drawn images from the session store, up to
+/// [`IMAGE_COPIES`] bytes. The image cache expects a GPUI `Image` that owns
+/// its bytes. Drawing an image copies it out of the store. The copy expires
+/// when other images displace it or the store releases the image.
 #[derive(Default)]
 struct ImageCopies {
     /// The least recently drawn first.
@@ -429,11 +426,11 @@ impl ImageCopies {
     }
 }
 
-/// Where each door to a call's long text was last painted, by entry and
-/// part: the render that drew it, and its bounds in the window.
+/// The last render and window bounds of each control for expanding long call
+/// text, keyed by entry and part.
 type Doors = Rc<RefCell<HashMap<(u64, find::Place), (usize, Bounds<Pixels>)>>>;
 
-/// A session's transcript (the main agent's, or a worker's).
+/// The transcript for the main agent or a worker in one session.
 pub struct TranscriptView {
     model: Model,
     inbox: inbox::Inbox,
@@ -455,9 +452,8 @@ pub struct TranscriptView {
     /// The entries Messages shows as Quiet does, under counts the reader
     /// opened.
     seen_quiet: HashSet<u64>,
-    /// The calls of Quiet rows of one call that the reader opened, and the
-    /// thoughts the reader opened on lines of their own, which keep their
-    /// form as calls come.
+    /// Single-call Quiet rows and standalone thoughts opened by the reader.
+    /// They keep their form as new calls arrive.
     sealed: HashSet<u64>,
     /// The turns' counts the reader opened (Messages), by their first
     /// calls.
@@ -465,26 +461,26 @@ pub struct TranscriptView {
     list: list::RowList,
     focus_handle: FocusHandle,
     settings: Settings,
-    /// What workers start with unless told otherwise, which a worker's card
-    /// names only when the worker runs another.
+    /// The default worker settings. A worker card shows only values that
+    /// differ from these defaults.
     usual: crate::workers::Usual,
     /// The window the transcript is in.
     window: WindowId,
     /// A finger touched the transcript, and the touch isn't over yet as far
     /// as the transcript heard.
     touching: bool,
-    /// Whether the session shows every Markdown text as its source
-    /// ([`ShowSource`]), which a reader's choice for one entry turns the
-    /// other way ([`EntryUi::flipped`]).
+    /// The default Markdown source view for the session ([`ShowSource`]).
+    /// Readers can override it for individual entries
+    /// ([`EntryUi::flipped`]).
     show_source: bool,
     /// The calls running that can move to the background, by item, as the
     /// session's status says.
     movable: HashSet<u64>,
     /// The entry whose hover actions show.
     hovered: Option<u64>,
-    /// The row under the pointer, of an entry with hover actions: the last
-    /// one the pointer came over, as a row scrolled away from under the
-    /// pointer never says that the pointer left it.
+    /// The last row with hover actions that the pointer entered. A row that
+    /// scrolls out from under the pointer doesn't receive a pointer leave
+    /// event.
     hovered_row: Option<RowKey>,
     /// Hides the hover actions a moment after the pointer left their entry.
     hover_grace: Option<Task<()>>,
@@ -494,17 +490,17 @@ pub struct TranscriptView {
     /// What the last frame that followed the end showed, from which the
     /// marker counts what came since.
     baseline: Option<Baseline>,
-    /// The block a view switch kept on the top row, for the next switch, so
-    /// views changed and changed back come back to it.
+    /// The block kept at the top during a view switch. Switching back
+    /// restores the same block.
     view_anchor: Option<ViewAnchor>,
-    /// The row whose height a fold the reader toggled changed, which the
-    /// marker's baseline takes again.
+    /// The row whose height changed when the reader toggled a fold. The
+    /// marker updates its baseline for that row.
     rebase: Option<RowKey>,
-    /// Whether the marker drawn is for an end off the screen, which the
-    /// frame checks once the list is laid out.
+    /// Whether the marker indicates an off-screen end. Each frame checks
+    /// this after list layout.
     marker_drawn: bool,
-    /// How many of the rows come before "Working…" and the notes waiting at
-    /// the end: the rows that arrive go in at its end.
+    /// The number of rows before "Working…" and pending notes. New rows are
+    /// inserted at this index.
     core_rows: usize,
     /// The oldest entry ready to show, while older ones wait to be made
     /// ready ([`FIRST_ENTRIES`]).
@@ -526,7 +522,7 @@ pub struct TranscriptView {
     /// Looks again whether the agent waits once its text stops coming.
     stall: Option<Task<()>>,
     image_cache: Entity<LruImageCache>,
-    /// Where the images the items show are read: the session's store.
+    /// The session store for images displayed in transcript items.
     images: Option<ImageLookup>,
     /// The images read from the store last, ready for the image cache.
     image_copies: Rc<RefCell<ImageCopies>>,
@@ -540,43 +536,39 @@ pub struct TranscriptView {
     /// Handles of plain runs made since the last look for handles to let
     /// go.
     runs_made: usize,
-    /// The document all of its text is in for the window's selection (its
-    /// entity's ID), so that a selection across messages holds while they
-    /// scroll out of sight and back.
+    /// Entity ID of the shared selection document for all transcript text.
+    /// Selections across messages survive scrolling out of view and back.
     document: u64,
-    /// The index of the row being drawn, which places its text in
-    /// [`Self::document`].
+    /// The index of the row being drawn. It determines the text's position
+    /// in [`Self::document`].
     drawing_row: Cell<usize>,
-    /// The texts of the plain runs of the row being drawn, by entry and
-    /// part, for their handles.
+    /// Text for the plain run handles in the current row by entry and part.
     drawn_runs: RefCell<Vec<(u64, find::Place, SharedString)>>,
-    /// The sizes the rows' heights are estimated with, for the theme and
-    /// fonts of the last frame.
+    /// Metrics from the previous frame's theme and fonts for estimating row
+    /// heights.
     metrics: Option<height::Metrics>,
     /// The list's width, as laid out in this frame before its rows.
     list_width: Rc<Cell<f32>>,
-    /// The code font's characters' widths, which monospaced text breaks
-    /// by, and the plans of the texts drawn broken, by entry and part.
+    /// Code font character widths for wrapping monospaced text and the wrap
+    /// plans for each entry and part.
     widths: RefCell<Option<wrap::Widths>>,
     plans: RefCell<HashMap<(u64, find::Place), Planned>>,
     /// The first line of each thought measured, and its width as drawn.
     thought_widths: RefCell<HashMap<u64, (String, f32)>>,
-    /// Where each code block's "Show all" was last painted, its top in the
-    /// window, by entry and block, which a follower's view keeps no higher
-    /// than the top edge as it opens.
+    /// The last window position of the top of each "Show all" control by
+    /// entry and code block. While following, the control stays at or below
+    /// the top edge as the block opens.
     code_controls: Rc<RefCell<HashMap<(u64, usize), Pixels>>>,
-    /// Where each door to a call's long text was last painted, its bounds
-    /// in the window, by entry and part, with the render that drew it. A
-    /// door keeps its place as it opens and closes.
+    /// The last render and window bounds of each expand control by entry and
+    /// part. A control keeps its position when it opens or closes.
     doors: Doors,
-    /// The colours of calls' long texts, worked out off the window's thread,
-    /// by entry and part.
+    /// Highlighting for long call text by entry and part. The colours are
+    /// computed off the window thread.
     coloured: RefCell<HashMap<(u64, find::Place), row::Coloured>>,
     /// The thoughts open by default that the rows show as their line,
     /// since it holds all of each.
     thought_lines: HashSet<u64>,
-    /// The list's width and the fonts the rows were made for, where they
-    /// were known.
+    /// The list width and fonts used to build the rows, if known.
     rows_for: Option<(f32, height::Key)>,
     measuring: Option<(height::Key, Task<()>)>,
     /// Blocks whose text grew since the last frame, by entry and index. The
@@ -607,7 +599,8 @@ impl Focusable for TranscriptView {
 }
 
 impl TranscriptView {
-    /// The transcript of `feed`'s session, as `filter` says whose.
+    /// Creates a transcript for the session behind `feed`. The `filter`
+    /// selects the agent to display.
     pub fn new(
         feed: &Feed,
         filter: AgentFilter,
@@ -624,8 +617,8 @@ impl TranscriptView {
                 let rows_change = settings.view != this.settings.view
                     || settings.render_markdown != this.settings.render_markdown
                     || settings.expand_thinking != this.settings.expand_thinking;
-                // Rows off screen keep their heights until they're drawn,
-                // which a font's change makes wrong.
+                // Off-screen rows keep their heights until drawn. A font
+                // change invalidates those heights.
                 if settings.fonts != this.settings.fonts {
                     this.list.remeasure();
                 }
@@ -635,12 +628,11 @@ impl TranscriptView {
                 }
                 let switched = settings.view != this.settings.view;
                 this.settings = settings;
-                // Another view keeps the block the reader left on the top row,
-                // the same block across switches while the lines stay where
-                // the last switch put them (rule 9).
-                // (A follower whose view a fold caps keeps their block, as a
-                // reader does, and the cap with it, also through a view where
-                // the end shows, until they move.)
+                // Switching views keeps the top row's block in place.
+                // Further switches keep that block while the lines stay
+                // where the last switch left them (rule 9). A cap on
+                // following preserves both the block and the cap until the
+                // reader moves, even across a view where the end is visible.
                 let mut following = this.list.followed();
                 let mut cap = this.list.cap();
                 if switched {
@@ -788,8 +780,8 @@ impl TranscriptView {
         this
     }
 
-    /// The view to put in the window: cached, so that it draws again only
-    /// when something in it changed, not whenever the view around it does.
+    /// Returns a cached view to mount in the window. It redraws only when
+    /// its own content changes, not whenever the surrounding view redraws.
     pub fn cached(this: &Entity<Self>) -> AnyElement {
         this.clone()
             .cached(StyleRefinement::default().size_full())
@@ -800,8 +792,8 @@ impl TranscriptView {
         self.model.filter()
     }
 
-    /// A press at `at` holds the view, the left button's or a long press,
-    /// one that `selects` by itself or not.
+    /// Holds the view at `at` on a left button press or long press.
+    /// `selects` indicates whether the press selects text by itself.
     fn press(
         &mut self,
         at: Point<Pixels>,
@@ -839,43 +831,45 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Whether a fold the follower opened holds the view above the end.
+    /// Returns whether a fold opened while following keeps the view above
+    /// the end.
     #[doc(hidden)]
     pub fn is_capped(&self) -> bool {
         self.list.cap().is_some()
     }
 
-    /// Whether the transcript follows the latest row.
+    /// Returns whether the transcript follows the latest row.
     pub fn is_following(&self, _: &App) -> bool {
         self.list.is_following()
     }
 
-    /// Esc where nothing else takes it. The reader follows, with the end on
-    /// the bottom edge.
+    /// Resumes following with the end at the bottom edge. Handles Esc when
+    /// nothing else does.
     pub fn follow_here(&mut self, cx: &mut Context<Self>) {
         self.list.follow_here();
         cx.notify();
     }
 
-    /// The number of rows (for tests and diagnostics).
+    /// Returns the row count for tests and diagnostics.
     pub fn row_count(&self) -> usize {
         self.rows.len()
     }
 
-    /// How many times the view has drawn (for tests and measurements).
+    /// Returns the number of times the view has drawn for tests and
+    /// measurements.
     pub fn render_count(&self) -> usize {
         self.renders
     }
 
-    /// The user's latest message that can be edited (Alt+↑ in the empty
-    /// composer edits it).
+    /// Returns the ID of the latest editable user message. Alt+↑ in an empty
+    /// composer edits that message.
     pub fn last_message(&self) -> Option<u64> {
         self.model.last_message()
     }
 
-    /// The conversation as an export takes it: the main agent's items in
-    /// order, without the messages that only kept the prompt cache warm and
-    /// their answers.
+    /// Returns the main agent's items in order for export. Omits messages
+    /// sent only to keep the prompt cache warm and the replies to those
+    /// messages.
     pub fn export_items(&self) -> Vec<arko::remote::Item> {
         let entries = self.model.entries();
         let refreshed: Vec<Option<u64>> = entries
@@ -892,7 +886,7 @@ impl TranscriptView {
             .collect()
     }
 
-    /// The texts of the user's messages the view shows, in order.
+    /// Returns the displayed user messages as text in order.
     #[cfg(test)]
     pub fn shown_user_messages(&self) -> Vec<String> {
         self.rows
@@ -904,46 +898,47 @@ impl TranscriptView {
             .collect()
     }
 
-    /// Whether the conversation's first messages are missing: the
-    /// transcript keeps the latest part of a long conversation, and a
-    /// session opened again reads back its latest messages.
+    /// Returns whether the first messages are missing. The transcript
+    /// retains only the latest part of a long conversation. Reopening a
+    /// session loads its most recent messages.
     pub fn starts_partway(&self) -> bool {
         self.model.starts_partway()
     }
 
-    /// The reply Regenerate replaces: the main agent's latest, after the
-    /// user's last message.
+    /// Returns the reply that Regenerate replaces. This is the main agent's
+    /// latest reply after the last user message.
     pub fn last_reply(&self) -> Option<u64> {
         self.model.last_reply()
     }
 
-    /// The entry Regenerate shows on: the latest reply, or the last line
-    /// of a turn that ended without one.
+    /// Returns the entry that offers Regenerate. This is the latest reply or
+    /// the last line of a turn that ended without one.
     pub fn regenerate_entry(&self) -> Option<u64> {
         self.last_reply()
             .filter(|reply| self.offers_regenerate(RowKey::Actions(*reply)))
             .or_else(|| self.regenerate_end().map(RowKey::entry))
     }
 
-    /// The text and the images of the user's message `id`.
+    /// Returns the text and images of user message `id`.
     pub fn message(&self, id: u64) -> Option<(String, Vec<arko::images::ImageRef>)> {
         let item = &self.model.entry(id)?.item;
         Some((item.text.clone(), item.images.clone()))
     }
 
-    /// How many messages after the user's message `id` an edit of it
-    /// removes: the user's, and a reply per turn.
+    /// Counts the messages an edit to user message `id` would remove.
+    /// Includes subsequent user messages and one reply per turn.
     pub fn messages_after(&self, id: u64) -> usize {
         self.model.messages_after(id)
     }
 
-    /// Why the conversation can't be edited, sent again or branched now, if
-    /// it can't.
+    /// Explains what currently prevents editing, resending, or branching the
+    /// conversation, if anything.
     pub fn busy_reason(&self) -> Option<&'static str> {
         self.model.busy_reason()
     }
 
-    /// Whether the user's message `id` can be edited (or branched from).
+    /// Returns whether user message `id` can be edited or used to start a
+    /// branch.
     pub fn is_editable(&self, id: u64) -> bool {
         self.model
             .entry(id)
@@ -959,8 +954,8 @@ impl TranscriptView {
         }
     }
 
-    /// Opens or closes the count (Messages) of the turn whose first call is
-    /// `item`.
+    /// Opens or closes the call count in Messages for the turn starting with
+    /// call `item`.
     #[doc(hidden)]
     pub fn set_count_open(&mut self, item: u64, open: bool, cx: &mut Context<Self>) {
         if self.counts_open.contains(&item) != open {
@@ -968,9 +963,9 @@ impl TranscriptView {
         }
     }
 
-    /// Opens or closes the details of the feed item `item`: a call's
-    /// parameters and output, a thought's text. (Find opens the row it
-    /// lands on.)
+    /// Opens or closes the details for `item`. A call shows its parameters
+    /// and output. A thought shows its text. Find opens the row containing
+    /// the match.
     pub fn set_expanded(&mut self, item: u64, open: bool, cx: &mut Context<Self>) {
         // An entry not made ready yet opens or closes as it is.
         if !self.ui.contains_key(&item) {
@@ -982,8 +977,9 @@ impl TranscriptView {
         }
     }
 
-    /// The running calls that can move to the background, by item, as the
-    /// session's status says: their rows offer Move to background.
+    /// Sets the IDs of running calls that the session status marks as
+    /// eligible to move to the background. Their rows offer Move to
+    /// background.
     pub fn set_movable(&mut self, movable: &[u64], cx: &mut Context<Self>) {
         if movable.len() == self.movable.len()
             && movable.iter().all(|item| self.movable.contains(item))
@@ -994,9 +990,9 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Sets what workers start with unless told otherwise, from the session's
-    /// models: a worker's card names its model and effort only when they
-    /// differ.
+    /// Sets the default model and effort for new workers from the session's
+    /// models. A worker card shows the model and effort only when they
+    /// differ from the defaults.
     pub fn set_usual(&mut self, usual: &crate::workers::Usual, cx: &mut Context<Self>) {
         if self.usual != *usual {
             self.usual = usual.clone();
@@ -1004,8 +1000,8 @@ impl TranscriptView {
         }
     }
 
-    /// Shows the images the items show (the user's attachments, what tools
-    /// returned) from `images`, the session's store.
+    /// Displays user attachments and images returned by tools from the
+    /// session's image store `images`.
     pub fn set_images(&mut self, images: arko::images::Images, cx: &mut Context<Self>) {
         self.images = Some(Rc::new(move |id| {
             let image = images.get(id)?;
@@ -1018,7 +1014,7 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Reads images by ID from `lookup` instead of a session's store: for
+    /// Reads images by ID from `lookup` instead of the session store for
     /// tests and screenshots.
     #[doc(hidden)]
     pub fn set_image_lookup(
@@ -1078,17 +1074,18 @@ impl TranscriptView {
             .map(|metrics| (width, metrics.key().clone()))
     }
 
-    /// Counts rows the list hasn't drawn at the heights it last measured or
-    /// at none (`false`) rather than at estimated heights, for measurements
-    /// of what the estimates bring.
+    /// Enables or disables height estimates for undrawn rows to measure
+    /// their effect. With `false`, the list keeps earlier measurements where
+    /// available and supplies no height hint for new rows.
     #[doc(hidden)]
     pub fn set_height_estimates(&mut self, on: bool, cx: &mut Context<Self>) {
         self.estimates = on;
         cx.notify();
     }
 
-    /// Opens every call's details and unfolds their long texts in place, as
-    /// a reader's clicks would, for measurements and screenshots.
+    /// Opens every call's details and unfolds long text in place as if the
+    /// reader had clicked each control. Used for measurements and
+    /// screenshots.
     #[doc(hidden)]
     pub fn unfold_every_call(&mut self, cx: &mut Context<Self>) {
         let calls: Vec<u64> = self
@@ -1111,18 +1108,18 @@ impl TranscriptView {
         }
     }
 
-    /// Reads the time from `clock` instead of the system's: for tests and
-    /// screenshots, whose elapsed times must not change.
+    /// Uses `clock` instead of the system clock to keep elapsed times fixed
+    /// in tests and screenshots.
     #[doc(hidden)]
     pub fn set_clock(&mut self, clock: impl Fn() -> i64 + 'static, cx: &mut Context<Self>) {
         self.clock = Rc::new(clock);
         cx.notify();
     }
 
-    /// Updates came from the feed: the transcript draws again to apply them
-    /// with its next frame. Updates that change nothing here go without a
-    /// frame. The main transcript gets every worker's text as it streams, and
-    /// drawing it again for each would draw the session view around it too.
+    /// Requests a redraw to apply feed updates in the next frame. Discards
+    /// irrelevant updates without requesting a frame. The main transcript
+    /// receives streaming text from every worker. Drawing on every update
+    /// would also redraw the surrounding session view.
     fn updates_came(&mut self, cx: &mut Context<Self>) {
         let model = &self.model;
         let unused = self.inbox.drop_unused(|pending| {
@@ -1138,10 +1135,10 @@ impl TranscriptView {
         }
     }
 
-    /// Applies what came from the feed since the last frame, and returns
-    /// whether anything changed. It asks for no frame: the frame that draws
-    /// applies them first, and asking would draw the transcript again in the
-    /// next frame for nothing.
+    /// Applies feed updates received since the last frame and returns
+    /// whether anything changed. The frame drawing the transcript already
+    /// applies these updates, so requesting another frame would cause a
+    /// redundant redraw.
     pub fn apply_pending(&mut self, cx: &mut Context<Self>) -> bool {
         let pending = self.inbox.take();
         if pending.snapshot.is_none() && pending.updates.is_empty() && pending.activity.is_none() {
@@ -1167,8 +1164,8 @@ impl TranscriptView {
         if !changes.any() {
             return;
         }
-        // (Only the agent's text: a note or a worker's news isn't output
-        // that shows it's busy.)
+        // Only the agent's own text indicates activity. Notes and worker
+        // updates don't count.
         let text = changes.added.iter().chain(&changes.text).any(|id| {
             self.model
                 .entry(*id)
@@ -1184,8 +1181,8 @@ impl TranscriptView {
             for id in &ids[start..] {
                 self.add_ui(*id, cx);
             }
-            // A note the agent hasn't read waits at the end, whichever entry
-            // it came after, so it is ready with them.
+            // Unread notes wait at the end regardless of which entry they
+            // followed, so they need to be ready with the last entries.
             for id in &ids[..start] {
                 if self
                     .model
@@ -1216,10 +1213,9 @@ impl TranscriptView {
                 self.sync_text(*id, cx);
             }
         }
-        // Text that only grows leaves the rows as they are. New blocks come
-        // with its document's parse, and a thought's line and a row's words
-        // draw from the entries, so a long session doesn't make its rows
-        // again for each frame of streamed text.
+        // Streaming more text needn't rebuild all rows on every frame.
+        // Parsing supplies new blocks. Thought lines and row text come
+        // directly from their entries.
         let rows_change = changes.reset
             || !changes.added.is_empty()
             || !changes.changed.is_empty()
@@ -1253,11 +1249,10 @@ impl TranscriptView {
         }
     }
 
-    /// Readies the view for the feed's history over again, a snapshot or
-    /// another conversation. What the reader chose for the entries still
-    /// there stays, also from before the history came (a row opened from
-    /// elsewhere as the view opens), and what was made of the old rows goes.
-    /// The caller makes the entries ready again.
+    /// Resets the view for a new snapshot or conversation. Discards the old
+    /// rows but keeps the reader's choices for entries still present. This
+    /// includes opening a row before the history arrived. The caller
+    /// prepares the entries again.
     fn start_over(&mut self) {
         let Self {
             model,
@@ -1418,7 +1413,8 @@ impl TranscriptView {
         self.loaded_from.is_some()
     }
 
-    /// Makes what an entry's rows need: a Markdown document for text.
+    /// Prepares the rows for an entry. Text entries need a Markdown
+    /// document.
     fn add_ui(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(entry) = self.model.entry(id) else {
             return;
@@ -1517,8 +1513,8 @@ impl TranscriptView {
             doc.state.update(cx, |state, cx| state.push_str(&delta, cx));
             self.streaming.insert(id);
         } else if text.trim() == doc.text.trim() {
-            // The feed ends a streamed reply with its text trimmed: the
-            // document keeps its blocks (and the reader's selection).
+            // The feed trims the finished reply. Keeping the document's
+            // blocks preserves the reader's selection.
         } else {
             doc.text = text.clone();
             let text = text.clone();
@@ -1600,9 +1596,8 @@ impl TranscriptView {
         }
     }
 
-    /// Has the list count the new height of the rows of the entry `id`, a
-    /// call whose output came or a message whose text changed. (A text's
-    /// blocks are counted as they're parsed, by [`Self::remeasure_grown`].)
+    /// Updates row heights for entry `id` after new call output or a message
+    /// edit. [`Self::remeasure_grown`] handles text blocks as they parse.
     fn remeasure_entry(&mut self, id: u64) {
         let has_doc = self.ui.get(&id).is_none_or(|ui| ui.doc.is_some());
         if has_doc {
@@ -1635,7 +1630,8 @@ impl TranscriptView {
         self.views_made += 1;
         let view = cx.new(|cx| TextViewState::block_range(&state, block..block + 1, cx));
         row.view = Some(view.clone());
-        // Drawn for the first time while a find goes on: its matches show.
+        // A block drawn for the first time during a search needs its matches
+        // highlighted.
         self.highlight_block(id, block, &view, cx);
         Some(view)
     }
@@ -1726,8 +1722,8 @@ impl TranscriptView {
         }
     }
 
-    /// Gives the handles of the plain runs a row drew the texts they drew,
-    /// which a selection that covers a run copies while it isn't drawn.
+    /// Stores each plain text run's last displayed text in its handle so a
+    /// selection can copy the run even while it's off screen.
     fn keep_run_texts(&mut self, texts: Vec<(u64, find::Place, SharedString)>, cx: &mut App) {
         for (entry, place, text) in texts {
             let Some(run) = self
@@ -1852,7 +1848,7 @@ impl TranscriptView {
                 working: self.working,
             },
         );
-        // The rows whose words or calls changed, which the find reads again.
+        // Find searches rows again if their words or calls changed.
         let old = std::mem::replace(&mut self.quiet, laid.quiet);
         self.quiet_changed.extend(
             self.quiet
@@ -1896,8 +1892,8 @@ impl TranscriptView {
                 self.list.remeasure_row(new_ix);
             }
         }
-        // "Working…" and the notes waiting at the end aren't output, which
-        // the marker counts.
+        // The marker counts output. It excludes "Working…" and pending notes
+        // at the end.
         let working = |row: &Row| matches!(row.key, RowKey::Working(_));
         let aside = |row: &Row| {
             working(row)
@@ -1955,10 +1951,10 @@ impl TranscriptView {
         }
     }
 
-    /// Where the row `key` is now, `offset` into it. That is the row
-    /// itself, the same block of its text shown another way, the first row
-    /// of its entry, or else the row that stands for its entry now (a Quiet
-    /// row of calls), from its top.
+    /// Finds the current position of row `key`. Keeps `offset` within the
+    /// same row, the same block in another format, or the first row of the
+    /// same entry. Otherwise uses the top of the row now representing that
+    /// entry, such as a Quiet group of calls.
     fn place_of(&self, key: RowKey, offset: Pixels) -> Option<(usize, Pixels)> {
         if let Some(ix) = self.rows.iter().position(|row| row.key == key) {
             return Some((ix, offset));
@@ -1971,8 +1967,8 @@ impl TranscriptView {
         {
             return Some((ix, offset));
         }
-        // Rows of the same entry in its place, the text of a thought that
-        // opened, or the line of one that closed: its first.
+        // When a thought opens into blocks or closes to one line, the first
+        // row for the entry replaces the original row.
         let entry = key.entry();
         if let Some(ix) = self.rows.iter().position(|row| row.key.entry() == entry) {
             return Some((ix, offset));
@@ -1985,12 +1981,13 @@ impl TranscriptView {
         (!self.rows.is_empty()).then_some((ix, px(0.)))
     }
 
-    /// The agent's entry "Working…" follows, while it shows: the agent shown
-    /// waits on the model, and no other row says it's busy. Text that
-    /// stopped coming [`STALL_MS`] ago counts as waiting, and while text
-    /// comes, a timer looks again when it would have stopped that long.
-    /// While a call of the agent runs, the rows say whether a line at the
-    /// end stands for it ([`model::rows`]).
+    /// Returns the entry after which to show "Working…" when the agent is
+    /// waiting on the model and no other row indicates activity. Text that
+    /// hasn't grown for [`STALL_MS`] counts as a wait. A timer checks again
+    /// when the latest text reaches that age.
+    ///
+    /// For a running call, [`model::rows`] decides whether the last line
+    /// represents it.
     fn working_after(&mut self, cx: &mut Context<Self>) -> Option<u64> {
         let after = match self.model.waiting() {
             Waiting::No | Waiting::Call(_) => return None,
@@ -2055,9 +2052,10 @@ impl TranscriptView {
         }));
     }
 
-    /// How long until the rows' times change: a second while a call or a
-    /// worker runs, else until the minute of a background job's time turns
-    /// or a monitor's "ends in" changes, or `None` when nothing runs.
+    /// Returns the delay until a displayed time changes, or `None` if
+    /// nothing is running. Calls and workers update every second. Otherwise
+    /// the next change is a background job's minute boundary or a monitor's
+    /// "ends in" update.
     fn next_tick(&self) -> Option<Duration> {
         let second = Duration::from_secs(1);
         let workers = self
@@ -2075,8 +2073,8 @@ impl TranscriptView {
             if item.status == Some(CallStatus::Running) {
                 return Some(second);
             }
-            // A call whose row says how long its background job has run:
-            // in seconds for its first minute, then in minutes.
+            // A call row shows elapsed background time in seconds for the
+            // first minute and minutes thereafter.
             let Some(job) = item.job.as_deref().and_then(|job| self.model.job(job)) else {
                 continue;
             };
@@ -2113,10 +2111,10 @@ impl TranscriptView {
         self.refresh_rows(cx);
     }
 
-    /// The view changed from Full or to it: each thought takes the open
-    /// state the reader left it in there. Full keeps its own, as the
-    /// terminal and the web page do, so a thought opened in Quiet stays
-    /// open there, sealed on its line, whatever Full showed meanwhile.
+    /// Restores each thought's expansion state when switching to or from
+    /// Full. Like the terminal and web page, Full keeps its own state. A
+    /// thought opened in Quiet stays open on its own line there regardless
+    /// of changes in Full.
     fn swap_thoughts_open(&mut self) {
         let model = &self.model;
         let thought = |id: &u64| {
@@ -2150,14 +2148,16 @@ impl TranscriptView {
         }
     }
 
-    /// Keeps the line of the row `key`, whose fold `fold` the reader opened
-    /// (`open`) or closed, on its device pixel row, though the space above it
-    /// changed from `gap`. The row is where [`Self::place_of`] finds the key
-    /// in the rows made again. What is above moves by as much, and the
-    /// marker's count takes the row's new height as no news. A fold that a
-    /// follower opens keeps the end in view instead, its line no higher than
-    /// the top edge, where it caps the view ([`list::RowList::keep_opened`]),
-    /// and closing the fold that capped the view goes to the end.
+    /// Keeps the line for `key` on the same device pixel row when the reader
+    /// opens (`open`) or closes `fold`. After rebuilding the rows,
+    /// [`Self::place_of`] locates the line. Rows above it shift to
+    /// compensate for the change from `gap`. The marker doesn't count the
+    /// new height as new output.
+    ///
+    /// While following, opening a fold keeps the end visible until the line
+    /// reaches the top edge. The fold then caps the view
+    /// ([`list::RowList::keep_opened`]). Closing the fold that set the cap
+    /// returns to the end.
     fn keep_in_place(&mut self, key: RowKey, gap: model::Gap, fold: list::Fold, open: bool) {
         let Some((ix, _)) = self.place_of(key, px(0.)) else {
             return;
@@ -2169,9 +2169,9 @@ impl TranscriptView {
         self.rebase = Some(row.key);
     }
 
-    /// Keeps row `ix` `by` below where the last frame drew it, as
-    /// [`Self::keep_in_place`] says, for its fold `fold` opened (`open`) or
-    /// closed, whose control is `line` into the row.
+    /// Positions row `ix` at offset `by` below its previous position as in
+    /// [`Self::keep_in_place`] when `fold` opens (`open`) or closes. Its
+    /// control is `line` pixels below the top of the row.
     fn kept(&mut self, ix: usize, by: Pixels, fold: list::Fold, open: bool, line: Pixels) {
         if open {
             self.list.keep_opened(ix, by, fold, line);
@@ -2186,8 +2186,8 @@ impl TranscriptView {
         }
     }
 
-    /// Whether the entry `id` shows open, a call's details or a thought
-    /// whole, as the rows were made ([`model::shows_whole`]).
+    /// Returns whether entry `id` showed call details or a full thought when
+    /// the rows were built (see [`model::shows_whole`]).
     fn shown_open(&self, id: u64) -> bool {
         let chosen = self.ui.get(&id).and_then(|ui| ui.expanded);
         let thought = self
@@ -2205,9 +2205,8 @@ impl TranscriptView {
         }
     }
 
-    /// Opens or closes an entry's disclosure, a call's details or a
-    /// thought, the other way from how it shows. The line stays where it is
-    /// on screen.
+    /// Toggles the displayed state of a call's details or a thought without
+    /// moving the line on screen.
     fn toggle(&mut self, id: u64, cx: &mut Context<Self>) {
         self.ensure_diff(id, cx);
         let row = self.rows.iter().position(|row| {
@@ -2246,9 +2245,8 @@ impl TranscriptView {
         self.ui.get(&first).and_then(|ui| ui.group_open) == Some(true)
     }
 
-    /// Closes the open thought `id` once a click on it proves single, the
-    /// double-click interval later, so a double-click selects a word in it
-    /// and leaves it open.
+    /// Closes thought `id` after the double-click interval if the click was
+    /// single. A double-click selects a word and leaves the thought open.
     fn close_soon(&mut self, id: u64, cx: &mut Context<Self>) {
         let close = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DOUBLE_CLICK).await;
@@ -2313,16 +2311,16 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Whether the entry's text shows as its Markdown source because the
-    /// reader asked for it, for the entry or for the session. With Markdown
-    /// off the text shows as written, which is not the source view.
+    /// Returns whether the reader selected Markdown source for this entry or
+    /// the session. Disabling Markdown displays text as written but doesn't
+    /// enable source view.
     fn shows_source(&self, id: u64) -> bool {
         self.settings.render_markdown
             && (self.ui.get(&id).is_some_and(|ui| ui.flipped) != self.show_source)
     }
 
-    /// The session's view of Markdown text changed: every entry shows the
-    /// way the session says, whatever the reader chose for it before.
+    /// Applies the session's new Markdown setting to all entries, overriding
+    /// earlier choices for individual entries.
     fn show_source_changed(&mut self, show: bool, cx: &mut Context<Self>) {
         self.show_source = show;
         for ui in self.ui.values_mut() {
@@ -2345,13 +2343,14 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Unfolds the text of `place` of the call `id` in place (`open`), or
-    /// folds it to its first lines. Its door keeps its place, as the line
-    /// that folds it again, so the rest comes in or goes above it and the
-    /// text's end shows with the control that folds it. Every line above
-    /// moves by as much, unless the transcript's start would come below the
-    /// top edge. A door off the screen keeps nothing, and the row keeps its
-    /// top.
+    /// Expands `place` in call `id` inline when `open` is true or collapses
+    /// it to the first lines otherwise. The control stays beside the last
+    /// visible line. The text above expands or contracts while the control
+    /// stays in place.
+    ///
+    /// Lines above the text move together unless that would bring the
+    /// transcript's start below the top edge. If the control is off screen,
+    /// the row keeps its top position instead.
     fn unfold(&mut self, id: u64, place: find::Place, open: bool, cx: &mut Context<Self>) {
         let ix = self.row_of_details(id);
         let viewport = self.list.viewport_bounds();
@@ -2408,8 +2407,8 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// The row that shows the call `id`'s details: its own, or its Quiet
-    /// row's.
+    /// Returns the row showing details for call `id`, either its own row or
+    /// its Quiet group.
     fn row_of_details(&self, id: u64) -> Option<usize> {
         let first = self.quiet_of.get(&id).copied();
         self.rows.iter().position(|row| match row.key {
@@ -2489,7 +2488,7 @@ impl TranscriptView {
         cx.emit(TranscriptEvent::OpenWorker(worker));
     }
 
-    /// Asks to edit, send again or branch (a hover action).
+    /// Asks to edit, send again, or branch (a hover action).
     fn change(&mut self, event: TranscriptEvent, cx: &mut Context<Self>) {
         cx.emit(event);
     }
@@ -2568,9 +2567,8 @@ impl TranscriptView {
     }
 }
 
-/// Prepares the code languages answers use most, off the UI thread, once
-/// per app: a code block in a language not ready yet shows plain until it
-/// is.
+/// Prepares the languages used most often in replies once per app off the UI
+/// thread. Code blocks stay plain until the language is ready.
 fn warm_up_languages(cx: &mut App) {
     struct Warm;
     impl Global for Warm {}
@@ -2604,7 +2602,8 @@ impl Render for TranscriptView {
         self.check_view_anchor();
         self.apply_pending(cx);
         if self.load_older(cx) {
-            // The rows of older entries go above the reader: nothing moves.
+            // Older rows appear above the reader without shifting the
+            // visible text.
             window.request_animation_frame();
         }
         #[cfg(test)]
@@ -2627,9 +2626,9 @@ impl Render for TranscriptView {
         .then(|| cx.theme().ring);
         // The sizes the heights of rows not drawn yet are estimated with.
         self.measure_heights(window, cx);
-        // A thought open by default shows as its line where that holds all
-        // of it, which the list's width and the fonts decide. The rows are
-        // made again once those are known and when they change.
+        // Thoughts that expand by default stay on one line if they fit. The
+        // rows are rebuilt once the list width and fonts are known and
+        // whenever they change.
         if self.thinking_open_by_default()
             && let Some(now) = self.laid_out_for()
             && self.rows_for.as_ref() != Some(&now)
@@ -2695,8 +2694,8 @@ impl Render for TranscriptView {
                         }
                     }),
                 )
-                // (Before what the press selects, which the hold compares
-                // with what is selected at its release.)
+                // Capture the selection before the press changes it for
+                // comparison at release.
                 .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Left {
                         let selects = event.click_count > 1 || event.modifiers.shift;
@@ -2708,8 +2707,8 @@ impl Render for TranscriptView {
                         this.list.drag(event.position);
                     }
                 }))
-                // (Before the click it ends, which a control in a row may
-                // keep to itself, so the hold never outlasts the press.)
+                // Capture release before a row control can consume the
+                // click. The hold must end with the press.
                 .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     if event.button == MouseButton::Left {
                         this.touching = false;
@@ -2720,9 +2719,9 @@ impl Render for TranscriptView {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.release(window, cx)),
                 )
-                // The list's width, before its rows draw, where they cut
-                // their lines. Where the rows depend on it, a new width
-                // draws the view again, which makes them again.
+                // Rows use the list width to truncate their lines. A width
+                // change triggers a redraw before layout of width-dependent
+                // rows so the view can rebuild them.
                 .child({
                     let width = self.list_width.clone();
                     let depends = self.thinking_open_by_default();
@@ -2783,11 +2782,11 @@ impl Render for TranscriptView {
 }
 
 impl TranscriptView {
-    /// Lets go of a cap whose fold no longer shows open, as when it closed
-    /// without the reader or left the transcript, so the follower catches up
-    /// with the end. In another view the cap holds on the row the follower's
-    /// block was put on while its fold is open in its own, and back where the
-    /// fold shows it holds on the fold again.
+    /// Releases the cap so following can resume if the fold closed
+    /// automatically or left the transcript. In a view that hides the fold,
+    /// the cap stays on the row containing the same block while the fold
+    /// remains open in its original view. It returns to the fold when
+    /// visible again.
     fn check_cap(&mut self) {
         let Some(cap) = self.list.cap() else {
             return;
@@ -2807,9 +2806,10 @@ impl TranscriptView {
         }
     }
 
-    /// The cap of a follower's block put on the row `key` of another view:
-    /// the fold that capped it where it shows there, else the row while the
-    /// fold is open in its own view, else none.
+    /// Returns the cap for the block on row `key` after a view change. The
+    /// cap follows the original fold if visible. Otherwise it stays on the
+    /// row while the fold remains open in its own view and clears when it
+    /// closes.
     fn cap_on_row(&self, cap: list::Cap, key: Option<RowKey>) -> Option<list::Cap> {
         let fold = cap.fold();
         if self.fold_shows(fold) {
@@ -2891,11 +2891,11 @@ impl TranscriptView {
     }
 }
 
-/// Holds the transcript `view` in `bounds` while a finger is down on it,
-/// once the touch is a gesture whose end comes: a pan, a long press or a
-/// drag an element took. A tap holds as a click does. A long press selects
-/// by itself. (A touch the platform cancels before it's any of these says
-/// nothing of its end, so it never holds.)
+/// Holds the transcript `view` for a touch in `bounds` once the gesture is
+/// certain to send an end event. This includes a pan, a long press, or a drag
+/// accepted by an element. A tap holds like a click. A long press selects on
+/// its own. Earlier cancellations send no end event, so they must not start
+/// a hold.
 fn touches(view: WeakEntity<TranscriptView>, bounds: Bounds<Pixels>, window: &mut Window) {
     let touching = |view: &WeakEntity<TranscriptView>, on: bool, cx: &mut App| {
         view.update(cx, |this, _| this.touching = on).ok();
@@ -2910,7 +2910,7 @@ fn touches(view: WeakEntity<TranscriptView>, bounds: Bounds<Pixels>, window: &mu
                 TouchPhase::Started => {
                     touching(&view, bounds.contains(&event.start_position), cx);
                 }
-                // (An element took the drag, whose end comes.)
+                // An element took the drag and will receive its end.
                 TouchPhase::Moved => {
                     let at = event.start_position;
                     view.update(cx, |this, cx| {
@@ -2986,28 +2986,29 @@ struct ViewAnchor {
     /// The top row and the place in it where the last switch put the lines,
     /// once drawn. The block holds while they stay there.
     left: Option<(RowKey, Pixels)>,
-    /// The cap that held a follower on the block, which holds them there
-    /// again in the views where its fold keeps the end off the screen. The
-    /// block holds then until the reader moves.
+    /// The cap that held the block in view while following. It applies again
+    /// in views where the fold keeps the end off screen. The block stays in
+    /// place until the reader moves.
     cap: Option<list::Cap>,
 }
 
-/// What the last frame that followed the end showed, which the reader has
-/// seen. The marker counts what came since.
+/// The output visible in the last frame that followed the end. The marker
+/// counts new output since that frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Baseline {
-    /// The newest entry its rows showed, but for "Working…" and the notes
-    /// waiting at the end.
+    /// Highest entry ID in the model, including entries hidden in groups and
+    /// pending notes.
     newest: u64,
-    /// Its last row of output, by its key, and that row's height then.
+    /// Key and measured height of the last output row. This excludes
+    /// "Working…" and pending notes at the end.
     last: Option<(RowKey, Pixels)>,
 }
 
 impl TranscriptView {
-    /// Takes the rows of the last frame as what the reader has seen, where
-    /// that frame followed the end (or none was drawn yet). A fold the reader
-    /// toggled in the last row of the one kept changes its height, which is
-    /// no news.
+    /// Uses the last frame's rows as the baseline of what the reader has
+    /// seen if the frame followed the end or no frame has drawn yet.
+    /// Toggling a fold in the last recorded row changes its height without
+    /// adding new output.
     fn take_baseline(&mut self) {
         let core = self.core_rows.min(self.rows.len());
         let last = core.checked_sub(1).and_then(|ix| {
@@ -3016,8 +3017,8 @@ impl TranscriptView {
                 .map(|height| (self.rows[ix].key, height))
         });
         if self.list.followed() || self.baseline.is_none() {
-            // (Every entry there was, also those a row stands for, such as
-            // the calls of a Quiet row, which show when it opens.)
+            // Include every entry, even those represented by a group row
+            // such as calls revealed by opening a Quiet row.
             let newest = self
                 .model
                 .entries()
@@ -3047,9 +3048,9 @@ impl TranscriptView {
         }
     }
 
-    /// Whether row `ix` came after `baseline`, as a row of a newer entry or a
-    /// block of the text its last row was a block of, past that block.
-    /// "Working…" is no output.
+    /// Returns whether row `ix` belongs to a newer entry than `baseline` or
+    /// a later block of the same text as the last baseline row. "Working…"
+    /// doesn't count as output.
     fn came_after(&self, ix: usize, baseline: &Baseline) -> bool {
         let key = self.rows[ix].key;
         if matches!(key, RowKey::Working(_)) {
@@ -3071,9 +3072,9 @@ impl TranscriptView {
         }
     }
 
-    /// Has the rows that came since the last frame that followed measured in
-    /// the next frame, wherever they are, so the marker counts them from
-    /// their heights and not from estimates.
+    /// Requests measurements in the next frame for rows added since the view
+    /// last followed the end. The marker uses measured heights rather than
+    /// estimates even for rows added off screen.
     fn measure_new(&self) {
         let Some(baseline) = self.baseline else {
             return;
@@ -3086,9 +3087,10 @@ impl TranscriptView {
         }
     }
 
-    /// What the marker says while the end is off the screen, the lines of
-    /// output below the bottom edge that came since the last frame that
-    /// followed, rounded up, from the rows measured as they came.
+    /// Returns the marker for an off-screen end. It counts lines below the
+    /// bottom edge that arrived since the last frame that followed the end.
+    /// The count rounds up using the row heights measured as the rows
+    /// arrived.
     fn new_below(&self) -> Option<list::Marker> {
         if self.rows.is_empty() || self.list.end_shows() {
             return None;
@@ -3116,8 +3118,8 @@ impl TranscriptView {
         })
     }
 
-    /// The lines the marker counts, with none where it shows "end" or
-    /// doesn't show (tests).
+    /// Returns the marker's line count or zero if the marker is hidden or
+    /// shows "end" (tests).
     #[cfg(test)]
     pub(crate) fn new_lines(&self) -> usize {
         match self.new_below() {
@@ -3149,10 +3151,9 @@ impl TranscriptView {
         run.document_position(self.document, self.selection_position(place))
     }
 
-    /// The text `text` of the part `place` of the entry `entry`, drawn as
-    /// `plan` breaks it, with `highlights` (in the drawn text) painted on
-    /// it, in the window's selection as [`Self::selectable`] puts it, its
-    /// copies taking `text`.
+    /// Draws `text` from `place` in `entry` with the breaks from `plan`. The
+    /// `highlights` use positions in the displayed text. Selection works as
+    /// in [`Self::selectable`] and copies the original `text`.
     fn soft_text(
         &self,
         id: impl Into<ElementId>,
@@ -3281,18 +3282,18 @@ impl TranscriptView {
         height::mono_rows(text, width, &mut |c| widths.of(c))
     }
 
-    /// Where line `n` of what a code run's calls did, in the row being
-    /// drawn, is in the transcript's document for the window's selection,
-    /// between its code and its output.
+    /// Returns the selection document position for line `n` of the nested
+    /// calls in the current row. These lines appear between the script and
+    /// its output.
     fn line_position(&self, n: usize) -> u64 {
         self.drawing_row.get() as u64 * PARTS + (3 + n as u64).min(PARTS - 3)
     }
 
-    /// Where the part `place` of the row being drawn is in the transcript's
-    /// document for the window's selection. Positions rise in reading order,
-    /// by row, then by part of a call's details. They come from the rows'
-    /// indexes, which stay small, since the kit places an end of the
-    /// selection that isn't drawn as many pixels past the drawn text.
+    /// Returns the position of `place` in the transcript document for window
+    /// selection. Positions increase in reading order by row and then by
+    /// part of a call's details. Row indices keep the values small because
+    /// the kit uses them as pixel offsets beyond the drawn text for
+    /// off-screen selection endpoints.
     fn selection_position(&self, place: find::Place) -> u64 {
         use find::Place;
         let part = match place {
@@ -3318,10 +3319,10 @@ impl TranscriptView {
 /// The parts a row's texts may have in the window's selection, in order.
 const PARTS: u64 = 32;
 
-/// "screenshot.png · 240 KB": an image's label and size. A label that
-/// already ends with the size says it once. `read_file` and Claude Code's
-/// `Read` label an image "path, 240 KB", and round anything under 1 KB up
-/// to "1 KB" where this says its bytes.
+/// Formats the image label and size ("screenshot.png · 240 KB") without
+/// repeating a size already in the label. `read_file` and Claude Code's
+/// `Read` use "path, 240 KB". They round sizes below 1 KB up to "1 KB"
+/// whereas this caption shows the byte count.
 fn image_caption(label: &str, bytes: usize) -> String {
     let rounded = if bytes < 1_048_576 {
         format!("{} KB", bytes.div_ceil(1024))

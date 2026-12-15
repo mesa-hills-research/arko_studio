@@ -1,8 +1,8 @@
-//! Settings › Models & accounts: the models and effort new sessions start
-//! with, and what reaches the models: the API keys (where each comes
-//! from, adding, replacing and removing one), the ChatGPT logins (in the
-//! order Arko uses them) and Claude Code. Everything is read and changed
-//! through the app's backend, on a background thread.
+//! Settings › Models & accounts sets the initial model and effort for new
+//! sessions. The page shows the source of each API key and lets you add,
+//! replace, or remove keys. It lists ChatGPT logins in the order Arko uses
+//! them and shows the status of Claude Code. All reads and writes go through
+//! the app's backend on a background thread.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -28,9 +28,8 @@ use crate::prefs::{self, NewSessionMode};
 use crate::session_view::HomeFolder;
 use crate::workers::curly;
 
-/// The accounts the page has a row for, by the name the page points at
-/// them with: each provider's key as `/keys` names it, the ChatGPT login,
-/// Claude Code and OpenRouter's routing settings.
+/// Row identifiers for the ChatGPT login, Claude Code, OpenRouter routing
+/// settings, and each provider's API key. Keys use the same names as `/keys`.
 pub const ACCOUNTS: [&str; 8] = [
     "anthropic",
     "openai",
@@ -44,13 +43,13 @@ pub const ACCOUNTS: [&str; 8] = [
 pub const CHATGPT: &str = "chatgpt";
 pub const CLAUDE_CODE: &str = "claude-code";
 pub const OPENROUTER_SETTINGS: &str = "openrouter-settings";
-/// What opens the page at OpenRouter's routing settings, as a group of
-/// models would name what it needs.
+/// The model group name that opens the page at OpenRouter's routing
+/// settings.
 pub const OPENROUTER_WAY: &str = "OpenRouter settings";
 
-/// The account a group of models needs, by the group's name as arko's
-/// model list heads it: "OpenAI, with your API key" needs the OpenAI key,
-/// "Claude Code, on your Claude plan" Claude Code.
+/// Returns the account required by a group heading in Arko's model list. For
+/// example, "OpenAI, with your API key" requires the OpenAI key and "Claude
+/// Code, on your Claude plan" requires Claude Code.
 pub fn account_for(way: &str) -> Option<&'static str> {
     let way = way.trim();
     Some(if way.starts_with("Claude Code") {
@@ -72,24 +71,23 @@ pub fn account_for(way: &str) -> Option<&'static str> {
     })
 }
 
-/// The page's state: the accounts and models as last read.
+/// The most recent account and model data for the page.
 pub struct AccountsPage {
     accounts: Option<Accounts>,
     models: Option<ModelChoices>,
     /// The Model and Default workers' model settings.
     main_model: Entity<ModelSelect>,
     worker_model: Entity<ModelSelect>,
-    /// The OpenRouter group.
     openrouter: Entity<OpenRouterPart>,
-    /// The last session's main model: what "Last used" stands for.
+    /// The main model from the last session. This is the "Last used" option.
     last_model: Option<String>,
     /// Claude Code is being checked again.
     checking: bool,
     home: Option<PathBuf>,
-    /// The account the page was opened for (a model that needs it): its
-    /// row is marked, and has the keyboard focus.
+    /// The account required by the model that opened the page. Its row is
+    /// highlighted and has keyboard focus.
     target: Option<&'static str>,
-    /// Each account row's focus, by [`ACCOUNTS`] name.
+    /// Focus handles for account rows by [`ACCOUNTS`] name.
     focus: Vec<(&'static str, FocusHandle)>,
     _load: Option<Task<()>>,
     _openrouter: Subscription,
@@ -160,7 +158,8 @@ impl AccountsPage {
         this
     }
 
-    /// Marks `account`'s row (or none) and moves the keyboard to it.
+    /// Highlights the row for `account` and moves keyboard focus to it. Pass
+    /// `None` to clear the highlight.
     pub fn point_at(
         &mut self,
         account: Option<&'static str>,
@@ -175,12 +174,12 @@ impl AccountsPage {
         cx.notify();
     }
 
-    /// The account the page points at, if any.
+    /// Returns the target account, if any.
     pub fn target(&self) -> Option<&'static str> {
         self.target
     }
 
-    /// The focus of `account`'s row.
+    /// Returns the focus handle for the row corresponding to `account`.
     pub fn focus_of(&self, account: &str) -> Option<FocusHandle> {
         self.focus
             .iter()
@@ -188,9 +187,9 @@ impl AccountsPage {
             .map(|(_, focus)| focus.clone())
     }
 
-    /// The row's controls of `account`, focusable, and marked when the page
-    /// points at it. With the keyboard on the row, Enter or Space does
-    /// `primary`, what its main button does (Add…, Choose file…).
+    /// Builds a focusable row of controls for `account`. The page highlights
+    /// the target row. With focus on the row, Enter or Space runs `primary`,
+    /// the action of the main button (Add…, Choose file…).
     fn row_field(
         &self,
         account: &'static str,
@@ -202,8 +201,8 @@ impl AccountsPage {
         let focus = self.focus_of(account);
         let marked = self.target == Some(account);
         let theme = cx.theme();
-        // The ring sits its padding (p_0p5) and its 1 px border outside the
-        // buttons' corners.
+        // Allow for the ring's padding (p_0p5) and 1 px border outside the
+        // button corners.
         let radius = enclosing_radius(theme.radius, window.rem_size() * 0.125 + px(1.));
         let ring = theme.ring;
         h_flex()
@@ -213,7 +212,8 @@ impl AccountsPage {
                 this.track_focus(&focus)
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         let keystroke = &event.keystroke;
-                        // On the row itself: a button in it takes its own keys.
+                        // Handle keys only on the row itself. Buttons handle
+                        // their own keys.
                         if focus.is_focused(window)
                             && !keystroke.modifiers.modified()
                             && matches!(keystroke.key.as_str(), "enter" | "space")
@@ -230,7 +230,7 @@ impl AccountsPage {
             .into_any_element()
     }
 
-    /// Reads the accounts and the models again, in the background.
+    /// Reloads accounts and models in the background.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.openrouter.update(cx, |part, cx| part.read(cx));
         let backend = cx.global::<SharedBackend>().clone();
@@ -242,8 +242,8 @@ impl AccountsPage {
         self._load = Some(cx.spawn(async move |this, cx| {
             let (accounts, models, last) = reading.await;
             this.update(cx, |this, cx| {
-                // A key, a login or Claude Code changed (here, or in the
-                // terminal app): the composers list their models again.
+                // Refresh the composers' model lists when a key, a login, or
+                // Claude Code changes here or in the terminal app.
                 crate::backend::accounts_read(&accounts, cx);
                 let last_used = match &last {
                     Some(model) => format!("Last used ({})", arko::models::display_name(model)),
@@ -280,7 +280,7 @@ impl AccountsPage {
         self.refresh(cx);
     }
 
-    /// Asks for a key for `provider` in a masked field, and saves it.
+    /// Prompts for the `provider` key in a masked field and saves it.
     pub fn ask_for_key(
         this: &Entity<Self>,
         provider: &'static str,
@@ -313,8 +313,8 @@ impl AccountsPage {
             let saving = form.clone();
             dialog
                 .w(px(460.))
-                // Enter saves, as Save does: the dialog closes once the key
-                // is saved, and stays open with why when it isn't.
+                // Enter works like Save. If the save fails, keep the dialog
+                // open and show the error. Otherwise close it.
                 .on_ok(move |_, window, cx| {
                     saving.update(cx, |form, cx| form.save(window, cx));
                     false
@@ -329,7 +329,7 @@ impl AccountsPage {
                 )
                 .content(move |content, _, _| content.child(form.clone()))
         });
-        // The dialog takes the focus as it opens: the field gets it back.
+        // Return focus to the field after the dialog takes focus on opening.
         field.update(cx, |field, cx| field.focus(window, cx));
     }
 
@@ -398,9 +398,9 @@ impl AccountsPage {
             .detach();
     }
 
-    /// The page, as the accounts and the preferences are now. `revision`
-    /// counts the page's changes, and its groups draw again only then (or,
-    /// for New sessions, as the preferences it shows change).
+    /// Builds the page from the current accounts and preferences. Groups
+    /// redraw only when the page's `revision` changes. New sessions also
+    /// redraws when one of its preferences changes.
     pub fn page(&self, this: &Entity<Self>, revision: u64, cx: &App) -> SettingPage {
         let chosen = &prefs::get(cx).new_sessions;
         let new_sessions = (
@@ -412,8 +412,7 @@ impl AccountsPage {
             &chosen.worker_effort,
             chosen.cache_1h,
         );
-        // What reaches the models comes first: a model that needs a key
-        // opens the page there.
+        // Put accounts first. A model that needs a key opens the page here.
         SettingPage::new(super::PAGES[super::ACCOUNTS_PAGE])
             .icon(IconName::Bot)
             .groups([
@@ -582,7 +581,7 @@ impl AccountsPage {
             ])
     }
 
-    /// What the model `chosen` needs that isn't there, as a description.
+    /// Describes any missing requirements for the `chosen` model.
     fn model_note(&self, chosen: Option<&str>) -> Option<String> {
         let chosen = chosen?;
         let group = self
@@ -630,8 +629,8 @@ impl AccountsPage {
             .items(rows)
     }
 
-    /// Whether a key can be saved, which it can't where no keyring is
-    /// reachable.
+    /// Returns whether keys can be saved. Saving requires access to a
+    /// keyring.
     fn can_save_keys(&self) -> bool {
         !self
             .accounts
@@ -796,9 +795,9 @@ impl AccountsPage {
         group.items(items)
     }
 
-    /// The row of the ChatGPT login at `ix` of `count`, with Make first for
-    /// the ones after the first, and Remove for the ones chosen here or
-    /// in `ARKO_CODEX_AUTH` (Codex's own can't be removed).
+    /// Builds row `ix` of `count` ChatGPT logins. All but the first offer
+    /// Make first. Remove is available for logins chosen here or in
+    /// `ARKO_CODEX_AUTH`, but not for Codex's own login.
     fn login_item(
         &self,
         this: &Entity<Self>,
@@ -872,8 +871,9 @@ impl AccountsPage {
     }
 }
 
-/// What a ChatGPT login's row says: where it is, whose it is when it is the
-/// only one, and whether it works, then where it stands among the others.
+/// Formats the path and status of a ChatGPT login. A single login shows its
+/// source unless the file is missing. With several logins, the first row
+/// indicates that Arko uses it first if the login is ready.
 fn login_words(login: &ChatGptLogin, ix: usize, count: usize, home: Option<&Path>) -> String {
     let path = login
         .path
@@ -902,7 +902,7 @@ fn login_words(login: &ChatGptLogin, ix: usize, count: usize, home: Option<&Path
     }
 }
 
-/// What a key's row is found by.
+/// Returns the search terms for an API key row.
 fn key_keywords(key: &arko::accounts::Key) -> Vec<SharedString> {
     vec![
         key.id.into(),
@@ -912,8 +912,8 @@ fn key_keywords(key: &arko::accounts::Key) -> Vec<SharedString> {
     ]
 }
 
-/// The efforts to choose from for `model`, `first` standing for the
-/// default, with `chosen` kept even when the model doesn't take it.
+/// Lists effort options for `model`. The default has the label `first`. Keep
+/// `chosen` in the list even if the model doesn't support it.
 pub(super) fn effort_options(
     first: &str,
     model: Option<&str>,
@@ -944,13 +944,14 @@ pub(super) fn effort_options(
     .collect()
 }
 
-/// Where Claude Code is and whether it's signed in, or how to install it
-/// and sign in.
+/// Describes the location and sign-in status of Claude Code or explains how
+/// to install it and sign in.
 pub fn claude_code_words(status: &ClaudeCodeStatus, home: Option<&std::path::Path>) -> String {
     let Some(path) = &status.path else {
         return "Not installed. Install it with “npm install -g @anthropic-ai/claude-code” or Anthropic’s installer, sign in with “claude auth login”, then check again. Arko reaches Claude models on your Claude plan through it.".into();
     };
-    // `claude --version` says "2.1.42 (Claude Code)": the number is enough.
+    // Keep only the number from `claude --version` output like "2.1.42
+    // (Claude Code)".
     let version = status
         .version
         .as_deref()
@@ -987,7 +988,7 @@ pub fn claude_code_words(status: &ClaudeCodeStatus, home: Option<&std::path::Pat
     }
 }
 
-/// `word` with a capital first letter: a plan's name ("max" is "Max").
+/// Capitalizes the first letter of a plan name ("max" becomes "Max").
 fn capitalized(word: &str) -> String {
     let mut chars = word.chars();
     chars
@@ -1019,8 +1020,8 @@ fn remove_key(
         .detach();
 }
 
-/// Adds the Codex auth file at `path` to the ChatGPT logins, saying how it
-/// went.
+/// Adds the Codex auth file at `path` to the ChatGPT logins and reports the
+/// result.
 pub fn add_login(this: &Entity<AccountsPage>, path: PathBuf, window: &mut Window, cx: &mut App) {
     change_logins(
         this,
@@ -1030,7 +1031,7 @@ pub fn add_login(this: &Entity<AccountsPage>, path: PathBuf, window: &mut Window
     );
 }
 
-/// Takes the login at `path` out of the ChatGPT logins, saying how it went.
+/// Removes the ChatGPT login at `path` and reports the result.
 fn remove_login(this: &Entity<AccountsPage>, path: PathBuf, window: &mut Window, cx: &mut App) {
     change_logins(
         this,
@@ -1040,8 +1041,8 @@ fn remove_login(this: &Entity<AccountsPage>, path: PathBuf, window: &mut Window,
     );
 }
 
-/// Puts the login at `path` first among the ChatGPT logins, saying how it
-/// went.
+/// Moves the ChatGPT login at `path` to the top of the list and reports the
+/// result.
 fn first_login(this: &Entity<AccountsPage>, path: PathBuf, window: &mut Window, cx: &mut App) {
     change_logins(
         this,
@@ -1051,8 +1052,8 @@ fn first_login(this: &Entity<AccountsPage>, path: PathBuf, window: &mut Window, 
     );
 }
 
-/// Changes the ChatGPT logins with `change`, off the UI thread, says how it
-/// went, and reads the account rows again.
+/// Applies `change` to the ChatGPT logins off the UI thread, reports the
+/// result, and reloads the account rows.
 fn change_logins(
     this: &Entity<AccountsPage>,
     change: impl FnOnce(&SharedBackend) -> Result<String, String> + Send + 'static,
@@ -1077,8 +1078,8 @@ fn change_logins(
         .detach();
 }
 
-/// The dialog's form for a key: a masked field, what's wrong with what was
-/// pasted, and Save.
+/// The API key form includes a masked field, a validation message for
+/// invalid input, and a Save button.
 pub struct KeyForm {
     page: Entity<AccountsPage>,
     state: KeyState,
@@ -1149,8 +1150,8 @@ impl KeyForm {
     }
 }
 
-/// What a key Arko saves does to the key in use, `state`, if there is one.
-/// A key saved in the keyring comes before the environment's.
+/// Describes how saving a key affects the current key in `state`, if any. A
+/// key in the keyring takes precedence over the environment.
 pub fn replacing_words(state: &KeyState, _home: Option<&std::path::Path>) -> Option<String> {
     match (&state.masked, &state.source) {
         (Some(masked), Some(KeySource::Keyring)) => {
@@ -1226,8 +1227,6 @@ impl Render for KeyForm {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{claude_code_words, effort_options, login_words, replacing_words};
     use crate::backend::account_words::{
         ChatGptLogin, ClaudeCodeStatus, KEYRING, LoginSource, LoginState, Problem, Ready,
@@ -1268,7 +1267,7 @@ mod tests {
         );
         let words = claude_code_words(&status(None, Err(Problem::Missing)), home);
         assert!(words.starts_with("Not installed."), "{words}");
-        // A Claude Code too old says so in Arko's words.
+        // An outdated version of Claude Code gets Arko's message.
         let outdated = Problem::Outdated {
             version: "2.1.296".into(),
         };
@@ -1287,8 +1286,8 @@ mod tests {
         assert!(words.contains("may be billed per token"), "{words}");
     }
 
-    /// A ChatGPT login's row says whose it is when it is alone, and where it
-    /// stands when it is one of several.
+    /// Checks that a single ChatGPT login shows its source and multiple
+    /// logins show their order.
     #[test]
     fn a_chatgpt_logins_row_says_where_it_stands() {
         let home = Some(Path::new("/home/ada"));
@@ -1333,8 +1332,8 @@ mod tests {
         );
     }
 
-    /// A key Arko saves replaces one it saved, and one the environment sets,
-    /// which comes after the keyring.
+    /// Checks that saving a key replaces a previously saved key and takes
+    /// precedence over a key from the environment.
     #[test]
     fn a_replaced_key_says_for_how_long() {
         let home = Path::new("/home/ada");
@@ -1360,7 +1359,8 @@ mod tests {
         let options = effort_options("Default", Some("gemini"), None);
         let values: Vec<&str> = options.iter().map(|(value, _)| value.as_ref()).collect();
         assert_eq!(values, ["", "low", "medium", "high"]);
-        // A chosen effort the model doesn't take still shows.
+        // Keep the chosen effort visible even if the model doesn't support
+        // it.
         let options = effort_options("Default", Some("gemini"), Some("max"));
         assert_eq!(options.last().unwrap().0.as_ref(), "max");
         assert_eq!(effort_options("Default", None, None).len(), 6);

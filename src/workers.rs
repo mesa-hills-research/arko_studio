@@ -1,4 +1,4 @@
-//! Where a list shows each worker and how its figures read.
+//! Worker ordering and formatting for lists.
 
 use std::collections::HashMap;
 
@@ -6,44 +6,44 @@ use arko::remote::{WorkerState, WorkerSummary};
 use arko::workers::{BILLING_ABOUT, MODELS_ABOUT, MODELS_APPLIES};
 use arko::{ModelChoice, WorkerBilling};
 
-/// A worker that ended stays among the others this long, then moves to the
-/// "Finished" group at the bottom of the list.
+/// The time a finished worker stays in the current list before moving to
+/// the "Finished" group at the bottom.
 pub const ENDED_SHOWS_FOR_MS: i64 = 5 * 60 * 1000;
 
-/// Arko's words in the app's typography: the apostrophes it types straight
-/// are typographic here.
+/// Replaces straight apostrophes in Arko's text with typographic ones for
+/// the app.
 pub fn curly(text: &str) -> String {
     text.replace('\'', "’")
 }
 
-/// What the "Worker depth" setting does, in Arko's words.
+/// Returns Arko's description of the "Worker depth" setting.
 pub fn depth_about() -> String {
     curly(arko::workers::depth_about())
 }
 
-/// What a worker depth of `depth` allows now with the models `choice`, in
-/// Arko's words. Workers on the session's model start none, whatever the
+/// Describes what `depth` allows for the current model `choice` in Arko's
+/// words. Workers on the session's model can't start workers at any
 /// depth.
 pub fn depth_effect(depth: u32, choice: ModelChoice) -> String {
     curly(&arko::workers::depth_effect(depth, choice))
 }
 
-/// What the "Worker retry cap" setting does, with it `on` or off, in Arko's
-/// words.
+/// Returns Arko's description of "Worker retry cap" for the current state
+/// (`on` or off).
 pub fn retry_cap_about(on: bool) -> String {
     curly(&arko::workers::retry_cap_about(
         on.then_some(arko::workers::DEFAULT_RETRY_CAP),
     ))
 }
 
-/// What the "Message copies" setting does, with it `on` or off, in Arko's
-/// words.
+/// Returns Arko's description of "Message copies" for the current state
+/// (`on` or off).
 pub fn copies_about(on: bool) -> String {
     curly(arko::workers::copies_about(on))
 }
 
-/// What the "Models for workers" setting does and what `choice` means,
-/// in Arko's words.
+/// Returns Arko's description of "Models for workers" and the selected
+/// `choice`.
 pub fn models_about(choice: ModelChoice) -> String {
     curly(&format!(
         "{MODELS_ABOUT} {} {MODELS_APPLIES}",
@@ -51,8 +51,8 @@ pub fn models_about(choice: ModelChoice) -> String {
     ))
 }
 
-/// What the "Worker billing" setting does and what `billing` means, in
-/// Arko's words.
+/// Returns Arko's description of "Worker billing" and the selected
+/// `billing` option.
 pub fn billing_about(billing: WorkerBilling) -> String {
     curly(&format!(
         "{BILLING_ABOUT} {} {MODELS_APPLIES}",
@@ -60,44 +60,46 @@ pub fn billing_about(billing: WorkerBilling) -> String {
     ))
 }
 
-/// What the "Daily API budget" setting does with `budget` in dollars, or
-/// off, in Arko's words.
+/// Returns Arko's description of "Daily API budget" for `budget` in
+/// dollars or for the disabled setting.
 pub fn budget_about(budget: Option<f64>) -> String {
     curly(&arko::workers::budget_about(budget))
 }
 
-/// How long the worker has worked, including runs before the session
-/// reopened. A worker waiting for its first run has no time yet.
+/// Returns the total time worked across runs, including those before the
+/// session reopened. Returns `None` for a worker waiting for its first
+/// run.
 pub fn run_time_ms(worker: &WorkerSummary, now: i64) -> Option<i64> {
     (worker.state != WorkerState::Queued || worker.ran_ms > 0)
         .then(|| i64::try_from(worker.run_time_ms(now)).unwrap_or(i64::MAX))
 }
 
-/// Where a list of workers shows a worker.
+/// The section of the list containing a worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     /// Running or waiting, or ended less than [`ENDED_SHOWS_FOR_MS`] ago.
     Current,
-    /// Ended a while ago, or before the session opened: in the collapsed
-    /// "Finished" group.
+    /// The collapsed "Finished" group holds older results and workers
+    /// that ended before the session opened.
     Finished,
 }
 
-/// Where `worker` shows at `now`. A failure stays in sight until the
-/// user has `seen` it (opened it in the panel).
+/// Returns the section for `worker` at `now`. A failure stays visible
+/// until the user has `seen` it by opening it in the panel.
 pub fn section(worker: &WorkerSummary, now: i64, seen: bool) -> Section {
     if worker.state.is_active() || (worker.state == WorkerState::Failed && !seen) {
         return Section::Current;
     }
-    // A worker restored with the session has no start: it ended before.
+    // A worker restored without a start time ended before this session
+    // opened.
     match (worker.started_at, worker.ended_at) {
         (Some(_), Some(ended)) if now - ended < ENDED_SHOWS_FOR_MS => Section::Current,
         _ => Section::Finished,
     }
 }
 
-/// When the next worker of `workers` moves to the "Finished" group, after
-/// `now`, if one will. `seen` says which ones the user has opened.
+/// Returns the next time after `now` when a worker will move to
+/// "Finished", if any. `seen` identifies workers the user has opened.
 pub fn next_move(workers: &[WorkerSummary], now: i64, seen: impl Fn(&str) -> bool) -> Option<i64> {
     workers
         .iter()
@@ -111,16 +113,16 @@ pub fn next_move(workers: &[WorkerSummary], now: i64, seen: impl Fn(&str) -> boo
         .min()
 }
 
-/// A worker's setup in a few words, as the terminal lists it: its model in as
-/// few characters as still name it, its effort and its profile, then the
-/// skills and MCP servers it was narrowed to, such as "sol · high · 3d-judge
-/// · 2 skills · no MCP". `None` until the session has recorded them.
+/// Formats the worker setup as in the terminal. Lists the shortest
+/// identifying model name, effort, and profile followed by any
+/// restrictions on skills and MCP servers ("sol · high · 3d-judge · 2
+/// skills · no MCP"). Returns `None` until the session records the setup.
 pub fn setup_label(worker: &WorkerSummary) -> Option<String> {
     let parts = setup_words(worker);
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The words of [`setup_label`], one item each.
+/// Returns the parts of [`setup_label`] as separate items.
 pub fn setup_words(worker: &WorkerSummary) -> Vec<String> {
     let known = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
     let mut parts: Vec<String> = Vec::new();
@@ -131,17 +133,16 @@ pub fn setup_words(worker: &WorkerSummary) -> Vec<String> {
     parts
 }
 
-/// How Arko's list of workers says a worker's model is billed per token. A
-/// worker on one of the user's plans says nothing.
+/// Arko's label for workers billed per token. Workers on a plan have no
+/// billing label.
 pub const BILLED_PER_TOKEN: &str = "billed per token";
 
-/// The same in a word, as the model lists say it beside a model billed per
-/// token, for a worker's row, where room is short.
+/// The one-word label used in model lists for per-token billing. Worker
+/// rows use it to save space.
 pub const BILLED_PER_TOKEN_SHORT: &str = "API";
 
-/// Whether `worker` runs on a model billed per token in the session of
-/// `models`, as Arko bills it. A worker whose model isn't recorded yet
-/// doesn't.
+/// Checks whether Arko bills `worker` per token for the session's
+/// `models`. Returns false if the model hasn't been recorded yet.
 pub fn billed_per_token(worker: &WorkerSummary, models: &arko::remote::Models) -> bool {
     worker
         .model
@@ -150,9 +151,10 @@ pub fn billed_per_token(worker: &WorkerSummary, models: &arko::remote::Models) -
         .is_some_and(|model| arko::models::billing(models, model).is_some())
 }
 
-/// The skills and MCP servers a worker was narrowed to, counted as the web
-/// page counts them: "2 skills", "no skills", "1 MCP server", "no MCP". A
-/// worker that has what its starter has says nothing.
+/// Counts the skills and MCP servers available to a restricted worker as
+/// on the web page ("2 skills", "no skills", "1 MCP server", or "no MCP").
+/// Omits counts if the worker has the same access as the agent that
+/// started it.
 pub fn narrowed_words(worker: &WorkerSummary) -> Vec<String> {
     let count = |names: &[String], one: &str, many: &str, none: &str| match names.len() {
         0 => none.to_string(),
@@ -168,10 +170,11 @@ pub fn narrowed_words(worker: &WorkerSummary) -> Vec<String> {
     words
 }
 
-/// What a narrowed worker runs and has, as a sentence, as `start_agent`
-/// says it: "Runs sonnet at xhigh effort, profile impl-light, with only the
-/// skills ponytail and release-notes and no MCP servers." `None` for a
-/// worker that has what its starter has.
+/// Describes a restricted worker's setup in the format used by
+/// `start_agent`. For example, "Runs sonnet at xhigh effort, profile
+/// impl-light, with only the skills ponytail and release-notes and no MCP
+/// servers." Returns `None` for workers with the same access as their
+/// parent.
 pub fn narrowed_sentence(worker: &WorkerSummary) -> Option<String> {
     let only = |noun: &str, names: &[String]| match names {
         [] => format!("no {noun}s"),
@@ -204,9 +207,8 @@ pub fn narrowed_sentence(worker: &WorkerSummary) -> Option<String> {
     })
 }
 
-/// The model and effort workers start with unless told otherwise, as the
-/// session's models say. A worker's card names its model or effort only when
-/// they are other ones.
+/// The session's default model and effort for workers. A worker card
+/// names the model or effort only when it differs from the default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Usual {
     pub model: String,
@@ -222,12 +224,13 @@ impl Usual {
     }
 }
 
-/// What sets a worker apart on its card in the transcript, as Arko's own
-/// worker line says it: its profile, or else its model when workers start on
-/// another and its effort when that is another too, then the skills and MCP
-/// servers it was narrowed to, such as "impl-light", "sol · xhigh", "low
-/// effort" or "impl-light · 2 skills · no MCP". `None` when it runs as
-/// workers usually do.
+/// Formats a transcript card's setup like Arko's worker line. Shows the
+/// profile if present. Otherwise shows the model and effort if they
+/// differ from the defaults. Appends any restrictions on skills and MCP
+/// servers.
+///
+/// Examples include "impl-light", "sol · xhigh", "low effort", and
+/// "impl-light · 2 skills · no MCP". Returns `None` for the usual setup.
 pub fn card_setup(worker: &WorkerSummary, usual: &Usual) -> Option<String> {
     let known = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
     if let Some(profile) = known(&worker.profile) {
@@ -249,9 +252,9 @@ pub fn card_setup(worker: &WorkerSummary, usual: &Usual) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// What a worker's model calls cost, as the status bar's figure reads: what
-/// it billed, else (work on a plan) what it would cost at API prices, "≈ $0.12".
-/// `None` before anything cost.
+/// Formats the cost of the worker's model calls like the status bar.
+/// Shows the amount billed or an estimate at API prices for work on a
+/// plan ("≈ $0.12"). Returns `None` until there's a cost to show.
 pub fn cost_label(worker: &WorkerSummary) -> Option<String> {
     if worker.cost_billed >= 0.005 {
         Some(crate::figures::dollars(worker.cost_billed))
@@ -262,10 +265,10 @@ pub fn cost_label(worker: &WorkerSummary) -> Option<String> {
     }
 }
 
-/// What a worker and the workers under it cost, as Arko words it: "$0.42 with
-/// its workers", or "≈ $0.42 with its workers" where a plan covered calls. It
-/// shows once they cost more than the worker alone, so a worker with none
-/// under it (or none that cost anything) has no such figure.
+/// Formats the total cost of the worker and its descendants ("$0.42 with
+/// its workers" or "≈ $0.42 with its workers" when a plan covered calls).
+/// As in Arko, the total appears only when descendants add to the
+/// worker's own cost.
 pub fn family_cost_label(worker: &WorkerSummary) -> Option<String> {
     let (billed, list) = (worker.family_cost_billed, worker.family_cost_list);
     if list < worker.cost_list + 0.005 {
@@ -279,8 +282,8 @@ pub fn family_cost_label(worker: &WorkerSummary) -> Option<String> {
     Some(format!("{figure} with its workers"))
 }
 
-/// The figures of a worker's row: what it cost, then what it cost with its
-/// workers.
+/// Formats a worker row's individual cost followed by its total cost with
+/// descendants.
 pub fn costs_label(worker: &WorkerSummary) -> Option<String> {
     let parts: Vec<String> = [cost_label(worker), family_cost_label(worker)]
         .into_iter()
@@ -289,10 +292,10 @@ pub fn costs_label(worker: &WorkerSummary) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// The workers that run, as the dialog that asks before stopping them lists
-/// them. Each worker is followed by the workers it started, which say whose
-/// they are, as in "3 workers (r1, r2 under r1, r3)". `running` is each
-/// worker's ID and the ID of the worker that started it.
+/// Lists running workers in the stop confirmation dialog. Each entry in
+/// `running` pairs a worker ID with its parent's ID if any. Children
+/// follow their parent and name it, for example "3 workers (r1, r2 under
+/// r1, r3)".
 pub fn running_text(running: &[(String, Option<String>)]) -> String {
     let summaries: Vec<WorkerSummary> = running
         .iter()
@@ -316,9 +319,9 @@ pub fn running_text(running: &[(String, Option<String>)]) -> String {
     )
 }
 
-/// A worker's row as a screen reader names it: the worker, whose it is when
-/// another worker started it (as Arko's notices say it), its task and its
-/// state, such as "r3 (under r1), Fix the tokenizer tests, Running".
+/// Builds a screen reader label with the worker ID, parent if any, task,
+/// and state. Uses Arko's wording for the parent, for example "r3 (under
+/// r1), Fix the tokenizer tests, Running".
 pub fn row_label(worker: &WorkerSummary) -> String {
     let mut label = worker.id.clone();
     if let Some(parent) = &worker.parent {
@@ -331,8 +334,8 @@ pub fn row_label(worker: &WorkerSummary) -> String {
     label
 }
 
-/// What Stop in a worker's view says it does. Stopping a worker stops the
-/// workers it started, which `with_workers` says it has.
+/// Describes Stop in the worker view. If `with_workers` is true, the
+/// worker has children that will also stop.
 pub fn stop_tip(with_workers: bool) -> &'static str {
     if with_workers {
         "Stop this worker and its workers (Arko can resume them)"
@@ -341,29 +344,30 @@ pub fn stop_tip(with_workers: bool) -> &'static str {
     }
 }
 
-/// Where a worker stands in a list that keeps a worker's workers under it.
+/// A worker's position in a list that groups children under their parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Placed {
-    /// The worker's place in the list given.
+    /// The index in the input list.
     pub index: usize,
-    /// How many workers it is under: 0 for a worker the main agent started.
+    /// The nesting depth. Workers started by the main agent are at level
+    /// 0.
     pub level: usize,
-    /// The place of the worker its family starts from.
+    /// The index of the worker at the root of this family.
     pub root: usize,
 }
 
-/// The workers in the order a list shows them, which is Arko's own
-/// ([`arko::remote::family_order`]): each worker followed by the workers it
-/// started, depth first, in the order they started. A worker whose parent
-/// isn't in the list starts a family of its own.
+/// Lists workers in Arko's display order
+/// ([`arko::remote::family_order`]). Visits each worker before its
+/// children in a depth-first traversal. Siblings appear in start order. A
+/// worker whose parent isn't in the list starts a new family.
 pub fn tree(workers: &[WorkerSummary]) -> Vec<Placed> {
     let index_of: std::collections::HashMap<&str, usize> = workers
         .iter()
         .enumerate()
         .map(|(index, worker)| (worker.id.as_str(), index))
         .collect();
-    // Each worker's level and family, set when it is reached: its parent
-    // comes before it, unless the parents form a loop, which starts a family.
+    // Assign each worker a depth and family as we reach it. Parents come
+    // first unless they form a cycle. A cycle starts a family.
     let mut reached: Vec<Option<(usize, usize)>> = vec![None; workers.len()];
     arko::remote::family_order(workers)
         .into_iter()
@@ -384,10 +388,10 @@ pub fn tree(workers: &[WorkerSummary]) -> Vec<Placed> {
         .collect()
 }
 
-/// Where each worker (by its place in `workers`) shows at `now`. A family
-/// moves to the "Finished" group together, when all its workers would, so
-/// a worker that finished doesn't sit alone below a parent that still
-/// shows. `seen` says which failures the user has opened.
+/// Returns each worker's section at `now` by index in `workers`. A family
+/// moves to "Finished" only when every member qualifies. This keeps
+/// finished workers together with active parents. `seen` identifies
+/// failures the user has opened.
 pub fn family_sections(
     workers: &[WorkerSummary],
     tree: &[Placed],
@@ -410,9 +414,9 @@ pub fn family_sections(
     sections
 }
 
-/// A worker's time as a list shows it: "12 s", "4 m", "1 h 05 m". The
-/// minutes take two figures once there are hours, so right-aligned times
-/// line up in tabular figures.
+/// Formats elapsed time in a worker list ("12 s", "4 m", or "1 h 05 m").
+/// With hours present, minutes use two digits so right-aligned times line
+/// up in tabular figures.
 pub fn elapsed_label(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     match seconds {
@@ -422,19 +426,20 @@ pub fn elapsed_label(ms: i64) -> String {
     }
 }
 
-/// The handover size set for a worker or its model, which the worker goes
-/// by instead of the workers' size.
+/// A handover size for a worker or model that overrides the default for
+/// workers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HandoverSize {
-    /// In tokens of input.
+    /// The threshold in input tokens.
     pub at: usize,
-    /// Claude Code compacts the worker's conversation at it.
+    /// Whether Claude Code compacts the worker's conversation at this
+    /// threshold.
     pub compacts: bool,
 }
 
 impl HandoverSize {
-    /// The sizes `facts` say were set for workers or their models, by
-    /// worker id.
+    /// Returns the handover sizes set for workers or their models in
+    /// `facts`, indexed by worker ID.
     pub fn of(facts: &[arko::details::WorkerFacts]) -> HashMap<String, HandoverSize> {
         facts
             .iter()
@@ -450,8 +455,8 @@ impl HandoverSize {
             .collect()
     }
 
-    /// "hands over at 300k tokens of input", as Arko's list of workers says
-    /// it.
+    /// Formats the threshold as in Arko's worker list ("hands over at
+    /// 300k tokens of input").
     pub fn words(self) -> String {
         let how = if self.compacts {
             "Claude Code compacts at"
@@ -465,12 +470,13 @@ impl HandoverSize {
     }
 }
 
-/// A context size as the status figures show it: "8.2k", "142k", "1.02M",
-/// "1M".
+/// Formats the context size like the status bar ("8.2k", "142k", "1.02M"
+/// or "1M").
 pub fn tokens_label(tokens: usize) -> String {
     match tokens {
         0..1_000 => tokens.to_string(),
-        // Cut, not rounded: 9,990 reads "9.9k", never "10.0k".
+        // Truncate rather than round so 9,990 becomes "9.9k" instead of
+        // "10.0k".
         1_000..10_000 => format!("{:.1}k", (tokens / 100) as f64 / 10.),
         10_000..1_000_000 => format!("{}k", tokens / 1_000),
         _ => {
@@ -480,7 +486,7 @@ pub fn tokens_label(tokens: usize) -> String {
     }
 }
 
-/// The state as a word, for tooltips and the panel's header.
+/// Returns a one-word state for tooltips and the panel header.
 pub fn state_label(state: WorkerState) -> &'static str {
     match state {
         WorkerState::Queued => "Waiting",
@@ -493,7 +499,7 @@ pub fn state_label(state: WorkerState) -> &'static str {
     }
 }
 
-/// Why a worker failed or stopped, whole, when it did and Arko says.
+/// Returns Arko's full reason for a failure or stop if available.
 pub fn end_reason(worker: &WorkerSummary) -> Option<&str> {
     matches!(worker.state, WorkerState::Failed | WorkerState::Stopped)
         .then_some(worker.error.as_deref())
@@ -502,9 +508,10 @@ pub fn end_reason(worker: &WorkerSummary) -> Option<&str> {
         .filter(|error| !error.is_empty())
 }
 
-/// What a worker did last, in a line: its report's first line once it
-/// finished, the first line of its error once it failed (the summary's
-/// `last` cuts the error short), else its latest call or why it stopped.
+/// Summarizes the last action in one line. Uses the first line of a
+/// finished worker's report or a failed worker's full error because
+/// `last` truncates errors. Otherwise shows the latest call or the reason
+/// for stopping.
 pub fn last_line(worker: &WorkerSummary) -> Option<String> {
     fn first(text: &str) -> Option<&str> {
         text.lines().find(|line| !line.trim().is_empty())
@@ -523,9 +530,9 @@ pub fn last_line(worker: &WorkerSummary) -> Option<String> {
         .filter(|line| !line.is_empty())
 }
 
-/// A worker that finished with `tokens` of conversation, whose prompt cache
-/// expired `expired_ms` ago (negative while it lasts), and whose re-read
-/// costs $1.36 (tests).
+/// Creates a finished worker with `tokens` of conversation for tests. Its
+/// prompt cache expired `expired_ms` ago (negative while still valid).
+/// Rereading the conversation costs $1.36.
 #[cfg(test)]
 pub fn ended_with_cache(id: &str, expired_ms: i64, tokens: u64) -> WorkerSummary {
     let mut worker = WorkerSummary::new(id);
@@ -720,8 +727,7 @@ mod tests {
         assert_eq!(next_move(&all[..1], now, |_| true), None);
     }
 
-    /// The model's short name, the effort and the profile, as the terminal
-    /// lists them.
+    /// Match the terminal's short model name, effort, and profile.
     #[test]
     fn a_workers_setup_reads_in_a_few_words() {
         let mut worker = worker("r1", WorkerState::Running, Some(0), None);
@@ -750,10 +756,9 @@ mod tests {
         assert_eq!(setup_label(&worker).as_deref(), Some("reviewer"));
     }
 
-    /// A worker on a model billed per token is, as Arko bills it in its
-    /// session: an Anthropic API model always, an OpenAI model when the
-    /// session reaches it by API key. One on a plan, or whose model isn't
-    /// recorded, isn't.
+    /// Use Arko's per-token billing rules. Anthropic API models always
+    /// qualify. OpenAI models qualify only with an API key. Exclude plan
+    /// models and workers with no recorded model.
     #[test]
     fn a_worker_is_billed_per_token_as_arko_bills_its_model() {
         let session = |auth: &str| arko::remote::Models {
@@ -774,9 +779,9 @@ mod tests {
         }
     }
 
-    /// Only a narrowed set is named, counted as the web page counts it, with
-    /// the full sentence for the tooltip. A worker that has what its starter
-    /// has reads as it did.
+    /// Show skill and server counts only for a restricted set. Match the
+    /// web page's counts and use the full sentence in the tooltip. Keep
+    /// the usual label for workers that inherit the parent's full set.
     #[test]
     fn a_worker_names_its_skills_and_servers_only_when_they_are_narrowed() {
         let names = |names: &[&str]| Some(names.iter().map(|name| name.to_string()).collect());
@@ -819,8 +824,8 @@ mod tests {
             narrowed_words(&worker),
             ["1 skill".to_string(), "3 MCP servers".to_string()]
         );
-        // Before the session recorded its model, the sentence says what it
-        // has.
+        // Show the available details even before the session records the
+        // model.
         worker.model = None;
         worker.effort = None;
         worker.profile = None;
@@ -983,17 +988,15 @@ mod tests {
             placed.iter().map(|placed| placed.root).collect::<Vec<_>>(),
             [0, 0, 0, 0, 1, 1]
         );
-        // Without parents, the order given.
+        // Keep the original order if there are no parents.
         let flat: Vec<WorkerSummary> = (1..=3)
             .map(|n| worker(&format!("r{n}"), WorkerState::Running, Some(0), None))
             .collect();
         assert_eq!(at(&tree(&flat)), [(0, 0), (1, 0), (2, 0)]);
     }
 
-    /// The list follows Arko's own order of a family, in the arrangements
-    /// that make it matter: a family that started interleaved with another,
-    /// a worker whose parent comes later in the list, a parent that isn't
-    /// listed and parents in a loop.
+    /// Match Arko's family order even with interleaved families, a parent
+    /// listed after a child, a missing parent, or a cycle.
     #[test]
     fn the_list_goes_by_arkos_order_of_a_family() {
         let arrangements: [Vec<WorkerSummary>; 4] = [
@@ -1019,7 +1022,7 @@ mod tests {
         }
     }
 
-    /// A worker whose parent isn't listed, one that is its own parent and
+    /// A worker whose parent isn't listed, one that is its own parent, and
     /// two that are each other's still show, once each.
     #[test]
     fn a_parent_that_is_missing_or_a_loop_loses_no_worker() {
@@ -1037,8 +1040,9 @@ mod tests {
         assert_eq!(placed[1].level, 0);
     }
 
-    /// A family moves to "Finished" together: a parent and its worker that
-    /// ended a while ago go, but not while any of them still shows.
+    /// Move a parent and its children to "Finished" together. Even older
+    /// results stay visible while any family member still belongs in the
+    /// list.
     #[test]
     fn a_family_moves_to_finished_together() {
         let now = 10_000_000;
@@ -1114,8 +1118,8 @@ mod tests {
         assert_eq!(last_line(&running).as_deref(), Some("$ cargo test"));
     }
 
-    /// A worker that failed shows the first line of its whole error, not
-    /// the summary's `last`, which Arko cuts short.
+    /// Show the first line of the full error for a failed worker. Arko
+    /// shortens `last` in the summary.
     #[test]
     fn the_last_line_of_a_failed_worker_is_its_error() {
         let mut failed = worker("r1", WorkerState::Failed, Some(0), Some(1));
@@ -1138,8 +1142,8 @@ mod tests {
         assert_eq!(end_reason(&failed), None);
     }
 
-    /// A worker stopped by an error, such as an expired login, keeps the
-    /// whole of it, and its line says it stopped, in one line.
+    /// Keep the full reason when an error like an expired login stops a
+    /// worker. Show the stop on one line.
     #[test]
     fn a_stopped_worker_keeps_its_whole_reason() {
         let mut stopped = worker("r1", WorkerState::Stopped, Some(0), Some(1));

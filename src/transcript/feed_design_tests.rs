@@ -1,6 +1,6 @@
-//! How the transcript shows the agent's work: thoughts as their first line,
-//! Quiet's rows of calls, one marker column and the spaces around what is
-//! open, drawn from a feed as a session feeds it.
+//! Tests how the transcript displays work from a session feed. Thoughts
+//! start with their first line and Quiet groups calls into rows. The tests
+//! cover the shared marker column and spacing around expanded rows.
 
 use arko::remote::{Delivery, Feed, Kind, Source};
 use gpui_kit::test::TestWindowExt as _;
@@ -40,9 +40,9 @@ fn row_of(
     })
 }
 
-/// A thought shows its first line, with no label. One that fits on its
-/// line has nothing to open. One with more opens to its text, which stands
-/// apart from its neighbours, and closes to its line again.
+/// Checks that a thought shows its first line without a label. A thought
+/// that fits has nothing to open. Longer thoughts expand into text separated
+/// from adjacent rows and collapse back to a single line.
 #[gpui_kit::test]
 fn a_thought_is_its_first_line_and_opens_when_it_says_more(cx: &mut TestAppContext) {
     start(cx);
@@ -107,9 +107,9 @@ fn a_thought_is_its_first_line_and_opens_when_it_says_more(cx: &mut TestAppConte
     assert_eq!(next.gap, Gap::Apart, "{next:?}");
 }
 
-/// The thought that streams is the one live line: the spinner turns beside
-/// it, and no "Working…" shows. Once it ends the spinner goes and the line
-/// stays.
+/// Checks that a streaming thought is the only live line. A spinner appears
+/// beside it instead of "Working…". When streaming ends, the spinner
+/// disappears and the line stays.
 #[gpui_kit::test]
 fn the_thought_that_streams_is_the_live_line(cx: &mut TestAppContext) {
     start(cx);
@@ -195,8 +195,8 @@ fn quiet_rows_name_each_kind_and_open_once_they_hold_something(cx: &mut TestAppC
     assert!(opens(cx));
 }
 
-/// A Quiet row's line is one line at any width: where it cuts its words it
-/// opens, to the call as written.
+/// Checks that a Quiet summary stays on one line at every width. If
+/// truncated, it opens to show the original call.
 #[gpui_kit::test]
 fn a_quiet_row_that_cuts_its_words_opens_to_them(cx: &mut TestAppContext) {
     start(cx);
@@ -214,7 +214,7 @@ fn a_quiet_row_that_cuts_its_words_opens_to_them(cx: &mut TestAppContext) {
     let (window, view) = open(cx, &feed, AgentFilter::Main, 400.);
     let first = ids_of(&feed, Kind::Call)[0];
     let opens = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).group_opens(first));
-    // 800 px wide: the words fit.
+    // At 800 px wide the words fit.
     assert!(!opens(cx));
     cx.simulate_window_resize(
         window,
@@ -238,9 +238,9 @@ fn a_quiet_row_that_cuts_its_words_opens_to_them(cx: &mut TestAppContext) {
     assert!(height(cx) > closed);
 }
 
-/// Opening a row among closed ones keeps its line and every line above it
-/// where they are on screen, as its gap comes below it. Following, they go
-/// up together to keep the end in view.
+/// Checks that opening a row among closed rows adds space below it. The line
+/// and every line above it stay in place unless the reader is following.
+/// Then the lines move up together to keep the end visible.
 #[gpui_kit::test]
 fn an_opened_row_keeps_its_line_in_place(cx: &mut TestAppContext) {
     start(cx);
@@ -295,9 +295,9 @@ fn an_opened_row_keeps_its_line_in_place(cx: &mut TestAppContext) {
     }
 }
 
-/// A row of one call that cuts its words at the reader's width opens to the
-/// call as written, then its detail, so a monitor's whole command shows
-/// before its settings. A command's strip says it whole itself.
+/// Checks that an expanded single-call row shows the original call before
+/// the details if the line was truncated. A monitor shows the full command
+/// before its settings. A command strip already shows the complete command.
 #[gpui_kit::test]
 fn a_cut_row_opens_to_the_call_as_written(cx: &mut TestAppContext) {
     use arko::remote::{JobKind, JobStart, MAIN_AGENT};
@@ -359,8 +359,8 @@ fn a_cut_row_opens_to_the_call_as_written(cx: &mut TestAppContext) {
     }
 }
 
-/// A call's outcome stays whole where it can: the words give way first,
-/// down to about 8 characters, and only then the outcome.
+/// Checks that the outcome stays intact as the words shrink to about 8
+/// characters. Only then does the outcome shrink.
 #[gpui_kit::test]
 fn the_words_give_way_before_the_outcome(cx: &mut TestAppContext) {
     start(cx);
@@ -397,9 +397,8 @@ fn the_words_give_way_before_the_outcome(cx: &mut TestAppContext) {
     assert!(outcome > row * 0.6, "{outcome} of {row}");
 }
 
-/// Full keeps its thoughts' open state apart from the other views, so a
-/// thought the reader opened on its own line in Quiet is still open there
-/// after a look at Full.
+/// Checks that Full keeps a separate expansion state. A thought the reader
+/// opened on its own line in Quiet stays open there after a visit to Full.
 #[gpui_kit::test]
 fn full_keeps_its_thoughts_open_state_apart(cx: &mut TestAppContext) {
     start(cx);

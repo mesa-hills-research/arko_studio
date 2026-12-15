@@ -1,7 +1,7 @@
-//! The sidebar's dot for news: a session gets it when a turn ends or a
-//! question comes while the user looks at another session, and loses it
-//! when the session is shown. A closed group shows it for the sessions
-//! inside.
+//! Tests the sidebar's new activity dot. A session gets a dot when a turn
+//! ends or a question arrives while the user is viewing another session.
+//! Opening the session clears the dot. A collapsed group shows a dot for the
+//! sessions inside it.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -23,8 +23,8 @@ const FONTS: &str = "20261016-080000-a7b8";
 const SPLIT_TITLE: &str = "Split the engine out of main.rs";
 const FONTS_TITLE: &str = "Variable fonts and the wght axis";
 
-/// A window in front, with the first sample session (in the folder
-/// "arko") and the fourth (a chat) running in the app.
+/// A foreground window with two sample sessions running in Studio. The first
+/// sample session uses the “arko” folder and the fourth is a chat.
 struct App {
     window: AnyWindowHandle,
     workspace: Entity<Workspace>,
@@ -50,7 +50,8 @@ fn start(news: &[&str], cx: &mut TestAppContext) -> App {
     }
 }
 
-/// A turn of `session`, which asks `question` first when given.
+/// Simulates a turn in `session`. If supplied, `question` appears before the
+/// turn ends.
 fn turn(session: &Entity<LiveSession>, cx: &mut TestAppContext, question: Option<&str>) {
     static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
     let id = format!(
@@ -99,7 +100,7 @@ impl App {
         .unwrap()
     }
 
-    /// The index of the row of the group `key` in the list.
+    /// Returns the row index of group `key`.
     fn group_row(&self, key: &str, cx: &mut TestAppContext) -> usize {
         cx.read(|cx| {
             self.workspace
@@ -114,8 +115,6 @@ impl App {
     }
 }
 
-/// A turn that ends in a session the window doesn't show gives it a dot,
-/// and showing the session takes it away.
 #[gpui_kit::test]
 fn a_turn_that_ends_out_of_sight_gives_a_dot_until_the_session_is_shown(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -127,17 +126,16 @@ fn a_turn_that_ends_out_of_sight_gives_a_dot_until_the_session_is_shown(cx: &mut
     turn(&app.split, cx, None);
     assert!(app.has_news(SPLIT, cx));
     assert!(app.shows(("row-news", row), cx));
-    // The other sessions have none.
     let other = row_of(&app.workspace, FONTS_TITLE, cx);
     assert!(!app.shows(("row-news", other), cx));
-    // Clicking the row shows the session, and the dot goes.
     act(cx, app.window, |window, cx| window.click(("row", row), cx));
     assert_eq!(open_title(&app.workspace, cx).as_deref(), Some(SPLIT_TITLE));
     assert!(!app.has_news(SPLIT, cx));
     assert!(!app.shows(("row-news", row), cx));
 }
 
-/// A question gives the dot too, with the notifications of Settings off.
+/// Checks that a question still triggers a dot when notifications are off in
+/// Settings.
 #[gpui_kit::test]
 fn a_question_gives_a_dot_whichever_notifications_are_on(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -151,12 +149,12 @@ fn a_question_gives_a_dot_whichever_notifications_are_on(cx: &mut TestAppContext
     assert!(app.has_news(FONTS, cx));
     let row = row_of(&app.workspace, FONTS_TITLE, cx);
     assert!(app.shows(("row-news", row), cx));
-    // Nothing was kept in the history, which follows Settings.
+    // Notification history respects the setting even though the dot appears.
     assert!(cx.read(|cx| notifications::entries(cx).is_empty()));
 }
 
-/// A session in view never gets one, and the session shown in a window
-/// that was behind loses it when the window comes to the front.
+/// Checks that a session in the foreground stays unmarked. Bringing a window
+/// to the front clears the dot for the session it shows.
 #[gpui_kit::test]
 fn a_session_in_view_gets_no_dot_and_a_window_coming_forward_clears_it(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -165,9 +163,7 @@ fn a_session_in_view_gets_no_dot_and_a_window_coming_forward_clears_it(cx: &mut 
     turn(&app.split, cx, None);
     assert!(!app.has_news(SPLIT, cx), "it is in view");
     assert!(!app.shows(("row-news", row), cx));
-    // A second window comes to the front, over the first: the session of
-    // the first is out of sight, so a turn gives it news. Bringing that
-    // window back shows it.
+    // A session in a background window counts as out of view.
     let (second, _) = open(cx, 1300.);
     cx.update_window(second, |_, window, _| window.activate_window())
         .unwrap();
@@ -180,7 +176,8 @@ fn a_session_in_view_gets_no_dot_and_a_window_coming_forward_clears_it(cx: &mut 
     assert!(!app.has_news(SPLIT, cx));
 }
 
-/// The turn that keeps the cache warm with a short message is no news.
+/// Checks that a short message to keep the cache warm doesn't count as new
+/// activity.
 #[gpui_kit::test]
 fn a_cache_refresh_turn_gives_no_news(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -194,12 +191,11 @@ fn a_cache_refresh_turn_gives_no_news(cx: &mut TestAppContext) {
     turn(&app.split, cx, None);
     assert!(cx.read(|cx| app.split.read(cx).turn_was_refresh()));
     assert!(!app.has_news(SPLIT, cx));
-    // The next turn is news.
     turn(&app.split, cx, None);
     assert!(app.has_news(SPLIT, cx));
 }
 
-/// A cache reminder alone gives no dot, though it is an unread notification.
+/// Checks that an unread cache reminder alone doesn't trigger a dot.
 #[gpui_kit::test]
 fn a_cache_reminder_alone_gives_no_dot(cx: &mut TestAppContext) {
     use crate::cache_reminders::ReminderClock;
@@ -209,7 +205,7 @@ fn a_cache_reminder_alone_gives_no_dot(cx: &mut TestAppContext) {
     const NOW: i64 = 1_800_000_000_000;
     let app = start(&[], cx);
     cx.update(|cx| cx.set_global(ReminderClock(std::rc::Rc::new(|| NOW))));
-    // 50 s of a 5-minute cache left: the last reminder is due.
+    // The last reminder is due with 50 seconds left on a five-minute cache.
     let reading = Reading {
         cache: CacheStatus {
             lifetime: Some(Duration::from_secs(300)),
@@ -229,8 +225,9 @@ fn a_cache_reminder_alone_gives_no_dot(cx: &mut TestAppContext) {
     assert!(!app.shows(("row-news", row), cx));
 }
 
-/// The dot goes with the spinner and the question mark, and the row's name
-/// says there is news while the dot itself has no name.
+/// Checks that the dot can appear alongside a spinner or a question mark.
+/// The row's accessible name announces new activity. The dot has neither a
+/// role nor an accessible name.
 #[gpui_kit::test]
 fn the_dot_shows_with_the_other_marks_and_the_row_names_the_news(cx: &mut TestAppContext) {
     let app = start(&[SPLIT, FONTS], cx);
@@ -267,7 +264,6 @@ fn the_dot_shows_with_the_other_marks_and_the_row_names_the_news(cx: &mut TestAp
         app.label(("row", fonts), cx).as_deref(),
         Some("Variable fonts and the wght axis, a question waits, new activity")
     );
-    // The dot has neither a role nor a name for a screen reader.
     cx.update_window(app.window, |_, window, cx| {
         window.render_frame(cx);
         let dot = window.find(("row-news", split));
@@ -277,9 +273,9 @@ fn the_dot_shows_with_the_other_marks_and_the_row_names_the_news(cx: &mut TestAp
     .unwrap();
 }
 
-/// A session the window doesn't show, with requests waiting in its
-/// approval tray, says it needs approval, in place of its time. A request
-/// gives it news too. The mark goes when the requests are answered.
+/// Checks that a pending approval in a background session triggers a dot and
+/// replaces the time with an approval indicator. The indicator disappears
+/// when the user answers all requests in the tray.
 #[gpui_kit::test]
 fn a_session_waiting_on_approvals_says_so(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -310,8 +306,9 @@ fn a_session_waiting_on_approvals_says_so(cx: &mut TestAppContext) {
     assert!(!app.shows(("row-approval", row), cx));
 }
 
-/// A closed group shows the dot beside its name while a session inside has
-/// news, the chats too. An open group shows it on the session's row only.
+/// Checks that a collapsed group shows a dot beside its name when any
+/// session inside has new activity. This includes chats. Expanding the group
+/// moves the dot to the session row.
 #[gpui_kit::test]
 fn a_closed_group_shows_the_dot_for_the_sessions_inside(cx: &mut TestAppContext) {
     let app = start(&[SPLIT, FONTS], cx);
@@ -323,7 +320,6 @@ fn a_closed_group_shows_the_dot_for_the_sessions_inside(cx: &mut TestAppContext)
     );
     assert!(!app.shows(("group-news", chats), cx));
     assert_eq!(app.label(("row", arko), cx).as_deref(), Some("arko"));
-    // Closing the folder's group.
     act(cx, app.window, |window, cx| window.click(("row", arko), cx));
     let arko = app.group_row("/home/ada/src/arko", cx);
     assert!(app.shows(("group-news", arko), cx));
@@ -331,7 +327,7 @@ fn a_closed_group_shows_the_dot_for_the_sessions_inside(cx: &mut TestAppContext)
         app.label(("row", arko), cx).as_deref(),
         Some("arko, new activity")
     );
-    // The other group is open still.
+    // The chats group is still expanded.
     let chats = app.group_row("chats", cx);
     assert!(!app.shows(("group-news", chats), cx));
     act(cx, app.window, |window, cx| {
@@ -339,8 +335,8 @@ fn a_closed_group_shows_the_dot_for_the_sessions_inside(cx: &mut TestAppContext)
     });
     let chats = app.group_row("chats", cx);
     assert!(app.shows(("group-news", chats), cx));
-    // Showing the session of a closed group takes its dot away, and the
-    // session shown stays out of it.
+    // Showing a session clears its contribution to the collapsed group's
+    // dot. The other group's dot stays visible.
     cx.update_window(app.window, |_, window, cx| {
         app.workspace.update(cx, |workspace, cx| {
             workspace.open_session(SessionId(FONTS.into()), window, cx)
@@ -352,7 +348,7 @@ fn a_closed_group_shows_the_dot_for_the_sessions_inside(cx: &mut TestAppContext)
     assert!(app.shows(("group-news", app.group_row("/home/ada/src/arko", cx)), cx));
 }
 
-/// News is there when the app starts again: the history file holds it.
+/// Checks that the history file preserves new activity across restarts.
 #[gpui_kit::test]
 fn news_from_an_earlier_run_shows_at_the_start(cx: &mut TestAppContext) {
     let app = start(&[FONTS], cx);
@@ -362,8 +358,8 @@ fn news_from_an_earlier_run_shows_at_the_start(cx: &mut TestAppContext) {
     assert!(!app.shows(("row-news", other), cx));
 }
 
-/// A deleted session has no news left and what it told is read, though the
-/// history keeps the text.
+/// Checks that deleting a session clears its dot and marks its notifications
+/// as read. The text stays in the history.
 #[gpui_kit::test]
 fn deleting_a_session_reads_what_it_told(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -382,9 +378,10 @@ fn deleting_a_session_reads_what_it_told(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| notifications::entries(cx).len()), 2);
 }
 
-/// The marks on a row explain themselves as the kit's tooltips do. A mark's
-/// tooltip shows once the pointer rests on it, sooner when the pointer
-/// comes from a tooltip already up, and never over the row's open menu.
+/// Checks that row indicators follow the kit's tooltip timing. Hovering over
+/// an indicator shows its tooltip after a delay. Moving from an open tooltip
+/// to another indicator shortens the delay. Opening the row menu hides the
+/// tooltip and prevents others from appearing on that row.
 #[gpui_kit::test]
 fn a_rows_marks_explain_themselves_but_not_over_its_menu(cx: &mut TestAppContext) {
     use gpui_kit::{
@@ -446,20 +443,16 @@ fn a_rows_marks_explain_themselves_but_not_over_its_menu(cx: &mut TestAppContext
         wait(1_000, cx);
     };
 
-    // A rest on a mark shows what it means once the show delay is over.
     rest_on(question, cx);
     wait(400, cx);
     assert_eq!(tooltip(cx), None, "not before the delay");
     wait(200, cx);
     let asked = tooltip(cx).expect("the question mark's tooltip");
-    // Moving on from it, the next mark's shows without the whole delay.
     rest_on(approval, cx);
     wait(200, cx);
     let approving = tooltip(cx).expect("the approval mark's tooltip");
     assert_ne!(asked, approving, "it moved to the approval mark");
 
-    // The row's menu hides it, and no mark of the row shows one while the
-    // menu is open.
     act(cx, window, |window, cx| {
         let row = window.find(("row", split)).bounds();
         let position = point(row.origin.x + px(12.), row.center().y);

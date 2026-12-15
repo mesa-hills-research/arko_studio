@@ -8,8 +8,9 @@ fn main() {
     // exits here, before it reads the app's settings or opens a window.
     #[cfg(feature = "code-mode")]
     arko::code_mode::run_if_asked();
-    // Before any other thread starts: `claude` where Claude Code installs
-    // it, when it isn't on the PATH, so every session finds it.
+    // Before starting any threads, make `claude` available to all
+    // sessions. Check Claude Code's install directory if it isn't on
+    // PATH.
     if let Some(folder) = arko::accounts::add_to_path() {
         eprintln!("Claude Code found in {}", folder.display());
     }
@@ -33,10 +34,10 @@ fn main() {
     });
 }
 
-/// Debug builds log to the terminal. Release builds log to a file, since a
-/// Windows app has no console: `<log folder>/<APP_ID>/arko-studio.log`, with
-/// the previous run's log kept beside it. `RUST_LOG` sets the level, `info`
-/// by default.
+/// Logs to the terminal in debug builds. Release builds have no console
+/// on Windows, so they log to `<log folder>/<APP_ID>/arko-studio.log` and
+/// keep the previous run's log beside it. `RUST_LOG` sets the log level
+/// and defaults to `info`.
 fn init_logging() {
     // The engine's lines (it logs through `log`) go to `engine.log` beside
     // the app's, each tagged with its session. It owns the `log` logger, so

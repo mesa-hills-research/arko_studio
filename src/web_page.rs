@@ -1,8 +1,8 @@
-//! Arko serves a session's web page so a phone or another computer can
-//! follow the session and take part in it. This module asks the engine to
-//! share it and shows its links, the best of them as a QR code. A device
-//! that opens one waits until the user lets it in, which the panel asks in
-//! place of the QR code ([`crate::devices`]).
+//! Arko serves a web page so users can follow and participate in a
+//! session from a phone or another computer. This module asks the engine
+//! to share the page, lists the links, and shows the preferred link as a
+//! QR code. When a device opens a link it waits for approval. The panel
+//! replaces the QR code with the request ([`crate::devices`]).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -19,11 +19,11 @@ use gpui_kit::*;
 
 use crate::live::LiveSession;
 
-/// What a session's web page lets others do, wherever the app offers it
-/// (the status bar's popover, Settings › Web page).
+/// The description of what other devices can do on the session page. Both
+/// the status bar popover and Settings › Web page use it.
 pub const WHAT_IT_ALLOWS: &str = "A device that opens a link waits until you allow it. Then it can follow the session and act in it, sending messages and commands, answering questions and stopping turns. A link works once, for 10 minutes, and New key ends the links and every device’s session. The page isn’t encrypted, so share it only on networks you trust.";
 
-/// Serves the page on an explicit address, or the network by default.
+/// Serves the page at the specified address or on the network by default.
 pub fn share(
     session: &Entity<LiveSession>,
     bind: Option<String>,
@@ -34,7 +34,7 @@ pub fn share(
         .request(|reply| arko::Request::ShareWebPage { bind, reply }, cx)
 }
 
-/// Stops serving the session's page, ending its links.
+/// Stops serving the session page and invalidates its links.
 pub fn stop(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     let answer = session.update(cx, |session, cx| {
         let answer = session.request(|reply| arko::Request::StopWebPage { reply }, cx);
@@ -44,8 +44,8 @@ pub fn stop(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     notify_error(answer, window, cx);
 }
 
-/// Ends the page's links and every device's session, and serves it on with
-/// a new link.
+/// Invalidates the page's links and ends every device session. Keeps
+/// serving the page with a new link.
 pub fn new_key(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     let answer = session
         .read(cx)
@@ -74,8 +74,8 @@ fn notify_error<T: Send + 'static>(
         .detach();
 }
 
-/// The network a link is on, and its interface: "Local network · wlan0",
-/// "Tailscale", "This computer".
+/// Labels the link with its network and interface ("Local network ·
+/// wlan0", "Tailscale", or "This computer").
 pub fn link_label(link: &Link) -> String {
     let kind = match link.kind {
         _ if link.loopback => return "This computer".to_string(),
@@ -91,13 +91,13 @@ pub fn link_label(link: &Link) -> String {
     }
 }
 
-/// A link as it is shown: its address, without the key in its fragment.
+/// Returns the displayed address without the key in the URL fragment.
 pub fn shown_url(link: &Link) -> &str {
     link.url.split("/#").next().unwrap_or(&link.url)
 }
 
-/// The link the QR code shows: the first one another device can open.
-/// `None` when only this computer can open the page.
+/// Returns the first link another device can open for use in the QR code.
+/// Returns `None` if only this computer can open the page.
 pub fn qr_link(page: &Page) -> Option<&Link> {
     page.links.iter().find(|link| !link.loopback)
 }
@@ -105,8 +105,8 @@ pub fn qr_link(page: &Page) -> Option<&Link> {
 /// Who can open a page other devices reach.
 pub const ON_THIS_NETWORK: &str = "Devices on this network can open the page with these links.";
 
-/// What the panel says the page allows: for a page other devices reach,
-/// who can open it, then what the page lets others do.
+/// Describes what the page allows. If other devices can reach it, first
+/// explains who can open it.
 pub fn explanation(page: &Page) -> String {
     if qr_link(page).is_some() {
         format!("{ON_THIS_NETWORK} {WHAT_IT_ALLOWS}")
@@ -118,11 +118,11 @@ pub fn explanation(page: &Page) -> String {
 /// What the panel says when only this computer can open the page.
 pub const HOW_TO_REACH_IT: &str = "Only this computer can open these links. For a phone or another computer, share the page on your network in Settings › Web page (Tailscale’s too), or reach it through an SSH tunnel.";
 
-/// A QR code's text and the device pixels of its modules.
+/// A QR code's text and the width of a module in device pixels.
 type QrKey = (String, u32);
 
-/// The QR codes drawn lately, by the text they hold and the device pixels
-/// of a module: a page's links change only with a new key or address.
+/// Recent QR codes indexed by text and module size in device pixels. A
+/// page's links change only when its key or address changes.
 #[derive(Default)]
 struct QrImages(VecDeque<(QrKey, Option<Arc<RenderImage>>)>);
 
@@ -130,11 +130,12 @@ impl Global for QrImages {}
 
 const KEPT_QR_IMAGES: usize = 4;
 
-/// The light margin around a QR code, in modules: the standard's.
+/// The light margin in modules required by the QR code standard.
 const QR_QUIET: i32 = 4;
 
-/// `text` as a QR code's pixels, `module` device pixels a module, dark on
-/// light whatever the theme (as readers expect), with its margin.
+/// Renders `text` as a QR code with a margin. Each module is `module`
+/// device pixels wide. Readers expect dark on light regardless of the
+/// theme.
 fn qr_pixels(text: &str, module: u32) -> Option<RenderImage> {
     use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -152,16 +153,17 @@ fn qr_pixels(text: &str, module: u32) -> Option<RenderImage> {
     Some(RenderImage::new(vec![image::Frame::new(image)]))
 }
 
-/// How many modules `text`'s QR code is across, its margin included.
+/// Returns the width of the QR code for `text` in modules, including the
+/// margin.
 fn qr_modules(text: &str) -> Option<u32> {
     let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).ok()?;
     Some((code.size() + 2 * QR_QUIET) as u32)
 }
 
-/// `text` as a QR code as large as fits `room` (logical pixels) with each
-/// module whole device pixels, so its edges stay sharp, and its size in
-/// logical pixels. Made once and kept for the next frames. The images let
-/// go leave the window too.
+/// Returns the QR code for `text` and its size in logical pixels. Uses
+/// the largest whole number of device pixels per module that fits in
+/// `room` (at least one) to keep edges sharp. Caches the image for later
+/// frames and removes evicted images from the window too.
 pub fn qr_image(
     text: &str,
     room: Pixels,
@@ -193,9 +195,9 @@ pub fn qr_image(
 /// What a click on a button runs.
 type OnClick = std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// The page's links, each with a copy button, the best one as a QR code,
-/// what the page allows, and Stop sharing and New key. Without a session
-/// (a preview) the buttons do nothing.
+/// The panel lists links with copy buttons and shows the preferred link
+/// as a QR code. It explains what the page allows and offers Stop sharing
+/// and New key. Without a session (in a preview) the buttons do nothing.
 #[derive(IntoElement)]
 pub struct WebPagePanel {
     page: Page,
@@ -214,21 +216,21 @@ impl WebPagePanel {
         }
     }
 
-    /// Says what the page lets others do ([`explanation`]), where nothing
-    /// around the panel does.
+    /// Shows [`explanation`] when the surrounding view doesn't describe
+    /// what the page allows.
     pub fn explained(mut self) -> Self {
         self.explained = true;
         self
     }
 
-    /// The session whose page it is: its buttons act on it.
+    /// Sets the session the page belongs to and the buttons act on.
     pub fn session(mut self, session: &Entity<LiveSession>) -> Self {
         self.session = Some(session.clone());
         self
     }
 
-    /// Offers Settings › Web page, through `open`, when only this computer
-    /// can open the page.
+    /// Offers to open Settings › Web page through `open` when only this
+    /// computer can open the page.
     pub fn on_settings(
         mut self,
         open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -240,8 +242,8 @@ impl WebPagePanel {
 
 impl RenderOnce for WebPagePanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // A device that opened the link and waits, in the QR code's place,
-        // where the user who scanned it looks.
+        // Show a pending device request in place of the QR code where the
+        // person who scanned it is looking.
         let device = self
             .session
             .as_ref()
@@ -255,8 +257,8 @@ impl RenderOnce for WebPagePanel {
         let qr = qr.and_then(|(url, label)| Some((qr_image(&url, room, window, cx)?, label)));
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
-        // As tall as the window allows: the links and the QR code scroll,
-        // the buttons stay.
+        // Cap the panel at 80% of the window height. Scroll the links and
+        // QR code but keep the buttons visible.
         let tallest = window.viewport_size().height * 0.8;
         let session = self.session.clone();
         let act = move |command: fn(&Entity<LiveSession>, &mut Window, &mut App)| {
@@ -408,8 +410,6 @@ impl RenderOnce for WebPagePanel {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{KEPT_QR_IMAGES, link_label, qr_image, qr_link, shown_url};
     use arko::remote::{Link, LinkKind, Page};
     use gpui_kit::px;
@@ -468,13 +468,13 @@ mod tests {
         // A phone can't open this computer's own address.
         assert_eq!(qr_link(&page(vec![local.clone()])), None);
         assert_eq!(qr_link(&page(Vec::new())), None);
-        // On the network, the panel says who can open the page and that
-        // it isn't encrypted.
+        // For network sharing explain who can open the page and that the
+        // connection isn't encrypted.
         let shared = super::explanation(&page(vec![local.clone(), lan.clone()]));
         assert!(shared.starts_with(super::ON_THIS_NETWORK), "{shared}");
         assert!(shared.ends_with(super::WHAT_IT_ALLOWS), "{shared}");
-        // Only this computer opens it: what it allows, the same text as
-        // Settings › Web page has.
+        // For local sharing describe what the page allows in the same
+        // words as Settings › Web page.
         assert_eq!(
             super::explanation(&page(vec![local])),
             super::WHAT_IT_ALLOWS
@@ -491,8 +491,8 @@ mod tests {
         let (first, shown) = made(window, link);
         let (again, _) = made(window, link);
         assert!(Arc::ptr_eq(&first, &again));
-        // Whole device pixels a module, as large as fits the room: drawn at
-        // its own size, never stretched.
+        // Draw at native size without stretching. Use as many whole device
+        // pixels per module as will fit.
         let scale = window.update(|window, _| window.scale_factor());
         let width = first.size(0).width.0 as u32;
         assert_eq!(width % super::qr_modules(link).unwrap(), 0);
@@ -514,8 +514,8 @@ mod tests {
         let side = image.size(0).width.0 as usize;
         assert_eq!(side, 37 * 4);
         let shade = |x: usize, y: usize| bytes[(y * side + x) * 4];
-        // The margin is light, the finder pattern's corner dark, and its
-        // edge is sharp: no grey between.
+        // Check for a sharp transition from the light margin to the dark
+        // corner of the finder pattern with no gray pixels between.
         assert_eq!(shade(15, 15), 255);
         assert_eq!(shade(16, 16), 0);
         assert_eq!(shade(19, 19), 0);

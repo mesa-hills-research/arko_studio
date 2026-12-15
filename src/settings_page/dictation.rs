@@ -1,9 +1,8 @@
-//! Dictation's cleanup in Settings › Input, what dictation takes out of
-//! English speech. It is Arko's setting in `dictation.json` in Arko's
-//! folder, which the terminal follows too, and each recording reads it as it
-//! starts. A choice is saved through the app's queue of writes, off the UI
-//! thread. The page shows the choice being saved, and once the saves end,
-//! what the file holds and why a save failed.
+//! Settings › Input controls what dictation removes from English speech.
+//! Studio and the terminal share `dictation.json` in Arko's folder. Each
+//! recording reads the setting at startup. The app queues writes off the UI
+//! thread. The page shows the pending choice until the queue drains, then
+//! shows the level on disk and any error from the last save.
 
 use arko::dictation::settings::{self, Cleanup, Settings};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
@@ -14,18 +13,18 @@ use super::SettingsPage;
 use crate::backend::{SharedBackend, observe_saves, save_state, write_latest};
 use crate::workers::curly;
 
-/// What the setting says under its name.
+/// The description below the setting name.
 const DESCRIPTION: &str = "Light takes um, uh and stutters out of English dictation. Medium and Full also take out repeats and false starts, and Full catches the most. With Medium or Full, words go in when you pause.";
 
-/// What the group shows and the writes it waits for.
+/// The cleanup level and pending writes for the group.
 pub(super) struct CleanupSetting {
     /// The level as last read or chosen.
     level: Cleanup,
-    /// It shows a choice whose save hasn't ended.
+    /// Whether the displayed choice is still being saved.
     saving: bool,
     /// Why the last save failed.
     error: Option<SharedString>,
-    /// The reading of the file as the page opens, until a choice replaces it.
+    /// The initial file read. Choosing a level supersedes it.
     reading: Option<Task<()>>,
 }
 
@@ -40,7 +39,7 @@ impl Default for CleanupSetting {
     }
 }
 
-/// A level as the menu says it.
+/// Returns the menu label for a cleanup level.
 fn label(level: Cleanup) -> &'static str {
     match level {
         Cleanup::Off => "Off",
@@ -51,13 +50,13 @@ fn label(level: Cleanup) -> &'static str {
 }
 
 impl SettingsPage {
-    /// Follows the app's saves of the setting.
+    /// Subscribes to saves of the cleanup setting.
     pub(super) fn observe_cleanup(cx: &mut Context<Self>) -> Subscription {
         observe_saves::<Cleanup, _>(cx, |page, cx| page.follow_cleanup_saves(cx))
     }
 
-    /// Shows the choice being saved. Once the saves end, shows what the file
-    /// holds, and why the last save failed if it did.
+    /// Shows the pending choice until all saves finish, then displays the
+    /// saved level and any error from the last save.
     fn follow_cleanup_saves(&mut self, cx: &mut Context<Self>) {
         let state = save_state::<Cleanup>(cx);
         match state.pending {
@@ -73,8 +72,8 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Reads the setting from Arko's folder, in the background, or takes
-    /// the choice whose save hasn't ended, with why the last save failed.
+    /// Reads the setting from Arko's folder in the background or uses the
+    /// pending choice. Includes any error from the last save.
     pub(super) fn read_cleanup(&mut self, cx: &mut Context<Self>) {
         let state = save_state::<Cleanup>(cx);
         self.cleanup.error = state.error.as_deref().map(|why| curly(why).into());
@@ -115,13 +114,13 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The level as the page shows it (tests).
+    /// Returns the displayed level (tests).
     #[cfg(test)]
     pub fn cleanup(&self) -> Cleanup {
         self.cleanup.level
     }
 
-    /// Why the last save failed, as the page says it (tests).
+    /// Returns the displayed error from the last save (tests).
     #[cfg(test)]
     pub fn cleanup_error(&self) -> Option<SharedString> {
         self.cleanup.error.clone()
@@ -175,8 +174,8 @@ mod tests {
     use crate::settings_page::INPUT_PAGE;
     use crate::settings_page::interaction::{settings_window, start_on};
 
-    /// The page shows the level `dictation.json` holds, and a choice saves
-    /// it there, keeping the file's other settings.
+    /// Checks that the page reads and writes the level in `dictation.json`
+    /// without changing other settings.
     #[gpui_kit::test]
     fn the_cleanup_is_read_and_saved_in_arkos_folder(cx: &mut gpui_kit::TestAppContext) {
         let temp = tempfile::tempdir().unwrap();
@@ -202,8 +201,8 @@ mod tests {
         assert_eq!(cx.read(|cx| settings.read(cx).cleanup_error()), None);
     }
 
-    /// A file that isn't JSON stays as it is, and the page says why the
-    /// choice wasn't saved and shows what the file means, no cleanup.
+    /// Checks that invalid JSON stays untouched. The page shows the fallback
+    /// level (no cleanup) and explains why the save failed.
     #[gpui_kit::test]
     fn a_file_that_isnt_json_is_left_alone(cx: &mut gpui_kit::TestAppContext) {
         let temp = tempfile::tempdir().unwrap();

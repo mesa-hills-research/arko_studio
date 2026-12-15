@@ -1,9 +1,10 @@
-//! The context ring: the main agent's context against what its model
-//! takes, as a ring with its label in the status bar ("142k / 1M"), a tick
-//! at the size the agent hands over at, and a warning from 90% of it. Its
-//! popover splits the latest request by section, measures the context
-//! against the handover size, shows what the request read from the cache
-//! and wrote to it and the plans' windows, and hands over on request.
+//! The status bar shows the main agent's context usage as a ring and a
+//! label ("142k / 1M"). A tick marks the handover size. The ring warns at
+//! 90% of that size.
+//!
+//! The popover breaks down the latest request by section and compares the
+//! context size with the handover threshold. It also shows cache reads
+//! and writes, plan usage windows, and an option to hand over now.
 
 use std::sync::Arc;
 
@@ -23,25 +24,26 @@ use crate::figures::{self, exact, tokens};
 use crate::live::LiveSession;
 use crate::status_bar::tabular_figures;
 
-/// The main agent's context against what its model takes, with the size it
-/// hands over (or Claude Code compacts) at.
+/// The main agent's context usage, model window, and threshold for
+/// handover or Claude Code compaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextSize {
-    /// The input of its latest request.
+    /// Input tokens in the latest request.
     pub tokens: usize,
-    /// What its model takes, when known.
+    /// The model's context window, if known.
     pub window: Option<usize>,
-    /// The size it hands over at, when known.
+    /// The handover size, if known.
     pub handover_at: Option<usize>,
     /// Claude Code compacts the conversation at that size.
     pub compacts: bool,
-    /// A chat: the model writes a summary at that size, and the chat goes
-    /// on from it.
+    /// Whether this is a chat. At the threshold the model writes a
+    /// summary and the chat continues from it.
     pub chat: bool,
 }
 
 impl ContextSize {
-    /// The figures of `reading`, once a request has reported a size.
+    /// Returns context figures from `reading` once a request has reported
+    /// its size.
     pub fn of(reading: &Reading) -> Option<Self> {
         let tokens = reading.context_tokens?;
         let handover_at = Some(reading.settings.handover_at).filter(|at| *at > 0);
@@ -54,33 +56,35 @@ impl ContextSize {
         })
     }
 
-    /// The same figures for a chat (`true`), which summarizes at the
-    /// handover size.
+    /// Marks the figures as belonging to a chat when passed `true`. Chats
+    /// summarize at the handover size.
     pub fn in_chat(mut self, chat: bool) -> Self {
         self.chat = chat;
         self
     }
 
-    /// How full the window is, in percent (0-100), when the window is known.
+    /// Returns the percentage of the context window in use (0–100) if the
+    /// window size is known.
     pub fn percent(&self) -> Option<f32> {
         self.window
             .map(|window| (self.tokens as f32 / window as f32 * 100.).clamp(0., 100.))
     }
 
-    /// Where the handover size is on the ring, in percent of the window.
+    /// Returns the handover tick position as a percentage of the window.
     pub fn tick(&self) -> Option<f32> {
         let (window, at) = (self.window?, self.handover_at?);
         Some((at as f32 / window as f32 * 100.).clamp(0., 100.))
     }
 
-    /// The context is at 90% of the handover size or past it: the ring
-    /// warns.
+    /// Returns whether context usage has reached the ring's warning
+    /// threshold of 90% of the handover size.
     pub fn near_handover(&self) -> bool {
         self.handover_at
             .is_some_and(|at| self.tokens.saturating_mul(10) >= at.saturating_mul(9))
     }
 
-    /// "142k / 1M", or "142k" when the window isn't known.
+    /// Formats the context label ("142k / 1M" or "142k" if the window
+    /// size is unknown).
     pub fn label(&self) -> String {
         match self.window {
             Some(window) => format!("{} / {}", tokens(self.tokens), tokens(window)),
@@ -88,8 +92,8 @@ impl ContextSize {
         }
     }
 
-    /// What the agent does at the handover size: "hands over at 950k",
-    /// "compacts at 950k", "summarizes at 950k".
+    /// Describes the action at the handover size ("hands over at 950k",
+    /// "compacts at 950k", or "summarizes at 950k").
     pub fn at_handover(&self) -> Option<String> {
         let verb = if self.compacts {
             "compacts"
@@ -102,8 +106,8 @@ impl ContextSize {
             .map(|at| format!("{verb} at {}", tokens(at)))
     }
 
-    /// The exact figures: "142,318 of 1,000,000 tokens · 14% · hands over
-    /// at 950k".
+    /// Formats exact counts and usage ("142,318 of 1,000,000 tokens · 14%
+    /// · hands over at 950k").
     pub fn exact(&self) -> String {
         let mut parts = vec![match self.window {
             Some(window) => format!("{} of {} tokens", exact(self.tokens), exact(window)),
@@ -117,8 +121,8 @@ impl ContextSize {
     }
 }
 
-/// The estimated split of the main agent's latest request, in tokens,
-/// scaled to the size its provider counted.
+/// Estimated token counts by section of the main agent's latest request.
+/// The total matches the provider's count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Split {
     pub instructions: usize,
@@ -128,9 +132,9 @@ pub struct Split {
 }
 
 impl Split {
-    /// The split of `reading`'s latest request, when it measured one: its
-    /// sections in bytes turned into tokens, then scaled so they add up to
-    /// the context's size (the provider's count).
+    /// Estimates the breakdown of the latest request if `reading`
+    /// contains measurements. Converts bytes per section to tokens and
+    /// scales the estimates to sum to the provider's context token count.
     pub fn of(reading: &Reading) -> Option<Self> {
         let request = reading.last_request.as_ref()?;
         let sizes = request.sizes.as_ref()?;
@@ -163,7 +167,7 @@ impl Split {
         })
     }
 
-    /// Each part with its name, in the order they are drawn.
+    /// Returns each named section in display order.
     pub fn parts(&self) -> [(&'static str, usize); 4] {
         [
             ("System prompt and tools", self.instructions),
@@ -174,8 +178,8 @@ impl Split {
     }
 }
 
-/// The ring and its label, which open the context's popover. `details`
-/// gives the popover's content as it draws, from the latest status.
+/// Builds the ring and label that open the context popover. Calls
+/// `details` at render time to use the latest status.
 pub fn context_button(
     context: ContextSize,
     details: impl Fn(&App) -> ContextDetails + 'static,
@@ -213,14 +217,14 @@ pub fn context_button(
         .into_any_element()
 }
 
-/// The context's popover: the estimated split of the main agent's latest
-/// request, the context against the handover size, what the request read
-/// from the cache and wrote to it, the plans' windows, and Hand over now.
+/// The context popover shows the estimated breakdown of the main agent's
+/// latest request, context usage relative to the handover size, cache
+/// reads and writes, and plan usage windows. It also offers Hand over now.
 #[derive(IntoElement)]
 pub struct ContextDetails {
     reading: Arc<Reading>,
     now: i64,
-    /// The session Hand over now acts on (none: a preview).
+    /// The target session for Hand over now. A preview has none.
     session: Option<Entity<LiveSession>>,
 }
 
@@ -233,7 +237,8 @@ impl ContextDetails {
         }
     }
 
-    /// The session whose context it is: Hand over now acts on it.
+    /// Sets the session whose context is shown and which Hand over now
+    /// acts on.
     pub fn session(mut self, session: &Entity<LiveSession>) -> Self {
         self.session = Some(session.clone());
         self
@@ -252,8 +257,8 @@ impl RenderOnce for ContextDetails {
         let muted = theme.muted_foreground;
         let colors = [theme.chart_1, theme.chart_2, theme.chart_3, theme.chart_4];
         let window = context.and_then(|context| context.window);
-        // Where the bars measure from: the model's window, else the handover
-        // size, else the context itself.
+        // Scale the bars to the model's context window. Fall back to the
+        // handover size and then to current usage.
         let whole = window
             .or(context.and_then(|context| context.handover_at))
             .or(context.map(|context| context.tokens))
@@ -278,8 +283,8 @@ impl RenderOnce for ContextDetails {
                 ),
                 None => bar.value(share(context.tokens)),
             };
-            // The tick marks the handover size, which the bar under it
-            // measures against.
+            // The tick marks the handover size used as the scale for the bar
+            // below.
             bar.when_some(context.tick().filter(|_| window.is_some()), |bar, tick| {
                 bar.tick(tick)
             })
@@ -392,8 +397,6 @@ impl RenderOnce for ContextDetails {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{ContextSize, Split};
     use arko::remote::{LiveSettings, Models, Reading};
 
@@ -420,7 +423,7 @@ mod tests {
             context.exact(),
             "142,318 of 1,000,000 tokens · 14% · hands over at 950k"
         );
-        // From 90% of the handover size, the ring warns.
+        // The ring warns at 90% of the handover size.
         assert!(
             ContextSize::of(&reading(855_000, 1_000_000, 950_000))
                 .unwrap()
@@ -431,7 +434,7 @@ mod tests {
                 .unwrap()
                 .near_handover()
         );
-        // Nothing measured yet: no ring.
+        // Hide the ring until there's a measurement.
         assert_eq!(ContextSize::of(&Reading::default()), None);
         // Claude Code compacting.
         let mut cc = reading(1_000, 200_000, 150_000);
@@ -444,7 +447,7 @@ mod tests {
             ContextSize::of(&cc).unwrap().at_handover().as_deref(),
             Some("compacts at 150k")
         );
-        // No window known: the count alone.
+        // Show only the count if the window size is unknown.
         let mut unknown = reading(8_200, 0, 0);
         unknown.context_window = None;
         let context = ContextSize::of(&unknown).unwrap();
@@ -483,7 +486,8 @@ mod tests {
         sizes.user_text = 8_000;
         sizes.tool_results = 16_000;
         sizes.image_tokens = 2_000;
-        // 2k + 2k + 4k + 2k estimated, 10k measured: as is.
+        // The estimates (2k + 2k + 4k + 2k) match the 10k measurement.
+        // Keep them unchanged.
         assert_eq!(
             Split::of(&reading),
             Some(Split {
@@ -493,7 +497,7 @@ mod tests {
                 images: 2_000,
             })
         );
-        // Measured at twice the estimate: each part doubles.
+        // A measurement twice the estimate doubles each part.
         reading.context_tokens = Some(20_000);
         assert_eq!(Split::of(&reading).unwrap().tool_results, 8_000);
     }

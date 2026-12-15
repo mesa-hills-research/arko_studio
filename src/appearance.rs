@@ -1,12 +1,11 @@
-//! What Settings › Appearance controls: the color theme (as the system is, or
-//! always light or dark, each with its own theme), previews of themes, the
-//! interface and code fonts, zoom, and motion.
+//! Settings › Appearance controls theme previews, interface and code
+//! fonts, zoom, and motion. Users can follow the system appearance or
+//! always use light or dark mode. Each mode has its own theme.
 //!
-//! The themes are the 41 Arko Studio bundles plus the ones in
-//! `<arko folder>/themes`, which the terminal app reads too. GPUI Kit's
-//! theme registry holds them: a theme in the folder replaces a bundled one
-//! with the same name, as in the terminal app, and a change to the folder
-//! shows at once.
+//! GPUI Kit's theme registry holds the 41 bundled themes and the themes
+//! in `<arko folder>/themes`. Changes to this folder take effect
+//! immediately. The terminal app reads the same folder. Both apps prefer
+//! a user theme over a bundled theme with the same name.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,11 +17,11 @@ use gpui_kit::{App, Global, SharedString, WindowAppearance, px};
 use crate::fonts;
 use crate::prefs::{self, Motion, PrefsStore};
 
-/// How long the selection in a theme list rests before the theme shows.
+/// The delay before the selected theme appears in the preview.
 pub const PREVIEW_REST: Duration = Duration::from_millis(350);
 
-/// The bundled themes, parsed. Each file holds a family's light and dark
-/// variants.
+/// Parses the bundled themes. Each file contains a family's light and
+/// dark variants.
 pub fn parse_bundled() -> Vec<ThemeConfig> {
     crate::bundled_themes::BUNDLED
         .iter()
@@ -40,8 +39,8 @@ fn parse(file: &str, text: &str) -> Vec<ThemeConfig> {
     }
 }
 
-/// The light or the dark themes the user can choose, by name: the bundled
-/// ones and the user's, sorted without case.
+/// Lists the bundled and user themes for light or dark mode. Names are
+/// sorted case-insensitively.
 pub fn theme_names(dark: bool, cx: &App) -> Vec<SharedString> {
     let kit_defaults = &cx.global::<KitDefaults>().0;
     let mut names: Vec<SharedString> = ThemeRegistry::global(cx)
@@ -55,27 +54,27 @@ pub fn theme_names(dark: bool, cx: &App) -> Vec<SharedString> {
     names
 }
 
-/// The theme named `name`, compared without case when no name matches
-/// exactly.
+/// Finds a theme by `name`. Falls back to a case-insensitive search if
+/// there's no exact match.
 pub fn find(name: &str, cx: &App) -> Option<Rc<ThemeConfig>> {
     ThemeRegistry::global(cx).theme(name).cloned()
 }
 
-/// GPUI Kit's own light and dark themes, which stand in when a theme is
-/// missing and stay out of the theme lists.
+/// GPUI Kit's light and dark fallback themes. They replace missing themes
+/// but don't appear in the theme lists.
 struct KitDefaults(Vec<Rc<ThemeConfig>>);
 
 impl Global for KitDefaults {}
 
-/// The system's light or dark appearance, as the windows last reported it.
+/// The system appearance (light or dark) last reported by the windows.
 pub struct SystemAppearance {
     dark: bool,
 }
 
 impl Global for SystemAppearance {}
 
-/// The theme shown in place of the chosen one while the user rests on it
-/// in a theme list.
+/// The temporary theme shown while the selection rests on an item in the
+/// theme list.
 #[derive(Default)]
 pub struct Preview {
     theme: Option<Rc<ThemeConfig>>,
@@ -94,16 +93,17 @@ struct Applied {
 
 impl Global for Applied {}
 
-/// Where the user's themes are, and whether to watch them.
+/// The user's theme folder and whether to watch it for changes.
 pub enum ThemesFolder {
     /// Read now and again whenever a file in it changes.
     Watch(PathBuf),
-    /// Read once: for tests, whose executor rejects the watcher's thread.
+    /// A single read for tests. The test executor rejects the watcher
+    /// thread.
     ReadOnce(PathBuf),
 }
 
-/// Registers the bundled themes and the user's in `themes_folder` when
-/// given, and applies the preferences, then follows their changes.
+/// Registers the bundled themes and any user themes in `themes_folder`.
+/// Applies the preferences and watches for changes.
 pub fn init(themes: Vec<ThemeConfig>, themes_folder: Option<ThemesFolder>, cx: &mut App) {
     let registry = ThemeRegistry::global_mut(cx);
     let kit_defaults = vec![
@@ -134,7 +134,7 @@ pub fn init(themes: Vec<ThemeConfig>, themes_folder: Option<ThemesFolder>, cx: &
     }
 }
 
-/// Records the system's appearance, which windows report as it changes.
+/// Records changes to the system appearance reported by the windows.
 pub fn set_system_appearance(appearance: WindowAppearance, cx: &mut App) {
     let dark = matches!(
         appearance,
@@ -146,14 +146,14 @@ pub fn set_system_appearance(appearance: WindowAppearance, cx: &mut App) {
     }
 }
 
-/// Shows `name` in place of the chosen theme, or the chosen one again.
+/// Previews `name` or restores the chosen theme.
 pub fn preview(name: Option<&str>, cx: &mut App) {
     let theme = name.and_then(|name| find(name, cx));
     cx.global_mut::<Preview>().theme = theme;
     apply(cx);
 }
 
-/// The theme being previewed, if any.
+/// Returns the theme being previewed, if any.
 pub fn previewing(cx: &App) -> Option<SharedString> {
     cx.global::<Preview>()
         .theme
@@ -161,8 +161,7 @@ pub fn previewing(cx: &App) -> Option<SharedString> {
         .map(|theme| theme.name.clone())
 }
 
-/// Whether the interface shows a dark theme as the preferences stand
-/// (previews aside).
+/// Returns whether the preferences select a dark theme. Ignores previews.
 pub fn is_dark(cx: &App) -> bool {
     match prefs::get(cx).appearance.theme_mode {
         prefs::ThemeMode::System => cx.global::<SystemAppearance>().dark,
@@ -171,8 +170,8 @@ pub fn is_dark(cx: &App) -> bool {
     }
 }
 
-/// The theme the preferences choose for the current appearance, the
-/// default pair standing in for a theme that's gone.
+/// Returns the preferred theme for the current appearance. Uses the
+/// default for that mode if the theme is missing.
 pub fn chosen_theme(cx: &App) -> Rc<ThemeConfig> {
     let appearance = &prefs::get(cx).appearance;
     let dark = is_dark(cx);
@@ -189,8 +188,8 @@ pub fn chosen_theme(cx: &App) -> Rc<ThemeConfig> {
         })
 }
 
-/// Applies the theme, fonts, zoom and motion the preferences and any
-/// preview ask for, touching only what changed.
+/// Applies the theme, fonts, zoom, and motion from the preferences and any
+/// active preview. Updates only what changed.
 pub fn apply(cx: &mut App) {
     let theme = cx
         .global::<Preview>()
@@ -253,7 +252,7 @@ fn font_overrides(cx: &mut App) -> FontOverrides {
     fonts
 }
 
-/// Zooms in (`direction` > 0), out (< 0) or back to 100 % (0).
+/// Zooms in (`direction` > 0), out (< 0), or back to 100 % (0).
 pub fn zoom(direction: i32, cx: &mut App) {
     prefs::update(cx, |prefs| {
         prefs.appearance.zoom = if direction == 0 {
@@ -282,8 +281,8 @@ mod tests {
         assert_eq!(mode(prefs::DEFAULT_DARK_THEME), Some(true));
     }
 
-    /// Every bundled theme sets its text fields' outline (`input.border`),
-    /// as GPUI Kit's own themes do.
+    /// Check that every bundled theme defines `input.border` for text
+    /// fields like GPUI Kit's themes.
     #[test]
     fn every_bundled_theme_outlines_its_inputs() {
         for (file, text) in crate::bundled_themes::BUNDLED {

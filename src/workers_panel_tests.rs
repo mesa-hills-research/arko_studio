@@ -1,4 +1,5 @@
-//! The workers panel in a window of its own, on a real feed's workers.
+//! Tests the workers panel in a separate window using workers from an Arko
+//! feed.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,12 +26,12 @@ struct Panel {
     panel: Entity<WorkersPanel>,
     feed: Feed,
     events: Rc<RefCell<Vec<WorkersPanelEvent>>>,
-    /// The panel's clock, in Unix milliseconds.
+    /// The panel's clock in Unix milliseconds.
     now: Rc<RefCell<i64>>,
 }
 
-/// A frame of a 60 Hz display. The clock moves 1/60 second and the window
-/// shows its next frame, which the spinners that turn in each frame ask for.
+/// Advances the clock by 1/60 second and simulates the next frame on a 60 Hz
+/// display. Animated spinners request a new frame on every paint.
 fn display_frame(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.executor()
         .advance_clock(std::time::Duration::from_micros(16_667));
@@ -41,7 +42,7 @@ fn display_frame(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
-/// A worker's text, as the workflow streams it.
+/// Adds a chunk of the worker's streaming response to the feed.
 fn say(feed: &Feed, agent: &str, text: &str) {
     feed.event(
         &WorkflowEvent {
@@ -55,8 +56,8 @@ fn say(feed: &Feed, agent: &str, text: &str) {
     );
 }
 
-/// A feed whose turn started r1 (running), r2 (which finished) and r3
-/// (which failed).
+/// Creates a feed with three workers from one turn. Worker r1 is running, r2
+/// finished, and r3 failed.
 fn feed() -> Feed {
     let feed = Feed::new("main");
     feed.turn_started();
@@ -175,8 +176,8 @@ impl Panel {
         cx.read(|cx| self.panel.read(cx).open_worker().cloned())
     }
 
-    /// The place of the row that shows the keyboard cursor's ring, and
-    /// whether the list has the keyboard.
+    /// Returns the index of the row with the focus ring and whether the list
+    /// has keyboard focus.
     fn ring(&self, cx: &mut TestAppContext) -> (Option<usize>, bool) {
         let now = *self.now.borrow();
         cx.update_window(self.window, |_, window, cx| {
@@ -190,9 +191,9 @@ impl Panel {
     }
 }
 
-/// The ring follows the keyboard alone. A click on a row rings neither the
-/// row the keyboard was on nor the one clicked, while the button is held
-/// or after it's let go.
+/// Checks that only keyboard navigation shows a focus ring. Neither the
+/// previous row nor the clicked row has a ring while the mouse button is
+/// down or after release.
 #[gpui_kit::test]
 fn a_click_rings_no_row_and_keys_ring_the_cursor(cx: &mut TestAppContext) {
     let panel = open(cx);
@@ -216,7 +217,7 @@ fn a_click_rings_no_row_and_keys_ring_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(panel.rows(cx).len(), 4, "the group opened");
     assert_eq!(panel.ring(cx), (None, true), "let go");
 
-    // The keyboard goes on from the row clicked.
+    // Keyboard navigation resumes from the clicked row.
     panel.press(cx, "up");
     assert_eq!(panel.ring(cx), (Some(1), true));
 }
@@ -238,8 +239,9 @@ fn ended_workers_stay_five_minutes_then_fold_into_finished(cx: &mut TestAppConte
         assert!(window.try_find("workers-finished").is_none());
     })
     .unwrap();
-    // Five minutes on, the finished one moves to the collapsed group at the
-    // bottom. The failed one stays until the user has opened it.
+    // After five minutes, the finished worker moves to the collapsed group
+    // at the bottom. The failed worker stays visible until the user opens
+    // it.
     *panel.now.borrow_mut() += ENDED_SHOWS_FOR_MS;
     panel.draw(cx);
     assert_eq!(
@@ -250,10 +252,9 @@ fn ended_workers_stay_five_minutes_then_fold_into_finished(cx: &mut TestAppConte
     assert_eq!(panel.open_worker(cx).as_deref(), Some("r3"));
     panel.click(cx, "workers-back");
     assert_eq!(panel.rows(cx), [worker("r1"), PanelRow::Finished(2)]);
-    // The group's header says one of them failed.
+    // The group header includes the number of failed workers.
     let failed = cx.read(|cx| panel.panel.read(cx).finished_failures(*panel.now.borrow()));
     assert_eq!(failed, 1);
-    // Opening the group lists them, still there to read.
     panel.click(cx, "workers-finished");
     let rows = panel.rows(cx);
     assert_eq!(rows[..2], [worker("r1"), PanelRow::Finished(2)]);
@@ -261,8 +262,8 @@ fn ended_workers_stay_five_minutes_then_fold_into_finished(cx: &mut TestAppConte
     assert!(rows.contains(&worker("r2")) && rows.contains(&worker("r3")));
 }
 
-/// A worker as a session lists it: `id`, under `parent`, in `state`, that
-/// ended at `ended` if it did.
+/// Builds a session summary for worker `id` under `parent` in the given
+/// `state`. Set `ended` for a worker that has stopped.
 fn summary(
     id: &str,
     parent: Option<&str>,
@@ -280,7 +281,8 @@ fn summary(
 }
 
 impl Panel {
-    /// Shows `workers` in the panel, as the session's own source would.
+    /// Supplies `workers` to the panel in place of the session's worker
+    /// list.
     fn show(&self, cx: &mut TestAppContext, workers: Vec<WorkerSummary>) {
         self.panel.update(cx, |panel, cx| {
             let mut source = panel.source.clone();
@@ -290,7 +292,7 @@ impl Panel {
         self.draw(cx);
     }
 
-    /// The bounds of the element `id` in row `row`, if it has one.
+    /// Returns the bounds of element `id` in `row` if present.
     fn bounds_in(
         &self,
         cx: &mut TestAppContext,
@@ -306,7 +308,7 @@ impl Panel {
         .unwrap()
     }
 
-    /// Makes the workers start on `model` at `effort` unless told otherwise.
+    /// Sets `model` and `effort` as the defaults for new workers.
     fn set_usual(&self, cx: &mut TestAppContext, model: &str, effort: &str) {
         self.panel.update(cx, |panel, cx| {
             let mut source = panel.source.clone();
@@ -319,7 +321,7 @@ impl Panel {
         self.draw(cx);
     }
 
-    /// What row `id` shows in its chip.
+    /// Returns the text in the chip for worker `id` if present.
     fn chip(&self, cx: &mut TestAppContext, id: &str) -> Option<String> {
         cx.read(|cx| {
             self.panel.read(cx).row_views[id]
@@ -338,8 +340,8 @@ impl Panel {
     }
 }
 
-/// A worker's workers stand under it, indented, in the order of their
-/// families, however the session lists them.
+/// Checks that the panel groups workers by family and indents each child
+/// under its parent regardless of the order in the session's list.
 #[gpui_kit::test]
 fn a_workers_workers_stand_under_it_indented(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Running;
@@ -358,17 +360,17 @@ fn a_workers_workers_stand_under_it_indented(cx: &mut TestAppContext) {
     let left =
         |cx: &mut TestAppContext, row| panel.bounds_in(cx, row, "worker-last").unwrap().left();
     let (r1, r2, r3, r4) = (left(cx, 0), left(cx, 1), left(cx, 2), left(cx, 3));
-    // A level in is a mark's width (1 rem), and a worker of the main agent
-    // is where it was.
+    // Each level adds the width of one status mark (1 rem). Workers started
+    // by the main agent have no indentation.
     assert!(r2 > r1 && r3 > r2, "{r1:?} {r2:?} {r3:?}");
     assert_eq!(r2 - r1, r3 - r2);
     assert_eq!(r4, r1);
 }
 
-/// A worker's row joins the line of its starter's workers. That line goes on
-/// past the row while another of them follows, past the row's own workers
-/// too, and ends at the last one. Top-level workers have no line of their
-/// own, and no line crosses the "Finished" group's header.
+/// Checks the lines connecting workers to their children. Each line runs
+/// past any nested rows and ends at the last child. Top-level workers have
+/// no line connecting them to one another. Lines stop at the Finished
+/// header.
 #[test]
 fn tree_lines_join_each_worker_to_the_one_that_started_it() {
     use super::{TreeLines, tree_lines};
@@ -395,13 +397,13 @@ fn tree_lines_join_each_worker_to_the_one_that_started_it() {
         [
             // r1's line starts under its mark.
             lines(0, &[], false, true),
-            // ├ r3, and its own line starts.
+            // ├ r3 starts a line for its children.
             lines(1, &[], true, true),
-            // │ └ r7, with r1's line passing on to r4.
+            // │ └ r7 ends r3's line. The line from r1 continues to r4.
             lines(2, &[true], false, true),
-            // │   └ r8, r3's line done with.
+            // │   └ r8 ends r7's line.
             lines(3, &[true, false], false, false),
-            // └ r4, the last of r1's.
+            // └ r4 ends r1's line.
             lines(1, &[], false, false),
             lines(0, &[], false, false),
             TreeLines::default(),
@@ -410,15 +412,15 @@ fn tree_lines_join_each_worker_to_the_one_that_started_it() {
             lines(1, &[], false, false),
         ]
     );
-    // A line ends at a header, whatever comes after it.
     assert_eq!(
         tree_lines(&[Some(0), Some(1), None, Some(1)])[1],
         lines(1, &[], false, false)
     );
 }
 
-/// A screen reader hears whose worker a row is, as Arko's notices say it,
-/// and the rows are a list of that name.
+/// Checks that screen readers identify each row as an item in the Workers
+/// list. A nested worker's accessible name includes its parent in the same
+/// format as Arko's notices.
 #[gpui_kit::test]
 fn a_nested_row_says_whose_worker_it_is_to_a_screen_reader(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::{Failed, Running};
@@ -460,8 +462,8 @@ fn a_nested_row_says_whose_worker_it_is_to_a_screen_reader(cx: &mut TestAppConte
     assert_eq!(list, (Some(gpui_kit::Role::List), Some("Workers".into())));
 }
 
-/// The keyboard goes through a family in its order, a worker's worker opens
-/// like any other with its own Stop, and its view says whose it is.
+/// Checks that keyboard navigation follows family order. Enter opens a
+/// nested worker's view with its own Stop button and the parent worker's ID.
 #[gpui_kit::test]
 fn the_keyboard_goes_through_a_family_and_stops_a_nested_worker(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Running;
@@ -488,7 +490,6 @@ fn the_keyboard_goes_through_a_family_and_stops_a_nested_worker(cx: &mut TestApp
         panel.press(cx, "down");
         seen.push(cursor(cx).unwrap());
     }
-    // r1, then its workers, then the next family.
     assert_eq!(seen, [worker("r3"), worker("r4"), worker("r2")]);
     panel.press(cx, "up");
     assert_eq!(cursor(cx), Some(worker("r4")));
@@ -503,8 +504,8 @@ fn the_keyboard_goes_through_a_family_and_stops_a_nested_worker(cx: &mut TestApp
     );
 }
 
-/// The card of a worker's worker is in the worker's own view, and opens the
-/// worker in the panel.
+/// Checks that a child worker's card appears in its parent's view. Clicking
+/// it opens the child in the panel.
 #[gpui_kit::test]
 fn the_card_of_a_workers_worker_opens_it_in_the_panel(cx: &mut TestAppContext) {
     use arko::remote::{Kind, WorkerInfo};
@@ -525,7 +526,6 @@ fn the_card_of_a_workers_worker_opens_it_in_the_panel(cx: &mut TestAppContext) {
     assert_eq!(panel.rows(cx), [worker("r1"), worker("r2")]);
     panel.click(cx, ("worker", 0usize));
     assert_eq!(panel.open_worker(cx).as_deref(), Some("r1"));
-    // The card of r2 is among r1's lines, which are the lines of its lane.
     let card = feed
         .subscribe()
         .0
@@ -538,9 +538,10 @@ fn the_card_of_a_workers_worker_opens_it_in_the_panel(cx: &mut TestAppContext) {
     assert_eq!(panel.open_worker(cx).as_deref(), Some("r2"));
 }
 
-/// The card of a worker's worker names the worker's model and effort only
-/// when they aren't the ones the session's workers start with, as the main
-/// transcript's cards do, and follows the session when they change.
+/// Checks that cards in a parent worker's view follow the same rules as
+/// cards in the main transcript. They show a child's model and effort only
+/// if these differ from the session defaults. The cards update when the
+/// defaults change.
 #[gpui_kit::test]
 fn the_card_in_a_workers_view_follows_the_models_workers_start_with(cx: &mut TestAppContext) {
     use arko::remote::{Kind, WorkerInfo};
@@ -558,7 +559,6 @@ fn the_card_in_a_workers_view_follows_the_models_workers_start_with(cx: &mut Tes
     info.model = Some("gpt-6.2-sol".into());
     info.effort = Some("high".into());
     feed.worker_info("r2", info);
-    // Workers start on `model`, with high effort.
     let start_on = |cx: &mut TestAppContext, model: &str| {
         panel.panel.update(cx, |panel, cx| {
             let mut source = source(&feed, cx.entity_id());
@@ -592,9 +592,9 @@ fn the_card_in_a_workers_view_follows_the_models_workers_start_with(cx: &mut Tes
     assert!(chip(cx), "workers start on another model now");
 }
 
-/// A family's cost reaches the rows from the feed's own sums: the worker
-/// that started others says what they cost with it, and a worker of its own
-/// says whose it is, in its view.
+/// Checks that the panel uses the feed's cost totals. A parent worker shows
+/// its own cost and the combined cost of its family. A child worker's view
+/// identifies its parent.
 #[gpui_kit::test]
 fn a_family_roots_row_says_what_its_workers_cost_with_it(cx: &mut TestAppContext) {
     use arko::remote::WorkerInfo;
@@ -626,9 +626,8 @@ fn a_family_roots_row_says_what_its_workers_cost_with_it(cx: &mut TestAppContext
         facts(cx, "r2"),
         "Running · under r1 · 0 s · 0 calls · $0.30"
     );
-    // Alone, a worker says only its own.
     assert_eq!(facts(cx, "r3"), "Running · 0 s · 0 calls · $0.05");
-    // Calls a plan covered show at API prices.
+    // The estimate uses API prices for calls covered by a plan.
     let mut covered = info(Some("r1"), 0.);
     covered.costs = Some((0., 0.9));
     feed.worker_info("r2", covered);
@@ -639,8 +638,8 @@ fn a_family_roots_row_says_what_its_workers_cost_with_it(cx: &mut TestAppContext
     );
 }
 
-/// A family moves to "Finished" together, with its first worker's place
-/// among the other families in the order they ended.
+/// Checks that a whole family moves to Finished together. Families appear in
+/// reverse order of the root workers' finish times.
 #[gpui_kit::test]
 fn a_family_moves_to_finished_together_and_stays_together(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::{Finished, Running};
@@ -657,11 +656,8 @@ fn a_family_moves_to_finished_together_and_stays_together(cx: &mut TestAppContex
             summary("r5", None, Running, None),
         ],
     );
-    // Both families ended long ago: they fold together.
     assert_eq!(panel.rows(cx), [worker("r5"), PanelRow::Finished(4)]);
     panel.click(cx, "workers-finished");
-    // The family that ended last first, each family with its own workers
-    // under it.
     assert_eq!(
         panel.rows(cx),
         [
@@ -673,7 +669,7 @@ fn a_family_moves_to_finished_together_and_stays_together(cx: &mut TestAppContex
             worker("r2"),
         ]
     );
-    // A worker that ended a minute ago keeps its whole family in the list.
+    // One worker that finished a minute ago keeps the whole family visible.
     panel.show(
         cx,
         vec![
@@ -684,10 +680,8 @@ fn a_family_moves_to_finished_together_and_stays_together(cx: &mut TestAppContex
     assert_eq!(panel.rows(cx), [worker("r1"), worker("r2")]);
 }
 
-/// Each row says what its worker runs on and what it has cost, on a line of
-/// its own that every row has once one does, and the worker's view says it too.
-/// A worker of a session opened again shows the tool calls it made before,
-/// as the feed keeps them.
+/// Checks that a restored worker shows the tool call count saved in the
+/// feed.
 #[gpui_kit::test]
 fn a_restored_worker_shows_its_saved_tool_calls(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Finished;
@@ -724,11 +718,10 @@ fn a_restored_worker_shows_its_saved_tool_calls(cx: &mut TestAppContext) {
     assert!(facts("r6").contains(" 2 calls"), "{}", facts("r6"));
 }
 
-/// A row is two lines, whatever it says. It gives the worker's cost beside
-/// its time, and names its setup in a chip only when the worker doesn't run
-/// as workers usually do. Its tooltip and the name a screen reader hears
-/// give the setup in full and what the worker cost with its workers, and
-/// the worker's view says it all.
+/// Checks that worker rows always occupy two lines and show cost beside
+/// elapsed time. The chip distinguishes workers that use a different setup
+/// from the session defaults. The tooltip, accessible name, and worker view
+/// include the full setup and the cost of the whole family.
 #[gpui_kit::test]
 fn a_row_names_a_workers_setup_only_when_it_is_not_the_usual_one(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Running;
@@ -751,7 +744,8 @@ fn a_row_names_a_workers_setup_only_when_it_is_not_the_usual_one(cx: &mut TestAp
     panel.show(cx, plain);
     assert_eq!(panel.row_height(cx, 0), short);
     assert_eq!(panel.row_height(cx, 1), short);
-    // A profile is always named. A model is, until workers usually run it.
+    // The chip always names a profile. Without a profile, it omits the model
+    // and effort if both match the defaults.
     assert_eq!(panel.chip(cx, "r1").as_deref(), Some("3d-judge"));
     assert_eq!(panel.chip(cx, "r2").as_deref(), Some("sol · high"));
     panel.set_usual(cx, "gpt-6.2-sol", "high");
@@ -787,7 +781,7 @@ fn a_row_names_a_workers_setup_only_when_it_is_not_the_usual_one(cx: &mut TestAp
     );
     let facts = cx.read(|cx| panel.panel.read(cx).facts("r2", now));
     assert_eq!(facts, "Running · sol · high · 0 s · 0 calls");
-    // A failure's tip ends with why it failed, whole.
+    // The tooltip ends with the full reason for failure.
     let mut failed = summary("r3", None, arko::remote::WorkerState::Failed, Some(0));
     failed.error = Some("the model failed: overloaded".into());
     panel.show(cx, vec![failed]);
@@ -797,10 +791,10 @@ fn a_row_names_a_workers_setup_only_when_it_is_not_the_usual_one(cx: &mut TestAp
     );
 }
 
-/// A worker on a model billed per token says so in its view as Arko's list
-/// of workers does, and in its row's chip in a word, "API", even when it
-/// runs the usual model. Its tooltip and a screen reader say it in full. One
-/// on a plan says nothing of it.
+/// Checks that a worker billed per token has an API chip even on the default
+/// model. The tooltip, accessible name, and worker view spell out the
+/// billing method as Arko's worker list does. Workers covered by a plan have
+/// no billing label.
 #[gpui_kit::test]
 fn a_worker_billed_per_token_says_so(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Running;
@@ -851,10 +845,10 @@ fn a_worker_billed_per_token_says_so(cx: &mut TestAppContext) {
     );
 }
 
-/// A handover size set for a worker or its model shows on a line of its own
-/// under the worker's facts and in its row's tooltip, as Arko's list of
-/// workers says it, and so does Claude Code's compaction. A worker with no
-/// size of its own says nothing of it.
+/// Checks that a handover size set for a worker or its model appears below
+/// the worker's details and in the row tooltip. The wording matches Arko's
+/// worker list and distinguishes Claude Code compaction. Without a worker or
+/// model override, the panel omits the line.
 #[gpui_kit::test]
 fn a_size_set_for_a_worker_or_its_model_shows_in_its_view_and_tip(cx: &mut TestAppContext) {
     use crate::workers::HandoverSize;
@@ -895,8 +889,7 @@ fn a_size_set_for_a_worker_or_its_model_shows_in_its_view_and_tip(cx: &mut TestA
         Some("Running\nhands over at 300k tokens of input")
     );
     assert_eq!(tip(cx, "r3").as_deref(), Some("Running"));
-    // The worker's view has the line, under its facts, which stay as they
-    // were.
+    // The extra line leaves the other details unchanged.
     let shows = |cx: &mut TestAppContext, worker: &str| {
         cx.update_window(panel.window, |_, window, cx| {
             panel.panel.update(cx, |panel, cx| {
@@ -914,8 +907,8 @@ fn a_size_set_for_a_worker_or_its_model_shows_in_its_view_and_tip(cx: &mut TestA
     assert_eq!(facts, "Running · 0 s · 0 calls");
 }
 
-/// A worker's billing that changes on its own (the session switched how
-/// it reaches OpenAI) shows at once in its row.
+/// Checks that a change in billing alone updates the row immediately, as
+/// when the session changes how it connects to OpenAI.
 #[gpui_kit::test]
 fn a_change_of_billing_alone_shows_in_the_row(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Running;
@@ -933,11 +926,11 @@ fn a_change_of_billing_alone_shows_in_the_row(cx: &mut TestAppContext) {
     assert_eq!(panel.chip(cx, "r1").as_deref(), Some("sol · API"));
 }
 
-/// When a row's second line is short of room, the context and the calls
-/// give way first, each whole, the context before the calls, and the last
-/// action takes the room they leave. It keeps a few words until they've
-/// gone, and the chip shortens last of all, except that it never takes more
-/// than 45% of the line.
+/// Checks how the second line fits a narrow row. It drops the context figure
+/// first, then the call count, without truncating either. The last action
+/// fills the freed space and retains at least a few words until both figures
+/// disappear. The chip shrinks last but never takes more than 45% of the
+/// line.
 #[gpui_kit::test]
 fn a_short_line_gives_up_the_figures_then_the_last_action_then_the_chip(cx: &mut TestAppContext) {
     use arko::remote::{AgentStatus, WorkerState::Running};
@@ -986,7 +979,8 @@ fn a_short_line_gives_up_the_figures_then_the_last_action_then_the_chip(cx: &mut
         } else {
             figures_went = true;
         }
-        // Up to the next figure shown, or to the end of the line.
+        // The last action should fill the space up to the next figure or the
+        // end of the line.
         let next = if context {
             bounds(cx, "worker-context").unwrap().left()
         } else if calls {
@@ -1009,7 +1003,6 @@ fn a_short_line_gives_up_the_figures_then_the_last_action_then_the_chip(cx: &mut
         }
     }
     assert!(figures_went && chip_shortened);
-    // A long chip keeps to its share of the line.
     panel.panel.update(cx, |panel, cx| {
         let mut source = panel.source.clone();
         source.workers[0].profile = Some("a-profile-with-a-long-long-name".into());
@@ -1027,9 +1020,9 @@ fn a_short_line_gives_up_the_figures_then_the_last_action_then_the_chip(cx: &mut
     assert!(last >= few_words - px(0.5), "{last:?}");
 }
 
-/// A worker narrowed to some skills and servers says how many in its row's
-/// chip and its view, with the full sentence on hover. One that has what its
-/// starter has reads as before.
+/// Checks that a worker with restricted skills or servers shows their counts
+/// in its chip and its view. The tooltip describes the restrictions in full.
+/// Workers that inherit everything from their parent need no extra label.
 #[gpui_kit::test]
 fn a_narrowed_workers_row_counts_its_skills_and_servers(cx: &mut TestAppContext) {
     use arko::remote::WorkerState::Running;
@@ -1058,7 +1051,6 @@ fn a_narrowed_workers_row_counts_its_skills_and_servers(cx: &mut TestAppContext)
         panel.chip(cx, "r1").as_deref(),
         Some("impl-light · 2 skills · no MCP")
     );
-    // The row's tooltip says it in full.
     let tip = |id: &str, cx: &mut TestAppContext| cx.read(|cx| panel.panel.read(cx).row_tip(id));
     assert_eq!(
         tip("r1", cx).as_deref(),
@@ -1081,7 +1073,8 @@ fn the_keyboard_moves_through_the_list_and_opens_a_worker(cx: &mut TestAppContex
     })
     .unwrap();
     panel.draw(cx);
-    // The focus lands on the first worker. ↓ and Tab move on, ↑ back.
+    // Focus starts on the first worker. Down and Tab move forward. Up moves
+    // back.
     panel.press(cx, "down");
     panel.press(cx, "tab");
     panel.press(cx, "up");
@@ -1089,10 +1082,10 @@ fn the_keyboard_moves_through_the_list_and_opens_a_worker(cx: &mut TestAppContex
     assert_eq!(cursor, Some(worker("r2")));
     panel.press(cx, "enter");
     assert_eq!(panel.open_worker(cx).as_deref(), Some("r2"));
-    // Its own transcript shows, ending with its report.
+    // The worker's transcript ends with its report.
     let transcript = cx.read(|cx| panel.panel.read(cx).transcript().cloned());
     assert!(transcript.is_some());
-    // Esc goes back to the list, and from the list to the composer.
+    // Esc returns to the list. A second Esc returns to the composer.
     panel.press(cx, "escape");
     assert_eq!(panel.open_worker(cx), None);
     panel.press(cx, "escape");
@@ -1107,7 +1100,7 @@ fn a_workers_view_writes_to_it_only_through_message(cx: &mut TestAppContext) {
     let panel = open(cx);
     panel.click(cx, ("worker", 0usize));
     assert_eq!(panel.open_worker(cx).as_deref(), Some("r1"));
-    // Viewing a worker leaves the composer writing to Arko.
+    // Viewing a worker leaves Arko as the recipient.
     assert!(
         panel.events.borrow().is_empty(),
         "{:?}",
@@ -1124,10 +1117,9 @@ fn a_workers_view_writes_to_it_only_through_message(cx: &mut TestAppContext) {
             WorkersPanelEvent::Message("r1".into())
         ]
     );
-    // Back to the list: the composer keeps writing to whom the user chose.
+    // Returning to the list keeps the selected recipient.
     panel.click(cx, "workers-back");
     assert_eq!(panel.events.borrow().len(), 2);
-    // A finished worker has no Stop.
     panel.click(cx, ("worker", 1usize));
     cx.update_window(panel.window, |_, window, _| {
         assert!(window.try_find("worker-stop").is_none());
@@ -1154,9 +1146,9 @@ fn stop_all_workers_is_in_the_headers_menu(cx: &mut TestAppContext) {
     );
 }
 
-/// The More button's tooltip would cover Stop all workers. While the menu is
-/// open, the pointer leaving the button and coming back shows no tooltip,
-/// and once the menu closes the tooltip shows again.
+/// Checks that the More tooltip stays hidden while the menu is open, even if
+/// the pointer leaves the button and returns. Otherwise the tooltip would
+/// obscure Stop all workers. Closing the menu restores the tooltip.
 #[gpui_kit::test]
 fn the_headers_more_button_shows_no_tooltip_over_its_open_menu(cx: &mut TestAppContext) {
     let panel = open(cx);
@@ -1172,7 +1164,7 @@ fn the_headers_more_button_shows_no_tooltip_over_its_open_menu(cx: &mut TestAppC
         })
         .unwrap()
     };
-    // Longer than a tooltip's show delay and its grace period.
+    // Wait longer than both the tooltip delay and the grace period.
     let rest = |cx: &mut TestAppContext| {
         for _ in 0..10 {
             cx.executor()
@@ -1187,7 +1179,7 @@ fn the_headers_more_button_shows_no_tooltip_over_its_open_menu(cx: &mut TestAppC
             .unwrap();
         rest(cx);
     };
-    // Down in the empty part of the panel.
+    // Move the pointer over empty space near the bottom of the panel.
     let rest_away = |cx: &mut TestAppContext| {
         gpui_kit::VisualTestContext::from_window(window, cx).simulate_mouse_move(
             gpui_kit::point(px(20.), px(680.)),
@@ -1215,8 +1207,8 @@ fn the_headers_more_button_shows_no_tooltip_over_its_open_menu(cx: &mut TestAppC
     assert!(tooltip(cx), "with the menu closed, the tooltip shows again");
 }
 
-/// On the real engine: while the composer writes to a worker, what is sent
-/// goes as `/message r1 …`, and Esc goes back to the main agent.
+/// Checks that the composer sends text to a worker through the Arko engine
+/// as `/message r1 …`. Esc switches the recipient back to the main agent.
 #[gpui_kit::test]
 fn the_composer_writes_to_the_worker_the_panel_shows(cx: &mut TestAppContext) {
     use crate::backend::ArkoBackend;
@@ -1252,7 +1244,7 @@ fn the_composer_writes_to_the_worker_the_panel_shows(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.press("enter", cx));
     wait_until(cx, "the reply", |cx| feed_has(cx, "Done."));
 
-    // The panel shows r1 with the focus: the composer writes to it.
+    // Select r1 as the recipient just as the panel's Message button would.
     act(cx, window, |window, cx| {
         view.update(cx, |view, cx| {
             view.set_target(Some("r1".into()), window, cx)
@@ -1267,9 +1259,9 @@ fn the_composer_writes_to_the_worker_the_panel_shows(cx: &mut TestAppContext) {
         window.input("Check the tests too.", cx)
     });
     act(cx, window, |window, cx| window.press("enter", cx));
-    // This session has no worker r1: the engine refuses the message as
-    // one that didn't reach it, so it went as `/message r1 …`, and it
-    // comes back to the composer, to r1.
+    // The session has no r1, so the engine refuses the worker command. The
+    // composer restores the text with r1 still selected. The main agent
+    // never receives it.
     wait_until(cx, "the message to r1 to come back", |cx| {
         cx.read(|cx| view.read(cx).composer().read(cx).text(cx)) == "Check the tests too."
     });
@@ -1281,7 +1273,7 @@ fn the_composer_writes_to_the_worker_the_panel_shows(cx: &mut TestAppContext) {
         !mock.was_sent("Check the tests too."),
         "not to the main agent"
     );
-    // The engine may still be finishing that command when it says so.
+    // The refusal can arrive before the command finishes.
     wait_until(cx, "the session to be idle", |cx| {
         cx.read(|cx| {
             view.read(cx)
@@ -1289,7 +1281,6 @@ fn the_composer_writes_to_the_worker_the_panel_shows(cx: &mut TestAppContext) {
                 .is_some_and(|session| !session.read(cx).is_working())
         })
     });
-    // Esc in the composer writes to the main agent again.
     act(cx, window, |window, cx| window.press("escape", cx));
     assert_eq!(cx.read(|cx| view.read(cx).target().cloned()), None);
     assert_eq!(cx.read(|cx| view.read(cx).placeholder(cx)), "Message Arko");
@@ -1302,8 +1293,8 @@ fn the_composer_writes_to_the_worker_the_panel_shows(cx: &mut TestAppContext) {
     });
 }
 
-/// Writing to a worker and editing a message are two modes Esc ends: one
-/// at a time. Choosing a worker ends an edit.
+/// Checks that choosing a worker as the recipient ends an edit. Esc can then
+/// exit one mode at a time.
 #[gpui_kit::test]
 fn writing_to_a_worker_ends_an_edit(cx: &mut TestAppContext) {
     use crate::testing::{Mock, reply, wait_until};
@@ -1354,8 +1345,9 @@ fn writing_to_a_worker_ends_an_edit(cx: &mut TestAppContext) {
     });
 }
 
-/// A running worker's spinner turns as it paints. It draws no row again, its own
-/// included, apart from the time that goes on.
+/// Checks that animating a spinner during paint doesn't redraw any row,
+/// including the worker's own. Only changes in elapsed time require a
+/// redraw.
 #[gpui_kit::test]
 fn a_spinner_draws_no_row(cx: &mut TestAppContext) {
     let panel = open(cx);
@@ -1367,19 +1359,20 @@ fn a_spinner_draws_no_row(cx: &mut TestAppContext) {
     });
     panel.draw(cx);
     super::ROWS_DRAWN.with(|drawn| drawn.borrow_mut().clear());
-    // A second of a 60 Hz display.
+    // Simulate one second at 60 Hz.
     for _ in 0..60 {
         display_frame(cx, panel.window);
     }
     let drawn = super::ROWS_DRAWN.with(|drawn| drawn.borrow().clone());
-    // r1 runs, and its spinner turns, with its time going on once in a
-    // second. r2 and r3 ended, and nothing of theirs changed.
+    // Only r1 is running, so its elapsed time updates once per second. The
+    // rows for r2 and r3 stay unchanged.
     assert!(drawn.get("r1").is_none_or(|&count| count <= 2), "{drawn:?}");
     assert_eq!(drawn.get("r2"), None, "{drawn:?}");
     assert_eq!(drawn.get("r3"), None, "{drawn:?}");
 }
 
-/// The panel reads its session's workers only while it shows.
+/// Checks that the panel reads and tracks the session's workers only while
+/// open.
 #[gpui_kit::test]
 fn a_closed_panel_leaves_the_sessions_workers_alone(cx: &mut TestAppContext) {
     use crate::testing::{Mock, reply, wait_until};
@@ -1412,7 +1405,6 @@ fn a_closed_panel_leaves_the_sessions_workers_alone(cx: &mut TestAppContext) {
         })
     });
     assert_eq!(pulls(), before, "the panel is closed");
-    // Opened, it reads them, and follows them from then on.
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(crate::menus::ToggleWorkersPanel), cx)
     });
@@ -1426,8 +1418,8 @@ fn a_closed_panel_leaves_the_sessions_workers_alone(cx: &mut TestAppContext) {
     });
 }
 
-/// With the Vim keymap, Escape leaves insert mode first. Escape in normal
-/// mode then writes to Arko again, as the strip and the chip say.
+/// Checks the Vim keymap. Esc first leaves insert mode. In normal mode, Esc
+/// switches the recipient back to Arko as the strip and chip indicate.
 #[gpui_kit::test]
 fn with_vim_escape_in_normal_mode_writes_to_arko_again(cx: &mut TestAppContext) {
     use crate::tests::{act, open};
@@ -1454,8 +1446,8 @@ fn with_vim_escape_in_normal_mode_writes_to_arko_again(cx: &mut TestAppContext) 
     assert_eq!(target(cx), None);
 }
 
-/// Docked in the window, with a worker running: its spinner turns as it
-/// paints, so no row is drawn again for it, though the window draws for it.
+/// Checks that a spinner in the docked panel animates during paint. Each
+/// frame redraws the window without redrawing worker rows for the spinner.
 #[gpui_kit::test]
 fn in_the_window_a_spinner_draws_no_row(cx: &mut TestAppContext) {
     use crate::tests::{act, open};
@@ -1492,9 +1484,9 @@ fn in_the_window_a_spinner_draws_no_row(cx: &mut TestAppContext) {
     assert_eq!(drawn.get("r3"), None, "{drawn:?}");
 }
 
-/// Docked in the window and kept from frame to frame, the panel shows a
-/// running worker's time going on, and draws again for it only, once in a
-/// second, not with every frame of the window around it or of its spinner.
+/// Checks that the docked panel reuses rows between frames. A running
+/// worker's row updates once per second for elapsed time, not on every frame
+/// of the window or the spinner.
 #[gpui_kit::test]
 fn in_the_window_a_running_workers_time_goes_on(cx: &mut TestAppContext) {
     use std::cell::Cell;
@@ -1532,7 +1524,7 @@ fn in_the_window_a_running_workers_time_goes_on(cx: &mut TestAppContext) {
     };
     let before = elapsed(cx);
     super::ROWS_DRAWN.with(|drawn| drawn.borrow_mut().clear());
-    // Three seconds of a 60 Hz display.
+    // Simulate three seconds at 60 Hz.
     for _ in 0..180 {
         clock.set(clock.get() + 1000 / 60);
         display_frame(cx, window);
@@ -1544,8 +1536,8 @@ fn in_the_window_a_running_workers_time_goes_on(cx: &mut TestAppContext) {
             .is_some_and(|&count| (2..=5).contains(&count)),
         "{rows:?}"
     );
-    // With the spinner still, frames for the rest of the window (the status
-    // bar's here) leave the panel as it was drawn.
+    // With animation off, redrawing the status bar should leave the cached
+    // panel untouched.
     cx.update(|cx| {
         crate::prefs::update(cx, |prefs| {
             prefs.appearance.motion = crate::prefs::Motion::Off
@@ -1564,28 +1556,27 @@ fn in_the_window_a_running_workers_time_goes_on(cx: &mut TestAppContext) {
     assert_eq!(drawn, 0, "the panel drew {drawn} times");
 }
 
-/// Back and Forward retrace the views the user left, and leaving a view
-/// for another drops what Forward had.
+/// Checks that Back and Forward retrace the user's path through the panel.
+/// Opening a different view after Back clears the forward history.
 #[test]
 fn the_view_history_steps_back_and_forward() {
     let worker = |id: &str| Some(SharedString::from(id.to_string()));
     let mut history = super::ViewHistory::default();
-    // The list, then r1, then r2.
     history.leave(None);
     history.leave(worker("r1"));
     assert_eq!(history.step(worker("r2"), false), Some(worker("r1")));
     assert_eq!(history.step(worker("r1"), false), Some(None));
     assert_eq!(history.step(None, false), None, "nothing before the first");
     assert_eq!(history.step(None, true), Some(worker("r1")));
-    // r3 from r1: r2 is no longer ahead.
+    // Opening r3 from r1 removes r2 from the forward history.
     history.leave(worker("r1"));
     assert_eq!(history.step(worker("r3"), true), None);
     assert_eq!(history.step(worker("r3"), false), Some(worker("r1")));
     assert_eq!(history.step(worker("r1"), true), Some(worker("r3")));
 }
 
-/// The close button stays where it is when a worker's view opens from the
-/// list and goes back, at every zoom.
+/// Checks that opening a worker from the list and returning leaves the close
+/// button in the same position at every zoom level.
 #[gpui_kit::test]
 fn the_close_button_stays_put_between_the_list_and_a_worker(cx: &mut TestAppContext) {
     let panel = open(cx);

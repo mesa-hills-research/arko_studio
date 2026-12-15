@@ -1,20 +1,20 @@
-//! The window's three width classes, and short relative times.
+//! Three window width classes and short relative timestamps.
 
 use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike as _, Local};
 use gpui_kit::Pixels;
 
-/// How the window lays out at its width.
+/// The window layout for a given width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidthClass {
-    /// Below 700 px: the sidebar and the workers panel are sheets over the
-    /// transcript, and the status bar keeps only its icons.
+    /// Below 700 px the sidebar and workers panel open as sheets over the
+    /// transcript. The status bar keeps its icons, cost, and context.
     Narrow,
-    /// 700 to 1200 px (half a screen): the sidebar docks, the workers panel
-    /// is a sheet.
+    /// From 700 px up to 1200 px (about half a screen), the sidebar docks
+    /// and the workers panel opens as a sheet.
     Half,
-    /// 1200 px and up: both dock.
+    /// At 1200 px and above both panels dock.
     Wide,
 }
 
@@ -33,18 +33,21 @@ impl WidthClass {
         }
     }
 
-    /// Whether the sidebar docks beside the transcript (else it's a sheet).
+    /// Returns whether the sidebar docks beside the transcript instead of
+    /// opening as a sheet.
     pub fn docks_sidebar(self) -> bool {
         self != WidthClass::Narrow
     }
 
-    /// Whether the workers panel docks (else it's a sheet).
+    /// Returns whether the workers panel docks instead of opening as a
+    /// sheet.
     pub fn docks_panel(self) -> bool {
         self == WidthClass::Wide
     }
 }
 
-/// A short time for a list: "now", "5m", "3h", "4d", "Sep 12", "Sep 2025".
+/// Formats a short timestamp for a list ("now", "5m", "3h", "4d", "Sep
+/// 12", or "Sep 2025").
 pub fn relative_time(then: SystemTime, now: SystemTime) -> String {
     let seconds = now
         .duration_since(then)

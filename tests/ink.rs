@@ -1,11 +1,11 @@
-//! A worker's view laid out by ink, measured from its pixels at 1× and 2×.
+//! Checks alignment in the worker view using rendered pixels at 1× and 2×. A
+//! straight edge with equivalent coverage gives the edge position to a
+//! fraction of a pixel. Text height runs from the top of a capital to the
+//! baseline measured on a capital or digit.
 //!
-//! Each check reads the drawn pixels: an edge falls where a straight edge of
-//! the same coverage would, to a fraction of a pixel, and text counts from
-//! its capitals to its baseline (read on a capital or a figure). Ink that
-//! should line up agrees within half a device pixel. At 1× every box edge is
-//! a whole pixel and each ink lands within half a pixel of its box's edge, so
-//! the ink of two neighbours can be up to a pixel apart there.
+//! Ink should align within half a device pixel. At 1×, box edges fall on
+//! whole pixels and the ink in each box can be half a pixel from the edge.
+//! Two neighbouring edges can therefore differ by a full pixel.
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
@@ -21,13 +21,11 @@ use gpui_screenshot::{Screenshot, ScreenshotApp};
 
 const NOW: i64 = 1_760_000_000_000;
 
-/// Half a device pixel: how far ink that should line up may be apart.
+/// Usual alignment tolerance in device pixels.
 const HALF: f32 = 0.5;
 
-/// How far the side edges of two texts' ink, or of a text's and an icon's,
-/// may be apart at 1×. GPUI places text on whole pixels, so each text's ink
-/// lands up to half a pixel from its box's edge, and two of them up to a
-/// pixel apart. At 2× they keep to [`HALF`].
+/// Tolerance for the side edges of two text runs or of text and an icon at
+/// 1×. At 2× the limit is [`HALF`].
 const TEXT_EDGES_AT_1X: f32 = 1.;
 
 /// The elements whose places the checks start from.
@@ -40,9 +38,9 @@ const ELEMENTS: [&str; 6] = [
     "worker-stop",
 ];
 
-/// The view of a running worker `r1` titled `title`, with its handover size
-/// on a line of its own, its finished read and "Working…", at `scale`, and
-/// where each of [`ELEMENTS`] is.
+/// Returns a screenshot of running worker `r1` at `scale` and the bounds of
+/// each element in [`ELEMENTS`]. The view shows `title`, the handover size
+/// on a separate line, a completed read, and "Working…".
 fn worker_view(scale: f32, title: &str) -> (Screenshot, HashMap<&'static str, Bounds<Pixels>>) {
     use arko::remote::{Delivery, Feed, Source, WorkerChange};
     use arko_agents::AgentEvent;
@@ -160,8 +158,9 @@ impl Ink {
     }
 }
 
-/// Where the ink of a profile starts, to a fraction of a pixel: the first
-/// solid row (or column) less the coverage of the fainter ones before it.
+/// Estimates the leading edge of the ink to a fraction of a pixel. Subtracts
+/// the coverage of fainter rows or columns from the position of the first
+/// solid one.
 fn leading_edge(profile: &[f32]) -> Option<f32> {
     const SOLID: f32 = 0.75;
     const FAINT: f32 = 0.04;
@@ -175,8 +174,8 @@ fn trailing_edge(profile: &[f32]) -> Option<f32> {
     Some(profile.len() as f32 - leading_edge(&reversed)?)
 }
 
-/// The ink inside `(left, top, right, bottom)`, logical pixels at `scale`,
-/// against the region's commonest colour.
+/// Measures ink in `(left, top, right, bottom)` in logical pixels at
+/// `scale`. Uses the most common colour in the region as the background.
 fn ink(shot: &Screenshot, scale: f32, (left, top, right, bottom): (f32, f32, f32, f32)) -> Ink {
     let device = |v: f32| (v * scale).round() as u32;
     let (x0, y0, x1, y1) = (device(left), device(top), device(right), device(bottom));
@@ -202,8 +201,8 @@ fn ink(shot: &Screenshot, scale: f32, (left, top, right, bottom): (f32, f32, f32
     let mut columns: Vec<f32> = (x0..x1)
         .map(|x| (y0..y1).map(|y| distance(x, y)).fold(0., f32::max) / most)
         .collect();
-    // Only the ink around the darkest column, so a neighbour's fringe at
-    // the region's edge doesn't count: ink more than 6 px from it goes.
+    // Scan outwards from the darkest column until a gap exceeds 6 logical
+    // pixels. This excludes stray ink from adjacent elements.
     let darkest = (0..columns.len())
         .max_by(|&a, &b| columns[a].total_cmp(&columns[b]))
         .unwrap();
@@ -244,8 +243,8 @@ fn ink(shot: &Screenshot, scale: f32, (left, top, right, bottom): (f32, f32, f32
     }
 }
 
-/// The runs of columns with ink in a band, split where `gap` logical pixels
-/// or more have none, as (left, right) in logical pixels.
+/// Returns the left and right edges of runs of ink in logical pixels. A
+/// blank gap of at least `gap` logical pixels separates runs.
 fn runs(
     shot: &Screenshot,
     scale: f32,
@@ -280,7 +279,7 @@ fn runs(
     out
 }
 
-/// The rows of a column where a border line is drawn, between `top` and
+/// Returns the first row of each border in column `x` between `top` and
 /// `bottom`.
 fn borders(shot: &Screenshot, scale: f32, x: f32, top: f32, bottom: f32) -> Vec<f32> {
     let x = (x * scale).round() as u32;
@@ -292,15 +291,14 @@ fn borders(shot: &Screenshot, scale: f32, x: f32, top: f32, bottom: f32) -> Vec<
         .iter()
         .map(|p| (0..3).any(|c| (p[c] as i32 - background[c] as i32).abs() > 20))
         .collect();
-    // A border's first row, of the rows it covers at this scale.
     (0..drawn.len())
         .filter(|&i| drawn[i] && (i == 0 || !drawn[i - 1]))
         .map(|i| top + i as f32 / scale)
         .collect()
 }
 
-/// The bands of rows with ink between `left` and `right`, from `top` down
-/// to `bottom`, split where a logical pixel or more has none.
+/// Finds bands of ink between `left` and `right` from `top` to `bottom`. At
+/// least one blank logical pixel separates bands.
 fn bands(
     shot: &Screenshot,
     scale: f32,
@@ -344,9 +342,9 @@ fn text_edges(scale: f32) -> f32 {
     if scale < 2. { TEXT_EDGES_AT_1X } else { HALF }
 }
 
-/// The header's title stands midway between the worker's ID and the close
-/// button's X, and the chevron, the ID, the title and the X centre on one
-/// line, by their ink.
+/// Checks that the title sits halfway between the worker ID and the close
+/// button's X. The centres of the chevron, ID, title, and X should align by
+/// their ink.
 #[test]
 fn the_title_centres_between_the_id_and_the_x() {
     for title in [
@@ -407,9 +405,9 @@ fn the_title_centres_between_the_id_and_the_x() {
     }
 }
 
-/// The facts strip pads its text 12 px from its ink, its lines stand 8 px
-/// apart, and Message and Stop stand on the facts' line with their labels
-/// 8 px apart, Stop's under the X.
+/// Checks for 12 px of padding around the ink in the facts strip and 8 px
+/// between lines. Message and Stop align with the facts and have 8 px
+/// between their labels. Stop sits below the X.
 #[test]
 fn the_facts_strip_spaces_its_text_by_ink() {
     for scale in [1., 2.] {
@@ -499,10 +497,9 @@ fn the_facts_strip_spaces_its_text_by_ink() {
     }
 }
 
-/// In the transcript, the marker, the ✓ and the spinner centre on the
-/// words' capitals, a call's words and "Working…" start at the words'
-/// column, 1 rem from the line's start, by their ink, and a call's marks
-/// after its words stand 8 px apart.
+/// Checks that the marker, ✓, and spinner are centred on capital letters.
+/// The call text and "Working…" start 1 rem from the start of the line as
+/// measured from the ink. Marks after the call text sit 8 px apart.
 #[test]
 fn a_line_of_work_centres_its_marks_on_its_words() {
     for scale in [1., 2.] {
@@ -600,10 +597,10 @@ fn a_line_of_work_centres_its_marks_on_its_words() {
     }
 }
 
-/// The main transcript with a worker's finished read, the main agent's
-/// read that runs, and a thought that streams, at `scale`: the picture and
-/// where the worker's badge and the rows are. With motion off, the
-/// spinners are still icons.
+/// Returns a screenshot of the main transcript at `scale` and the bounds of
+/// the worker badge and rows. The worker has finished a read, the main
+/// agent's read is running, and a thought is streaming. Motion is off so the
+/// spinners are static icons.
 fn main_transcript(scale: f32) -> (Screenshot, HashMap<&'static str, Bounds<Pixels>>) {
     use arko::remote::{Delivery, Feed, Kind, Source, WorkerChange};
     use arko_agents::AgentEvent;
@@ -700,9 +697,9 @@ fn main_transcript(scale: f32) -> (Screenshot, HashMap<&'static str, Bounds<Pixe
     (shot, places)
 }
 
-/// A worker's badge pads its ID 4 px from the ID's ink on every side and
-/// centres on the call's capitals, and the spinners of a call that runs
-/// and of a thought that streams centre on their lines' capitals.
+/// Checks for 4 px of padding on each side of the worker ID's ink. The badge
+/// and the spinners for a running call and a streaming thought should each
+/// be centred on their line's capital letters.
 #[test]
 fn a_badge_and_the_spinners_centre_on_their_lines() {
     for scale in [1., 2.] {
@@ -716,7 +713,7 @@ fn a_badge_and_the_spinners_centre_on_their_lines() {
             )
         };
         let (left, top, right, bottom) = edges(at["badge"]);
-        // Inside the fill's rounded corners, which would read as ink.
+        // Exclude the rounded corners so they won't count as ink.
         let id = ink(
             &shot,
             scale,
@@ -744,7 +741,7 @@ fn a_badge_and_the_spinners_centre_on_their_lines() {
             4.,
             text_edges(scale),
         );
-        // The capitals of a line: the first glyph of its second word.
+        // Use the first glyph of the second word to measure capital letters.
         let caps = |row: Bounds<Pixels>, from: f32| {
             let (_, top, right, bottom) = edges(row);
             let parts = runs(&shot, scale, (from, top, right, bottom), 4.);

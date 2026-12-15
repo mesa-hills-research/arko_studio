@@ -1,5 +1,5 @@
-//! Interaction tests of the composer and the session's dialogs, on the fake
-//! backend's sample sessions (which show, but don't run).
+//! Tests the composer and session dialogs with the fake backend's sample
+//! sessions. Studio displays the sessions without running them.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -63,7 +63,7 @@ fn each_session_keeps_its_draft(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&workspace, cx), "About the split");
     act(cx, window, |window, cx| window.press("secondary-n", cx));
     assert_eq!(composer_text(&workspace, cx), "For the new session");
-    // They're kept for the next run too.
+    // Studio also saves the drafts for the next run.
     assert_eq!(
         cx.read(|cx| drafts::get("20261016-091200-a1b2", cx))
             .map(|draft| draft.text)
@@ -75,7 +75,8 @@ fn each_session_keeps_its_draft(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_the_window_keeps_what_was_just_typed(cx: &mut TestAppContext) {
     let (_, window, _) = start(cx);
-    // Closed before typing rests, when the draft would be kept anyway.
+    // Close the window before the usual pause in typing that triggers a
+    // draft save.
     act(cx, window, |window, cx| window.input("Half a thought", cx));
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();
@@ -124,8 +125,8 @@ fn up_and_down_walk_the_history_at_the_edges(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&workspace, cx), "Draft", "back to the draft");
 }
 
-/// ↑ and ↓ walk the input history from the empty composer with every
-/// keymap, in Vim's normal and insert modes alike.
+/// Checks that Up and Down navigate input history from an empty composer in
+/// every keymap, including Vim's normal and insert modes.
 #[gpui_kit::test]
 fn empty_history_arrows_work_in_every_keymap_and_both_vim_modes(cx: &mut TestAppContext) {
     use crate::prefs::Keymap as InputKeymap;
@@ -161,7 +162,7 @@ fn empty_history_arrows_work_in_every_keymap_and_both_vim_modes(cx: &mut TestApp
         act(cx, window, |window, cx| window.press("down", cx));
         assert_eq!(composer_text(&workspace, cx), "");
     }
-    // After a count, Vim's ↑ stays a motion.
+    // With a count, Up remains a Vim motion.
     act(cx, window, |window, cx| {
         window.press("escape", cx);
         window.press("2", cx);
@@ -196,7 +197,7 @@ fn a_long_paste_becomes_a_token_that_sends_whole(cx: &mut TestAppContext) {
     assert_eq!(tokens, 1);
     assert_eq!(text, "Look: [Pasted 30 lines #1]");
     assert_eq!(expanded, format!("Look: {pasted}"));
-    // A short paste stays text.
+    // A short paste remains plain text.
     cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("two\nlines".into())));
     act(cx, window, |window, cx| window.press("ctrl-v", cx));
     assert_eq!(
@@ -220,7 +221,8 @@ fn the_send_key_follows_settings_and_mod_enter_always_sends(cx: &mut TestAppCont
     );
     assert_eq!(open_title(&workspace, cx), None);
     act(cx, window, |window, cx| window.press("secondary-enter", cx));
-    // Sent: a new (sample) session starts with it, and the composer empties.
+    // Sending starts a new sample session with the message and clears the
+    // composer.
     assert!(open_title(&workspace, cx).is_some());
     assert_eq!(composer_text(&workspace, cx), "");
 
@@ -253,7 +255,7 @@ fn the_slash_menu_takes_tab_and_enter_and_mod_enter_sends_as_typed(cx: &mut Test
             }
         })
     });
-    // Types `text` into an empty composer, workers r1, r10 and r11 running.
+    // Simulate typing into an empty composer while r1, r10, and r11 run.
     let type_text = |text: &str, cx: &mut TestAppContext| {
         let reading = Arc::new(arko::remote::Reading {
             workers_running: vec![
@@ -274,7 +276,7 @@ fn the_slash_menu_takes_tab_and_enter_and_mod_enter_sends_as_typed(cx: &mut Test
         act(cx, window, |window, cx| window.input(text, cx));
     };
 
-    // Tab and Enter take the highlighted word.
+    // Tab and Enter accept the highlighted completion.
     type_text("/stop-workers r", cx);
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(composer_text(&workspace, cx), "/stop-workers r1 ");
@@ -282,12 +284,13 @@ fn the_slash_menu_takes_tab_and_enter_and_mod_enter_sends_as_typed(cx: &mut Test
     act(cx, window, |window, cx| window.press("tab", cx));
     assert_eq!(composer_text(&workspace, cx), "/stop-workers r10 ");
     assert!(sent.borrow().is_empty());
-    // A command typed in full goes as typed, though r10 and r11 are offered.
+    // Enter sends a complete command as typed even when the menu suggests
+    // r10 and r11.
     type_text("/stop-workers r1", cx);
     assert!(cx.read(|cx| composer.read(cx).menu().is_some()));
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(*sent.borrow(), ["/stop-workers r1"]);
-    // Mod+Enter sends what is typed, whatever the menu offers.
+    // Mod+Enter ignores suggestions and sends the text as typed.
     type_text("/stop-workers r", cx);
     act(cx, window, |window, cx| window.press("secondary-enter", cx));
     assert_eq!(
@@ -356,7 +359,8 @@ fn the_placeholder_and_send_button_follow_the_state(cx: &mut TestAppContext) {
         assert!(window.try_find("send").is_some());
         assert!(window.try_find("stop").is_none());
     });
-    // A sample session doesn't run: sending says so, and keeps the text.
+    // Sample sessions don't run, so Studio displays a notification and keeps
+    // the unsent text.
     open_row(window, &workspace, "Split the engine out of main.rs", cx);
     act(cx, window, |window, cx| window.input("Hello", cx));
     act(cx, window, |window, cx| window.press("enter", cx));
@@ -366,9 +370,9 @@ fn the_placeholder_and_send_button_follow_the_state(cx: &mut TestAppContext) {
     });
 }
 
-/// Claude Mythos 5.1 has an (i) after its name in the model list, and its
-/// tooltip says it needs access first. Its row is as tall as the others,
-/// and the models without a note have none.
+/// Checks that the model list shows an info icon after Claude Mythos 5.1.
+/// Its tooltip explains that the user needs access first. Models without a
+/// note have no icon, and every row has the same height.
 #[gpui_kit::test]
 fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
     use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
@@ -416,9 +420,9 @@ fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tooltip").is_some());
 }
 
-/// A model billed per token says how at the end of its row, as Arko's
-/// picker does, and a screen reader hears it after the name. The models on
-/// a plan say nothing.
+/// Checks that prices for models billed per token appear at the end of the
+/// row as in Arko's picker. Screen readers announce billing after the model
+/// name. Models covered by a plan have no billing label.
 #[gpui_kit::test]
 fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
     use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
@@ -457,7 +461,8 @@ fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
     act(cx, window, |window, _| {
         assert!(window.try_find("model-billing-0-0").is_none());
         assert!(window.try_find("model-billing-1-0").is_some());
-        // Heard as in the Settings lists, its way named once.
+        // As in Settings, the accessible name includes the provider only
+        // once.
         assert_eq!(
             window.find("model-0-0").label(),
             Some("Opus 5.5, Claude Code")
@@ -476,10 +481,10 @@ fn the_mode_chip_lists_the_models_and_picks_one(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.click("mode-model", cx));
     act(cx, window, |window, cx| {
         assert!(window.try_find("model-list").is_some());
-        // The second model of the one group: Sonnet.
+        // Sonnet is the second model in the only group.
         window.click("model-0-1", cx);
     });
-    // The list stays open on Sonnet's efforts, and Esc closes it.
+    // Selecting Sonnet shows its effort options until Esc closes the list.
     act(cx, window, |window, cx| {
         assert!(window.try_find("effort-high").is_some());
         window.press("escape", cx);
@@ -495,7 +500,8 @@ fn the_mode_chip_lists_the_models_and_picks_one(cx: &mut TestAppContext) {
         cx.read(|cx| view.read(cx).chip_label(cx)),
         "Agent · Sonnet 5.5"
     );
-    // `/model` in a new session's composer picks it too.
+    // In a new session, `/model` also selects a model without starting the
+    // session.
     act(cx, window, |window, cx| {
         window.input("/model claude-opus-5-5 high", cx)
     });
@@ -506,7 +512,8 @@ fn the_mode_chip_lists_the_models_and_picks_one(cx: &mut TestAppContext) {
         "Agent · Opus 5.5 · high"
     );
     assert_eq!(open_title(&workspace, cx), None, "no session started");
-    // A name that isn't listed is refused, and stays to be put right.
+    // Studio rejects unknown names and leaves the command in the composer
+    // for correction.
     act(cx, window, |window, cx| {
         window.input("/model claude-sonnet-5", cx)
     });
@@ -518,7 +525,7 @@ fn the_mode_chip_lists_the_models_and_picks_one(cx: &mut TestAppContext) {
         Some("claude-opus-5-5")
     );
     assert_eq!(open_title(&workspace, cx), None);
-    // Any of OpenRouter's models is taken by its slug, listed or not.
+    // An OpenRouter slug works even if the model isn't listed.
     let composer = cx.read(|cx| view.read(cx).composer().clone());
     act(cx, window, |window, cx| {
         composer.update(cx, |composer, cx| composer.set_text("", window, cx))
@@ -554,7 +561,7 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
         assert!(window.has_active_dialog(cx));
         assert!(window.try_find("credentials-form").is_some());
     });
-    // Saving with nothing typed says so and keeps asking.
+    // Trying to save an empty key shows an error and keeps the dialog open.
     act(cx, window, |window, cx| {
         window.click("credentials-save", cx)
     });
@@ -564,7 +571,7 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| {
         window.input("sk-ant-test-0123456789", cx)
     });
-    // Enter in the field saves, as the button does.
+    // Enter in the field has the same effect as Save.
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(
         backend.added_keys(),
@@ -578,8 +585,8 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
         assert!(!window.has_active_dialog(cx))
     });
 
-    // Closed without an answer, it waits: the strip brings it back, and
-    // Cancel tells the engine.
+    // Dismissing the dialog leaves the request pending. The strip reopens
+    // the dialog and Cancel sends the answer to the engine.
     let mut answer = cx.update(|cx| session.update(cx, |session, cx| session.ask(need(), cx)));
     act(cx, window, |window, cx| window.close_dialog(cx));
     act(cx, window, |window, cx| window.click("prompt-show", cx));
@@ -592,7 +599,7 @@ fn missing_credentials_are_entered_in_a_dialog(cx: &mut TestAppContext) {
     });
 }
 
-/// No keyring reachable, as the session found it when it started.
+/// Simulates a session that couldn't reach the keyring at startup.
 fn no_keyring(backend: &FakeBackend) {
     backend.set_keyring(Some(arko::accounts::KeyringNote {
         text: "No keyring is reachable here, so Arko can't save keys. Set them in the environment instead.".into(),
@@ -600,8 +607,8 @@ fn no_keyring(backend: &FakeBackend) {
     }));
 }
 
-/// The controls of the dialog open in `window` on the frame drawn now, before
-/// anything else runs: the key's field, Save, and Check again.
+/// Draws the dialog in `window` before any other tasks run. Returns whether
+/// the key field, Save, and Check again are present in that frame.
 fn first_frame(window: AnyWindowHandle, cx: &mut TestAppContext) -> (bool, bool, bool) {
     cx.update_window(window, |_, window, cx| {
         assert!(window.has_active_dialog(cx));
@@ -616,8 +623,9 @@ fn first_frame(window: AnyWindowHandle, cx: &mut TestAppContext) -> (bool, bool,
     .unwrap()
 }
 
-/// The dialog for a key comes with what the keyring allows, so its first
-/// frame offers the field and Save, and never changes its controls after.
+/// Checks that the first frame of the key dialog already reflects keyring
+/// availability. With a working keyring, the field and Save appear
+/// immediately and the controls stay the same.
 #[gpui_kit::test]
 fn the_key_dialog_is_whole_from_its_first_frame(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
@@ -638,10 +646,10 @@ fn the_key_dialog_is_whole_from_its_first_frame(cx: &mut TestAppContext) {
     assert_eq!(first_frame(window, cx), (true, true, false));
 }
 
-/// With no keyring reachable, the dialog for a key offers no field and no
-/// save, which could only fail, from its first frame. It says to set the key
-/// in the environment and restart, which checking again can't stand in for,
-/// so only Cancel answers it.
+/// Checks the key dialog when Studio can't reach the keyring. From the first
+/// frame, the dialog omits the key field and Save because saving would fail.
+/// The user must set the key in the environment and restart. Check again
+/// can't replace a restart, so the only response is Cancel.
 #[gpui_kit::test]
 fn without_a_keyring_the_key_dialog_points_to_the_environment(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
@@ -668,8 +676,9 @@ fn without_a_keyring_the_key_dialog_points_to_the_environment(cx: &mut TestAppCo
     assert!(backend.added_keys().is_empty());
 }
 
-/// A need any key or sign-in meets, with no keyring reachable, offers no
-/// field, and checks again for a sign-in.
+/// Checks the prompt when any key or sign-in will do but the keyring is
+/// unavailable. The dialog omits the key field and offers Check again for a
+/// sign-in.
 #[gpui_kit::test]
 fn without_a_keyring_any_credentials_are_checked_again(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
@@ -691,9 +700,9 @@ fn without_a_keyring_any_credentials_are_checked_again(cx: &mut TestAppContext) 
     assert_eq!(answer.try_recv(), Ok(PromptAnswer::Again));
 }
 
-/// A sign-in the session needs doesn't read the keyring, whose state can't
-/// change what it asks: with none reachable, signed-out Claude Code is
-/// checked again, as ever.
+/// Checks that a sign-in prompt skips the keyring lookup. Even with an
+/// unavailable keyring, a signed-out Claude Code user can choose Check
+/// again.
 #[gpui_kit::test]
 fn a_sign_in_is_asked_for_as_ever_without_a_keyring(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
@@ -720,8 +729,9 @@ fn a_sign_in_is_asked_for_as_ever_without_a_keyring(cx: &mut TestAppContext) {
     assert_eq!(answer.try_recv(), Ok(PromptAnswer::Again));
 }
 
-/// Enter pressed twice before the key is saved saves it once, answers the
-/// session once and closes the one dialog.
+/// Checks what happens if the user presses Enter again while Studio is
+/// saving a key. Studio saves it once, answers the session once, and closes
+/// the dialog.
 #[gpui_kit::test]
 fn enter_twice_in_the_key_dialog_saves_the_key_once(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
@@ -734,14 +744,13 @@ fn enter_twice_in_the_key_dialog_saves_the_key_once(cx: &mut TestAppContext) {
         &*backend,
     ));
     let mut answer = cx.update(|cx| session.update(cx, |session, cx| session.ask(need, cx)));
-    // Saving with nothing typed puts the keyboard in the key's field.
+    // Trying to save an empty key focuses the key field.
     act(cx, window, |window, cx| {
         window.click("credentials-save", cx)
     });
     act(cx, window, |window, cx| {
         window.input("sk-ant-test-0123456789", cx)
     });
-    // Both presses come before the save does.
     act(cx, window, |window, cx| {
         window.press("enter", cx);
         window.press("enter", cx);
@@ -799,7 +808,6 @@ fn closing_a_sample_session_shows_a_new_one(cx: &mut TestAppContext) {
         window.dispatch_action(Box::new(crate::menus::CloseSession), cx)
     });
     assert_eq!(open_title(&workspace, cx), None);
-    // And it can open again.
     open_row(window, &workspace, "Split the engine out of main.rs", cx);
     assert!(open_title(&workspace, cx).is_some());
 }
@@ -814,13 +822,14 @@ fn an_arko_command_from_the_palette_waits_in_the_composer(cx: &mut TestAppContex
             })
         });
     };
-    // A command with arguments waits for them, its words offered.
+    // The composer waits for arguments and offers completions.
     run("/outside", cx);
     assert_eq!(composer_text(&workspace, cx), "/outside ");
     act(cx, window, |window, _| {
         assert!(window.try_find("slash-menu").is_some())
     });
-    // Without a session, one without arguments waits for the first message.
+    // Without a session, even a command that takes no arguments waits for
+    // the first message.
     run("/cost", cx);
     assert_eq!(composer_text(&workspace, cx), "/cost");
 }
@@ -844,10 +853,10 @@ fn a_pasted_image_waits_as_a_tile_until_sent_or_removed(cx: &mut TestAppContext)
     assert_eq!(composer_text(&workspace, cx), "", "no text pasted");
     act(cx, window, |window, _| {
         assert!(window.try_find("composer-images").is_some());
-        // With an image, there's something to send.
+        // An image alone enables Send.
         assert!(window.try_find("send").is_some());
     });
-    // Its remove control shows on hover.
+    // The remove button appears on hover.
     let tile: gpui_kit::ElementId = ("image", 0usize).into();
     let remove = gpui_kit::ElementId::from((tile, "remove"));
     act(cx, window, |window, cx| {
@@ -871,7 +880,7 @@ fn a_pasted_image_waits_as_a_tile_until_sent_or_removed(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn an_image_the_model_cant_take_is_refused_before_sending(cx: &mut TestAppContext) {
-    // A 1×1 GIF, which Gemini doesn't take.
+    // Gemini doesn't accept this 1×1 GIF.
     const GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
     let (_, window, workspace) = start(cx);
     let view = cx.read(|cx| workspace.read(cx).session_view().clone());
@@ -898,11 +907,11 @@ fn an_image_the_model_cant_take_is_refused_before_sending(cx: &mut TestAppContex
     );
     act(cx, window, |window, cx| window.input("What is this?", cx));
     act(cx, window, |window, cx| window.press("enter", cx));
-    // Nothing went: the text and the image stay for the user to change.
+    // The composer keeps the unsent text and image for editing.
     assert_eq!(open_title(&workspace, cx), None);
     assert_eq!(composer_text(&workspace, cx), "What is this?");
     assert_eq!(cx.read(|cx| composer.read(cx).images().len()), 1);
-    // A model that takes it clears the warning.
+    // Switching to a model that accepts GIFs clears the warning.
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.set_draft_model("claude-opus-5-5".into(), None, cx)
@@ -940,7 +949,7 @@ fn at_mentions_a_file_of_the_agents_folder_as_a_token(cx: &mut TestAppContext) {
     cx.update(|cx| view.update(cx, |view, cx| view.set_draft_folder(root.clone(), cx)));
     let composer = cx.read(|cx| view.read(cx).composer().clone());
     act(cx, window, |window, cx| window.input("Look at @par", cx));
-    // The folder is listed off the UI thread, then the menu offers it.
+    // The menu offers files once the background directory scan finishes.
     crate::testing::wait_until(cx, "the files", |cx| {
         cx.read(|cx| composer.read(cx).menu().is_some())
     });
@@ -951,7 +960,7 @@ fn at_mentions_a_file_of_the_agents_folder_as_a_token(cx: &mut TestAppContext) {
     assert_eq!(kind, crate::composer::MenuKind::Mention);
     assert_eq!(first, "src/parse.rs");
     act(cx, window, |window, cx| window.press("enter", cx));
-    // A token showing the file's name, which sends as its path.
+    // The token shows the file name and expands to its path when sent.
     let (tokens, text) = cx.read(|cx| {
         let composer = composer.read(cx);
         (
@@ -961,7 +970,7 @@ fn at_mentions_a_file_of_the_agents_folder_as_a_token(cx: &mut TestAppContext) {
     });
     assert_eq!(tokens, 1);
     assert_eq!(text, "Look at src/parse.rs ");
-    // A chat mentions nothing.
+    // Chat mode doesn't offer file mentions.
     cx.update(|cx| {
         view.update(cx, |view, cx| {
             view.set_draft_mode(crate::backend::Mode::Chat, cx)
@@ -972,9 +981,9 @@ fn at_mentions_a_file_of_the_agents_folder_as_a_token(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| composer.read(cx).menu().is_none()));
 }
 
-/// Enter or Tab pressed right after a quick change, before the background
-/// ranking of the new words came, chooses among the files for what is
-/// typed now, never the earlier words' file still on screen.
+/// Checks that Enter and Tab use the current query when the user types
+/// faster than the background search. The previous result may still be
+/// visible but neither key should select it.
 #[gpui_kit::test]
 fn a_fast_enter_or_tab_chooses_the_file_for_what_is_typed_now(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
@@ -1008,8 +1017,8 @@ fn a_fast_enter_or_tab_chooses_the_file_for_what_is_typed_now(cx: &mut TestAppCo
     for key in ["enter", "tab"] {
         act(cx, window, |window, cx| window.input("See @ma", cx));
         crate::testing::wait_until(cx, "the first query", |cx| first(cx).is_some());
-        // A quick change, then the key, before anything runs in the
-        // background: the earlier words' list is still on screen.
+        // Press the key before the background search replaces the previous
+        // results.
         cx.update_window(window, |_, window, cx| {
             window.press("backspace", cx);
             window.press("backspace", cx);
@@ -1029,9 +1038,9 @@ fn a_fast_enter_or_tab_chooses_the_file_for_what_is_typed_now(cx: &mut TestAppCo
     }
 }
 
-/// The files for an @-mention are ranked off the UI thread: until the new
-/// ranking comes, the list of what was typed before stays, and the latest
-/// words' files are the ones that show.
+/// Checks that Studio ranks files for an @-mention off the UI thread. The
+/// previous results stay visible until the ranking for the latest query
+/// arrives.
 #[gpui_kit::test]
 fn an_at_mentions_files_are_ranked_off_the_ui_thread_latest_first(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
@@ -1057,7 +1066,7 @@ fn an_at_mentions_files_are_ranked_off_the_ui_thread_latest_first(cx: &mut TestA
         })
     };
     assert_eq!(first(cx), Some(("src/main.rs".to_string(), 4..7)));
-    // Two quick changes, nothing run in the background yet: the list stays.
+    // Make two changes before the background task runs.
     cx.update_window(window, |_, window, cx| {
         window.press("backspace", cx);
         window.press("backspace", cx);
@@ -1069,9 +1078,10 @@ fn an_at_mentions_files_are_ranked_off_the_ui_thread_latest_first(cx: &mut TestA
     assert_eq!(first(cx), Some(("src/parse.rs".to_string(), 4..7)));
 }
 
-/// An ordinary word after an "@" can hold a file's letters here and there
-/// ("@here" in heart-pulse.svg): Enter and Shift+Enter keep their usual
-/// meaning then, and Tab or a move in the list takes the file.
+/// Checks that a weak match such as `@here` for `heart-pulse.svg` leaves
+/// Enter and Shift+Enter available for sending and inserting a line break.
+/// Tab accepts the file. Enter also accepts it after the user moves within
+/// the list.
 #[gpui_kit::test]
 fn a_weak_file_match_leaves_enter_to_send(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
@@ -1104,15 +1114,12 @@ fn a_weak_file_match_leaves_enter_to_send(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.input("Ping @here", cx));
     crate::testing::wait_until(cx, "the files", |cx| menu(cx).is_some());
     assert_eq!(menu(cx), Some(("icons/heart-pulse.svg".to_string(), false)));
-    // Shift+Enter breaks the line, as without the list.
     act(cx, window, |window, cx| window.press("shift-enter", cx));
     assert_eq!(composer_text(&workspace, cx), "Ping @here\n");
     act(cx, window, |window, cx| window.press("backspace", cx));
     crate::testing::wait_until(cx, "the files", |cx| menu(cx).is_some());
-    // Enter sends the words as typed.
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(*sent.borrow(), ["Ping @here"]);
-    // A move in the list, and Enter takes the file.
     act(cx, window, |window, cx| window.input("Look at @here", cx));
     crate::testing::wait_until(cx, "the files", |cx| menu(cx).is_some());
     act(cx, window, |window, cx| window.press("down", cx));
@@ -1125,8 +1132,8 @@ fn a_weak_file_match_leaves_enter_to_send(cx: &mut TestAppContext) {
     );
 }
 
-/// Two files of one name show their folders in the composer, and a path
-/// with spaces goes to the model in backticks.
+/// Checks that the composer shows folders to distinguish files with the same
+/// name. It sends paths containing spaces to the model in backticks.
 #[gpui_kit::test]
 fn a_mentions_token_tells_files_of_one_name_apart(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
@@ -1163,8 +1170,8 @@ fn a_mentions_token_tells_files_of_one_name_apart(cx: &mut TestAppContext) {
     assert_eq!(text, "See src/a/mod.rs and (`docs/my notes.md` ");
 }
 
-/// The first "@" lists the folder off the UI thread: the list says so
-/// meanwhile, and shows the files once they come.
+/// Checks that the first `@` starts a background directory scan. The menu
+/// shows progress until it can list the files.
 #[gpui_kit::test]
 fn the_first_at_says_the_files_are_being_listed(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
@@ -1185,7 +1192,8 @@ fn the_first_at_says_the_files_are_being_listed(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| window.input("See @", cx))
         .unwrap();
     assert_eq!(menu(cx), Some((Some("Listing files…".into()), 0)));
-    // Enter sends as typed meanwhile, and Tab chooses nothing.
+    // During the scan, Enter sends the text as typed and Tab selects
+    // nothing.
     let takes_enter = cx.read(|cx| composer.read(cx).menu().map(|menu| menu.takes_enter));
     assert_eq!(takes_enter, Some(false));
     crate::testing::wait_until(cx, "the files", |cx| {
@@ -1193,7 +1201,8 @@ fn the_first_at_says_the_files_are_being_listed(cx: &mut TestAppContext) {
     });
 }
 
-/// Branch from here also works for a session this app hasn't opened.
+/// Checks that Branch from here works even if Studio hasn't opened the
+/// session.
 #[gpui_kit::test]
 fn branch_from_here_accepts_a_closed_session(cx: &mut TestAppContext) {
     let (_, window, workspace) = start(cx);
@@ -1228,8 +1237,8 @@ fn branch_from_here_accepts_a_closed_session(cx: &mut TestAppContext) {
     );
 }
 
-/// A right-click in the composer opens the menu the kit draws in the
-/// theme, which every platform shows the same, with the field's items.
+/// Checks that right-clicking the composer opens the kit's themed menu with
+/// the text field's actions. The menu looks the same across platforms.
 #[gpui_kit::test]
 fn the_composer_menu_is_the_drawn_one(cx: &mut TestAppContext) {
     use gpui_kit::component::input::ContextMenuStyle;
@@ -1256,8 +1265,8 @@ fn the_composer_menu_is_the_drawn_one(cx: &mut TestAppContext) {
     });
 }
 
-/// The app on the sample sessions with an OpenRouter group listing Kimi
-/// K3, and OpenRouter's catalog `catalog`.
+/// Starts Studio with sample sessions, an OpenRouter group listing Kimi K3,
+/// and the supplied OpenRouter catalog.
 fn start_with_openrouter(
     cx: &mut TestAppContext,
     catalog: crate::backend::Catalog,
@@ -1292,7 +1301,7 @@ fn start_with_openrouter(
     (backend, window, workspace)
 }
 
-/// Types `text` in the model list's search.
+/// Types `text` into the model list's search field.
 fn find_model(
     workspace: &Entity<Workspace>,
     window: AnyWindowHandle,
@@ -1328,8 +1337,8 @@ fn draft_model(workspace: &Entity<Workspace>, cx: &mut TestAppContext) -> Option
     })
 }
 
-/// The gear on the OpenRouter group's heading opens Models & accounts at
-/// the OpenRouter group, with the keyboard on its first row.
+/// Checks that the gear beside the OpenRouter heading opens Models &
+/// accounts and focuses the first row of the OpenRouter group.
 #[gpui_kit::test]
 fn the_openrouter_gear_opens_its_settings(cx: &mut TestAppContext) {
     let (_, window, workspace) =
@@ -1356,8 +1365,9 @@ fn the_openrouter_gear_opens_its_settings(cx: &mut TestAppContext) {
     });
 }
 
-/// An OpenRouter row's screen-reader name and tooltip give its context and
-/// prices, and a search adds the catalog's models the group doesn't list.
+/// Checks that an OpenRouter row's tooltip and accessible name include the
+/// context window and prices. Search also finds catalog models missing from
+/// the group.
 #[gpui_kit::test]
 fn a_search_finds_openrouter_models_in_the_catalog(cx: &mut TestAppContext) {
     let (_, window, workspace) =
@@ -1388,9 +1398,9 @@ fn a_search_finds_openrouter_models_in_the_catalog(cx: &mut TestAppContext) {
     );
 }
 
-/// A search with more than five of OpenRouter's models shows five, then
-/// "See all", which opens the catalog on the search. "All OpenRouter
-/// models…" opens it too.
+/// Checks that a search with more than five OpenRouter matches shows five
+/// results and a See all option. See all opens the catalog with the search
+/// applied. All OpenRouter models… also opens the catalog.
 #[gpui_kit::test]
 fn see_all_and_all_openrouter_models_open_the_catalog(cx: &mut TestAppContext) {
     use crate::backend::{Catalog, Listed};
@@ -1425,8 +1435,7 @@ fn see_all_and_all_openrouter_models_open_the_catalog(cx: &mut TestAppContext) {
         assert!(window.has_active_dialog(cx));
         assert!(window.try_find("openrouter-browser").is_some());
     });
-    // The catalog opened on the search, all twelve found: Enter picks the
-    // first.
+    // The catalog keeps all twelve matches. Enter selects the first.
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(
         draft_model(&workspace, cx).as_deref(),
@@ -1449,8 +1458,8 @@ fn see_all_and_all_openrouter_models_open_the_catalog(cx: &mut TestAppContext) {
     );
 }
 
-/// Opening the model list fetches OpenRouter's catalog again when the one
-/// arko keeps is stale, and only then.
+/// Checks that opening the model list fetches the OpenRouter catalog only
+/// when Arko's cached copy is stale.
 #[gpui_kit::test]
 fn opening_the_model_list_refreshes_a_stale_catalog(cx: &mut TestAppContext) {
     let mut catalog = crate::backend::sample_catalog(SystemTime::now());
@@ -1471,10 +1480,10 @@ fn session_view(
     cx.read(|cx| workspace.read(cx).session_view().clone())
 }
 
-/// Without an effort chosen, the model list marks the one a new session
-/// would start with: the model's last-used effort, else Settings' effort,
-/// else xhigh or the nearest the model takes. Choosing one makes it the
-/// chosen one.
+/// Checks which effort the model list marks for a new session. An explicit
+/// choice wins. Otherwise Studio uses the model's last effort, the value in
+/// Settings, or `xhigh` in that order. Studio adjusts the result to a level
+/// the model supports.
 #[gpui_kit::test]
 fn the_effort_row_marks_the_effort_a_session_would_use(cx: &mut TestAppContext) {
     use crate::session_view::{EffortFrom, fit_effort};
@@ -1490,18 +1499,16 @@ fn the_effort_row_marks_the_effort_a_session_would_use(cx: &mut TestAppContext) 
         effort("claude-opus-5-5", cx),
         Some(("xhigh".to_string(), EffortFrom::Default))
     );
-    // A screen reader hears which effort runs, and why.
+    // The accessible name includes the selected effort and its source.
     act(cx, window, |window, _| {
         assert_eq!(window.find("effort-xhigh").label(), Some("xhigh, default"));
         assert_eq!(window.find("effort-high").label(), Some("high"));
     });
-    // Sonnet last ran at medium.
     act(cx, window, |window, cx| window.click("model-0-1", cx));
     assert_eq!(
         effort("claude-sonnet-5-5", cx),
         Some(("medium".to_string(), EffortFrom::LastUsed))
     );
-    // Settings' effort comes after the last-used one.
     cx.update(|cx| prefs::update(cx, |prefs| prefs.new_sessions.effort = Some("high".into())));
     assert_eq!(
         effort("claude-opus-5-5", cx),
@@ -1511,7 +1518,7 @@ fn the_effort_row_marks_the_effort_a_session_would_use(cx: &mut TestAppContext) 
         effort("claude-sonnet-5-5", cx),
         Some(("medium".to_string(), EffortFrom::LastUsed))
     );
-    // Clicking an effort chooses it and closes the list.
+    // Choosing an effort closes the list.
     act(cx, window, |window, cx| window.click("effort-low", cx));
     assert_eq!(
         effort("claude-sonnet-5-5", cx),
@@ -1525,7 +1532,8 @@ fn the_effort_row_marks_the_effort_a_session_would_use(cx: &mut TestAppContext) 
     act(cx, window, |window, _| {
         assert!(window.try_find("model-list").is_none());
     });
-    // An effort a model doesn't take falls to the highest it takes below.
+    // If the requested effort is unavailable, use the highest supported
+    // level below it or the first option if there is no lower level.
     let efforts = ["low", "medium", "high"].map(String::from);
     assert_eq!(fit_effort(&efforts, "xhigh").as_deref(), Some("high"));
     assert_eq!(fit_effort(&efforts, "medium").as_deref(), Some("medium"));
@@ -1533,8 +1541,9 @@ fn the_effort_row_marks_the_effort_a_session_would_use(cx: &mut TestAppContext) 
     assert_eq!(fit_effort(&gemini_pro, "medium").as_deref(), Some("low"));
 }
 
-/// A new session starts with the effort the list shows, chosen or not,
-/// and a model without efforts closes the list as it's clicked.
+/// Checks that new sessions use the effort shown in the list even without an
+/// explicit choice. Selecting a model without effort options closes the list
+/// immediately.
 #[gpui_kit::test]
 fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
     use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
@@ -1563,7 +1572,7 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
     let backend = Arc::new(backend);
     cx.update(|cx| crate::init(Startup::for_tests(backend.clone()), cx));
     let (window, workspace) = open(cx, 1300.);
-    // Esc after choosing the model keeps the effort marked for it.
+    // Esc after model selection keeps the highlighted effort.
     act(cx, window, |window, cx| window.click("mode-model", cx));
     act(cx, window, |window, cx| window.click("model-0-0", cx));
     act(cx, window, |window, cx| window.press("escape", cx));
@@ -1573,7 +1582,6 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
     assert_eq!(started.len(), 1);
     assert_eq!(started[0].model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(started[0].effort.as_deref(), Some("high"));
-    // A model that takes no effort closes the list.
     act(cx, window, |window, cx| window.press("secondary-n", cx));
     act(cx, window, |window, cx| window.click("mode-model", cx));
     act(cx, window, |window, cx| window.click("model-0-1", cx));
@@ -1583,8 +1591,9 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
     assert_eq!(draft_model(&workspace, cx).as_deref(), Some("local-model"));
 }
 
-/// A listed OpenRouter model is found by the name its row shows, which
-/// comes from OpenRouter, and isn't added a second time from the catalog.
+/// Checks that a listed OpenRouter model is searchable by the display name
+/// from OpenRouter. Matching the catalog entry as well doesn't duplicate the
+/// row.
 #[gpui_kit::test]
 fn a_listed_openrouter_model_is_found_by_its_shown_name(cx: &mut TestAppContext) {
     use crate::backend::{Catalog, Listed, ModelChoice, ModelChoices, ModelGroup};
@@ -1625,9 +1634,9 @@ fn a_listed_openrouter_model_is_found_by_its_shown_name(cx: &mut TestAppContext)
     });
 }
 
-/// The effort a model last ran at is read again as the model list opens
-/// and after a session starts, so a session run since, here or elsewhere,
-/// shows in the next new session.
+/// Checks that Studio reloads the selected model's last effort when the
+/// list opens and after starting a session. The next new session reflects
+/// changes made here or elsewhere.
 #[gpui_kit::test]
 fn the_last_used_effort_is_read_again(cx: &mut TestAppContext) {
     use crate::session_view::EffortFrom;
@@ -1638,13 +1647,13 @@ fn the_last_used_effort_is_read_again(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.click("mode-model", cx));
     assert_eq!(effort(cx), Some(("xhigh".to_string(), EffortFrom::Default)));
     act(cx, window, |window, cx| window.press("escape", cx));
-    // A session elsewhere ran Opus at low.
+    // Simulate another session using Opus at low effort.
     backend.set_last_effort("claude-opus-5-5", "low");
     act(cx, window, |window, cx| window.click("mode-model", cx));
     assert_eq!(effort(cx), Some(("low".to_string(), EffortFrom::LastUsed)));
     act(cx, window, |window, cx| window.press("escape", cx));
-    // This window starts a session, which runs Opus at high, and comes back
-    // to a new one.
+    // Start a session with Opus at high effort in this window, then open a
+    // new one.
     act(cx, window, |window, cx| window.input("Hello", cx));
     act(cx, window, |window, cx| window.press("enter", cx));
     backend.set_last_effort("claude-opus-5-5", "high");
@@ -1655,8 +1664,9 @@ fn the_last_used_effort_is_read_again(cx: &mut TestAppContext) {
     );
 }
 
-/// An open session's model list is made off the UI thread (it may run
-/// `claude`), once for its status's models, not each time it draws.
+/// Checks that Studio builds an open session's model list once per change in
+/// the reported models rather than on every redraw. It runs the lookup off
+/// the UI thread because it may invoke `claude`.
 #[gpui_kit::test]
 fn an_open_sessions_models_are_listed_once_per_status(cx: &mut TestAppContext) {
     let (backend, window, workspace) = start(cx);
@@ -1701,8 +1711,8 @@ fn an_open_sessions_models_are_listed_once_per_status(cx: &mut TestAppContext) {
     assert_eq!(backend.session_menus(), 2, "a new status lists them again");
 }
 
-/// A session whose conversation started on Opus 5.5 at high effort, with
-/// workers on Sonnet 5.5, shown in the window. (It queues what it is sent.)
+/// Shows a session that queues input. The conversation started on Opus 5.5
+/// at high effort and the workers use Sonnet 5.5.
 fn started_session(
     cx: &mut TestAppContext,
 ) -> (
@@ -1753,7 +1763,7 @@ fn started_reading() -> arko::remote::Reading {
     }
 }
 
-/// The command lines the session was sent.
+/// Returns the message text for each queued command.
 pub(crate) fn sent(
     session: &Entity<crate::live::LiveSession>,
     cx: &mut TestAppContext,
@@ -1771,7 +1781,8 @@ pub(crate) fn sent(
     })
 }
 
-/// The model list's row a screen reader hears as `spoken` first.
+/// Returns the ID of the first model row whose accessible name starts with
+/// `spoken`.
 fn model_row(
     window: AnyWindowHandle,
     spoken: &str,
@@ -1790,9 +1801,10 @@ fn model_row(
     .unwrap_or_else(|| panic!("no row for {spoken}"))
 }
 
-/// Once the conversation has started, the model list is the main agent's:
-/// another model asks, then starts a new conversation on it at the effort
-/// the dialog shows, and the conversation's own model sends nothing.
+/// Checks that the model list opens on Main agent after a conversation
+/// starts. Choosing another model asks for confirmation before starting a
+/// new conversation at the effort shown in the dialog. Choosing the current
+/// model sends nothing.
 #[gpui_kit::test]
 fn after_the_start_another_main_model_asks_then_switches(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -1806,12 +1818,11 @@ fn after_the_start_another_main_model_asks_then_switches(cx: &mut TestAppContext
     act(cx, window, |window, cx| window.click(sonnet.clone(), cx));
     act(cx, window, |window, _| {
         assert!(window.try_find("switch-model").is_some());
-        // The effort the conversation runs at, as Sonnet takes it, named
-        // with its label for a screen reader.
+        // Sonnet supports the current effort. The accessible name includes
+        // both the field label and its value.
         assert_eq!(window.find("switch-effort").label(), Some("Effort, high"));
     });
     assert!(sent(&session, cx).is_empty(), "it asks first");
-    // Another effort, from its list.
     act(cx, window, |window, cx| window.click("switch-effort", cx));
     act(cx, window, |window, cx| {
         window.within("popup-menu").click(0usize, cx)
@@ -1825,8 +1836,8 @@ fn after_the_start_another_main_model_asks_then_switches(cx: &mut TestAppContext
     assert_eq!(sent(&session, cx), ["/model claude-sonnet-5-5 low"]);
 }
 
-/// Told not to ask, another model switches at once, and an effort chosen
-/// for the conversation's model does too.
+/// Checks that disabling confirmation lets users switch models or change the
+/// current model's effort immediately.
 #[gpui_kit::test]
 fn told_not_to_ask_a_model_switches_at_once(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -1846,8 +1857,9 @@ fn told_not_to_ask_a_model_switches_at_once(cx: &mut TestAppContext) {
     );
 }
 
-/// An effort chosen for the conversation's model asks too, naming the
-/// effort, and Cancel sends nothing. "Don't ask again" counts on Switch.
+/// Checks that changing the current model's effort also asks for
+/// confirmation and names the new effort. Cancel sends nothing. “Don't ask
+/// again” takes effect only on Switch.
 #[gpui_kit::test]
 fn another_effort_after_the_start_asks_too(cx: &mut TestAppContext) {
     let (window, _, session) = started_session(cx);
@@ -1872,8 +1884,8 @@ fn another_effort_after_the_start_asks_too(cx: &mut TestAppContext) {
     assert!(!cx.read(|cx| prefs::get(cx).sessions.ask_before_switch));
 }
 
-/// After the start, the list switches to the new workers' models, whose
-/// pick changes the workers started from now on, as before.
+/// Checks that after a conversation starts, switching the list to New
+/// workers lets users change the model for future workers.
 #[gpui_kit::test]
 fn after_the_start_the_new_workers_models_are_a_click_away(cx: &mut TestAppContext) {
     let (window, _, session) = started_session(cx);
@@ -1887,14 +1899,14 @@ fn after_the_start_the_new_workers_models_are_a_click_away(cx: &mut TestAppConte
         window.click(opus.clone(), cx);
     });
     assert_eq!(sent(&session, cx), ["/model worker claude-opus-5-5"]);
-    // It opens on the main agent's again.
+    // Reopening the list returns to Main agent.
     act(cx, window, |window, cx| window.click("mode-model", cx));
     act(cx, window, |window, _| {
         assert!(window.try_find("effort-high").is_some());
     });
 }
 
-/// During a turn, the main agent's models wait for it to end.
+/// Checks that the main agent's model can't change during a turn.
 #[gpui_kit::test]
 fn the_main_agents_models_wait_for_the_turn(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -1915,9 +1927,9 @@ fn the_main_agents_models_wait_for_the_turn(cx: &mut TestAppContext) {
     assert!(sent(&session, cx).is_empty());
 }
 
-/// In a conversation `/resume` went back to on another model, the chip
-/// names that model at its own effort, not the effort of new
-/// conversations.
+/// Checks that after `/resume` restores a conversation on another model, the
+/// chip shows that model and the conversation's own effort rather than the
+/// effort for new conversations.
 #[gpui_kit::test]
 fn the_chip_names_the_conversations_model(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -1931,7 +1943,7 @@ fn the_chip_names_the_conversations_model(cx: &mut TestAppContext) {
     let view = session_view(&workspace, cx);
     let label = cx.read(|cx| view.read(cx).chip_label(cx));
     assert!(label.ends_with("Sonnet 5.5 · medium"), "{label}");
-    // Opus is another model here: it asks.
+    // Switching back to Opus requires confirmation.
     act(cx, window, |window, cx| window.click("mode-model", cx));
     let opus = model_row(window, "Opus 5.5, Anthropic API", cx);
     act(cx, window, |window, cx| window.click(opus.clone(), cx));
@@ -1940,9 +1952,9 @@ fn the_chip_names_the_conversations_model(cx: &mut TestAppContext) {
     });
 }
 
-/// While the old model writes its report for a new conversation, the
-/// session works: the button is Stop, and it sends the interrupt that
-/// skips the report.
+/// Checks that the session stays busy while the previous model writes a
+/// report for a new conversation. The composer shows Stop. Clicking it
+/// interrupts the report and skips it.
 #[gpui_kit::test]
 fn stop_skips_the_report_of_a_switch(cx: &mut TestAppContext) {
     let (window, _, session) = started_session(cx);
@@ -1965,15 +1977,15 @@ fn stop_skips_the_report_of_a_switch(cx: &mut TestAppContext) {
     )));
 }
 
-/// Back in a conversation that runs another effort than new conversations
-/// start at, the chip and the list say the conversation's own: picking it
-/// sends nothing, and picking the other asks. An effort arko doesn't know
-/// isn't shown.
+/// Checks that the chip and model list show the resumed conversation's
+/// effort even when new conversations use a different one. Selecting the
+/// same effort sends nothing. A change requires confirmation. The chip omits
+/// the effort if Arko doesn't know it.
 #[gpui_kit::test]
 fn a_conversation_gone_back_to_keeps_its_own_effort(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
-    // Conversation 1 ran at high, conversation 2 at low, and `/resume 1`
-    // went back to the first.
+    // Simulate `/resume 1` after conversation 1 used high effort and
+    // conversation 2 used low effort.
     let mut reading = started_reading();
     reading.models.main_effort = "low".into();
     session.update(cx, |session, cx| {
@@ -1998,7 +2010,6 @@ fn a_conversation_gone_back_to_keeps_its_own_effort(cx: &mut TestAppContext) {
         window.within("dialog").click("cancel", cx);
     });
     assert!(sent(&session, cx).is_empty());
-    // Without the conversation's effort, the chip names the model alone.
     reading.models.conversation_effort = String::new();
     session.update(cx, |session, cx| {
         session.set_status(reading, Default::default(), cx)
@@ -2008,8 +2019,8 @@ fn a_conversation_gone_back_to_keeps_its_own_effort(cx: &mut TestAppContext) {
     assert!(label.ends_with("Opus 5.5"), "{label}");
 }
 
-/// Opus 5.5 and Sonnet 5.5 on the Anthropic API, as an open session's
-/// models.
+/// Returns a fake backend offering Opus 5.5 and Sonnet 5.5 through the
+/// Anthropic API for an open session.
 fn two_models() -> FakeBackend {
     use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
     let choice = |name: &str, alias: &str| ModelChoice {
@@ -2031,7 +2042,7 @@ fn two_models() -> FakeBackend {
     })
 }
 
-/// Whether `id` has the keyboard.
+/// Returns whether `id` has keyboard focus.
 fn has_keyboard(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
@@ -2045,7 +2056,7 @@ fn has_keyboard(
     .unwrap()
 }
 
-/// Presses Tab until `id` has the keyboard.
+/// Presses Tab until `id` has keyboard focus.
 fn tab_to(window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) {
     for _ in 0..40 {
         if has_keyboard(window, id, cx) {
@@ -2056,9 +2067,8 @@ fn tab_to(window: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) {
     panic!("Tab never reached {id}");
 }
 
-/// Enter chooses a model in the list from the keyboard. The dialog that
-/// asks before a switch then gives the keyboard back to the model chip,
-/// whether Esc or Cancel closes it or Switch confirms it.
+/// Checks that Enter selects a model from the list. The switch dialog
+/// returns focus to the model chip after Esc, Cancel, or Switch.
 #[gpui_kit::test]
 fn the_switch_dialog_gives_the_keyboard_back_to_the_chip(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session_on(cx, two_models());
@@ -2079,7 +2089,7 @@ fn the_switch_dialog_gives_the_keyboard_back_to_the_chip(cx: &mut TestAppContext
                 button => window.within("dialog").click(button, cx),
             }
         });
-        // (Switch closes the dialog once it has faded.)
+        // Wait for the dialog to fade out after Switch.
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         act(cx, window, |window, cx| {
@@ -2088,7 +2098,7 @@ fn the_switch_dialog_gives_the_keyboard_back_to_the_chip(cx: &mut TestAppContext
         assert!(has_keyboard(window, "mode-model", cx), "after {close}");
     }
     assert_eq!(sent(&session, cx), ["/model claude-sonnet-5-5 high"]);
-    // So does another effort's.
+    // The effort dialog also returns focus to the chip.
     act(cx, window, |window, cx| window.press("enter", cx));
     tab_to(window, "effort-low", cx);
     act(cx, window, |window, cx| window.press("enter", cx));
@@ -2099,9 +2109,9 @@ fn the_switch_dialog_gives_the_keyboard_back_to_the_chip(cx: &mut TestAppContext
     assert!(has_keyboard(window, "mode-model", cx), "after an effort");
 }
 
-/// Main agent | New workers is a group of radio buttons, as Chat | Agent
-/// is. A screen reader hears which is chosen, and ←/→ choose while it has
-/// the keyboard.
+/// Checks that Main agent and New workers form a radio group like Chat and
+/// Agent. A screen reader announces the selection. When the group has focus,
+/// the left and right arrow keys change the selection.
 #[gpui_kit::test]
 fn main_agent_or_new_workers_is_a_radio_group(cx: &mut TestAppContext) {
     use gpui_kit::Role;
@@ -2139,14 +2149,14 @@ fn main_agent_or_new_workers_is_a_radio_group(cx: &mut TestAppContext) {
     });
     act(cx, window, |window, cx| window.press("left", cx));
     assert_eq!(chosen(window, cx), [true, false]);
-    // A click chooses too.
     act(cx, window, |window, cx| {
         window.click("model-for-workers", cx)
     });
     assert_eq!(chosen(window, cx), [false, true]);
 }
 
-/// The session's status while the old model writes its report for a switch.
+/// Returns the session activity while the previous model writes a report for
+/// a switch.
 fn reporting() -> arko::remote::Activity {
     arko::remote::Activity {
         working: true,
@@ -2156,8 +2166,8 @@ fn reporting() -> arko::remote::Activity {
     }
 }
 
-/// Arko refused everything the session was sent so far, for `kind`, and
-/// the window took the refusals.
+/// Replies to all pending messages with a refusal of the given `kind` and
+/// lets the window process the replies.
 fn refuse(
     session: &Entity<crate::live::LiveSession>,
     kind: arko::RefusalKind,
@@ -2176,11 +2186,12 @@ fn notifications(window: AnyWindowHandle, cx: &mut TestAppContext) -> usize {
         .unwrap()
 }
 
-/// While the old model writes its report, the strip above the composer
-/// says so and the button is Stop. A message to the main agent goes, and
-/// comes back when Arko refuses it, with nothing more said, since the strip
-/// says why. A command and a message to a worker go. Once the report is
-/// done, the strip goes.
+/// Checks how Studio handles messages while the previous model writes its
+/// report. The strip above the composer explains the delay and the button
+/// changes to Stop. Studio sends messages to the main agent but restores
+/// them without another notification when Arko refuses them. Commands and
+/// messages to workers still go through. The strip disappears when the
+/// report is ready.
 #[gpui_kit::test]
 fn a_message_arko_refuses_while_the_report_is_written_comes_back(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -2209,14 +2220,12 @@ fn a_message_arko_refuses_while_the_report_is_written_comes_back(cx: &mut TestAp
         assert!(window.try_find("send").is_none());
         assert_eq!(window.find("stop").label(), Some("Stop"));
     });
-    // A command goes.
     let composer = cx.read(|cx| view.read(cx).composer().clone());
     act(cx, window, |window, cx| {
         composer.update(cx, |composer, cx| composer.set_text("/cost", window, cx))
     });
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(sent(&session, cx), ["/cost"]);
-    // So does a message to a worker.
     act(cx, window, |window, cx| {
         view.update(cx, |view, cx| {
             view.set_target(Some("r1".into()), window, cx)
@@ -2225,7 +2234,6 @@ fn a_message_arko_refuses_while_the_report_is_written_comes_back(cx: &mut TestAp
     act(cx, window, |window, cx| window.input("Use tabs.", cx));
     act(cx, window, |window, cx| window.press("enter", cx));
     assert_eq!(sent(&session, cx), ["/cost", "/message r1 Use tabs."]);
-    // The report done, the strip goes.
     session.update(cx, |session, cx| {
         session.set_status(started_reading(), Default::default(), cx)
     });
@@ -2235,9 +2243,9 @@ fn a_message_arko_refuses_while_the_report_is_written_comes_back(cx: &mut TestAp
     });
 }
 
-/// A message Arko refused comes back to whom it went, though the composer
-/// was set to write to a worker meanwhile, so Enter sends it to Arko again.
-/// The window says why.
+/// Checks that a refused message to Arko returns to the composer with Arko
+/// as the recipient even if the user selected a worker in the meantime.
+/// Studio explains the refusal and Enter retries the message to Arko.
 #[gpui_kit::test]
 fn a_message_arko_refused_comes_back_to_arko(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -2266,9 +2274,10 @@ fn a_message_arko_refused_comes_back_to_arko(cx: &mut TestAppContext) {
     assert_eq!(sent(&session, cx), ["Carry on."]);
 }
 
-/// A message Arko refused comes back to the composer whole, or after what
-/// was typed since, and one Arko accepted doesn't. A message of an image
-/// alone comes back with its image.
+/// Checks that the composer restores a refused message in full. If the user
+/// has typed more, it appends the refused message after the new text. Even a
+/// message containing only an image comes back intact. Accepted messages
+/// stay sent.
 #[gpui_kit::test]
 fn a_message_arko_refused_comes_back_whole(cx: &mut TestAppContext) {
     let (window, workspace, session) = started_session(cx);
@@ -2293,20 +2302,17 @@ fn a_message_arko_refused_comes_back_whole(cx: &mut TestAppContext) {
     };
     refused(cx);
     assert_eq!(composer_text(&workspace, cx), "Carry on\nwith the tests.");
-    // Accepted, it stays sent.
     act(cx, window, |window, cx| window.press("enter", cx));
     session.update(cx, |session, _| {
         session.answer_sends(|_| arko::Verdict::accepted(arko::remote::Delivery::Turn, None))
     });
     act(cx, window, |_, _| {});
     assert_eq!(composer_text(&workspace, cx), "");
-    // After what was typed since.
     act(cx, window, |window, cx| window.input("Carry on.", cx));
     act(cx, window, |window, cx| window.press("enter", cx));
     act(cx, window, |window, cx| window.input("Wait.", cx));
     refused(cx);
     assert_eq!(composer_text(&workspace, cx), "Wait.\n\nCarry on.");
-    // A message of an image alone comes back with its image.
     let composer = cx.read(|cx| view.read(cx).composer().clone());
     act(cx, window, |window, cx| {
         composer.update(cx, |composer, cx| {

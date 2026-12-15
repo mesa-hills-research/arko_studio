@@ -1,7 +1,7 @@
-//! What a frame costs at the end of a long conversation, by what draws it:
-//! the spinner alone, the second's tick of the running times, and text
-//! streaming in. The window's root draws in each frame and holds the
-//! transcript cached, as the session view does.
+//! Measures frame costs at the end of a long conversation for the spinner
+//! alone, a one-second update to elapsed times, and incoming text. The window
+//! root draws every frame and caches the transcript as the session view
+//! does.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use super::tests::{call, result, say, settle, start, think};
 use super::{AgentFilter, TranscriptView};
 use crate::prefs::{self, TranscriptView as View};
 
-/// The window's root: drawn in every frame, with the transcript cached in it.
+/// The window root. It draws every frame and caches the transcript.
 struct Host {
     transcript: Entity<TranscriptView>,
     renders: Rc<Cell<usize>>,
@@ -74,9 +74,9 @@ fn code_output(lines: usize) -> String {
         .collect()
 }
 
-/// `turns` turns of a long conversation: the user's message, thinking,
-/// `calls` reads with their output, text, a long Markdown reply, the footer.
-/// A worker ran in some of them, with calls of its own.
+/// Builds a conversation of `turns` turns. Each includes a user message,
+/// thinking, `calls` reads with output, text, a long Markdown reply, and a
+/// footer. Some turns include a worker with its own calls.
 pub(crate) fn long_conversation(feed: &Feed, turns: usize, calls: usize) {
     let output = code_output(60);
     let thinking = "Let me look at how the parser is put together before changing it. ".repeat(12);
@@ -190,8 +190,8 @@ fn motion_on(cx: &mut TestAppContext, view: View) {
     });
 }
 
-/// Draws until every entry is ready to show and the list has settled: the
-/// scrollbar that showed as the rows came has faded again.
+/// Draws until every entry is ready, the list settles, and the scrollbar that
+/// appeared as rows arrived fades away.
 fn ready(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<TranscriptView>) {
     for _ in 0..200 {
         settle(cx, window);
@@ -229,8 +229,8 @@ fn scenarios(
     frames(cx, window, view, 180, |_| {}).report("a command runs");
     eprintln!("  the root drew {} times", host.get() - host_before);
     result(feed, "main", build, "shell", "exit code 0, 3.0 s");
-    // The agent waits for a worker, whose text streams in its own
-    // transcript.
+    // The agent waits for a worker while the worker's text streams in a
+    // separate transcript.
     feed.worker("r99", "Fix the parser", WorkerChange::Started);
     let wait = call(feed, "main", "wait_for_agents", &[]);
     ready(cx, window, view);
@@ -255,7 +255,7 @@ fn scenarios(
     ready(cx, window, view);
     let chunk = "Some more of the answer, which streams in a few words at a time. ";
     frames(cx, window, view, 120, |_| say(feed, "main", chunk)).report("text streams");
-    // Working…: the agent waits on the model.
+    // The agent waits for the model with "Working…" visible.
     feed.reply("Done.");
     feed.turn_ended("3 s · $0.01", None);
     feed.user("Go on.", Source::App, Delivery::Turn);
@@ -280,8 +280,8 @@ fn view_from_env() -> View {
     }
 }
 
-/// Frame costs at the end of conversations of a few lengths, for each kind
-/// of frame: ignored by default.
+/// Measures the cost of each frame type at the end of conversations of
+/// several lengths. Ignored by default.
 ///
 /// ```sh
 /// cargo test --lib frame_costs -- --ignored --nocapture --test-threads 1
@@ -304,10 +304,10 @@ fn frame_costs(cx: &mut TestAppContext) {
     }
 }
 
-/// Frame costs at the end of a copy of a saved session: its main agent's
-/// conversation (`main-agent.json`, the agent's record in the session's
-/// `run/agents`) and its workers' calls (`events.jsonl`), in the folder
-/// `SESSION`. Ignored by default.
+/// Measures frame costs at the end of a saved session copied to `SESSION`.
+/// The directory contains the main agent's conversation in `main-agent.json`
+/// (from `run/agents` in the session) and worker calls in `events.jsonl`.
+/// Ignored by default.
 ///
 /// ```sh
 /// SESSION=/path/to/copy cargo test --lib frame_costs_of_a_saved_session -- --ignored --nocapture --test-threads 1
@@ -335,7 +335,7 @@ fn frame_costs_of_a_saved_session(cx: &mut TestAppContext) {
     for chunk in messages.chunks(500) {
         feed.restore(arko::remote::history(chunk, true, &images));
     }
-    // The workers' calls, which the main transcript keeps.
+    // The main transcript retains worker calls.
     let mut labels: HashMap<String, String> = HashMap::new();
     let events = std::fs::File::open(folder.join("events.jsonl")).unwrap();
     let mut calls = 0;
@@ -375,10 +375,10 @@ fn frame_costs_of_a_saved_session(cx: &mut TestAppContext) {
     scenarios(cx, window, &view, &host, &feed);
 }
 
-/// While the agent waits for a worker, the worker's text streams in the
-/// feed. The main transcript keeps none of it, so it doesn't draw for it:
-/// it draws for the second's tick of the running times only, while the
-/// spinner asks for every frame.
+/// Checks that a worker's streaming text doesn't redraw the main transcript
+/// while the agent waits for the worker. The main transcript omits that
+/// text. It redraws only for one-second updates to elapsed times even though
+/// the spinner requests every frame.
 #[gpui_kit::test]
 fn a_workers_text_doesnt_draw_the_main_transcript(cx: &mut TestAppContext) {
     start(cx);
@@ -419,10 +419,11 @@ fn a_workers_text_doesnt_draw_the_main_transcript(cx: &mut TestAppContext) {
     assert_eq!(text.as_deref(), Some("a few words ".repeat(120).as_str()));
 }
 
-/// Every running indicator the view shows turns: the workers' cards and the
-/// call the agent waits in. They turn as they paint, so the window asks for
-/// every frame of the display and draws the transcript only for the
-/// second's tick of the running times, however many turn.
+/// Checks that every running indicator turns on worker cards and on the call
+/// the agent is waiting for. The indicators rotate during paint. The window
+/// requests every display frame but redraws the transcript only for
+/// one-second updates to elapsed times regardless of the number of
+/// indicators.
 #[gpui_kit::test]
 fn every_running_indicator_turns_without_drawing_the_transcript(cx: &mut TestAppContext) {
     use super::model::RowKey;
@@ -471,9 +472,9 @@ fn every_running_indicator_turns_without_drawing_the_transcript(cx: &mut TestApp
     );
 }
 
-/// A frame that applies an update draws the transcript once. The worker's
-/// calls are in the main transcript, which Quiet doesn't show, and each
-/// comes with a frame of its own.
+/// Checks that a frame applying an update draws the transcript once. The
+/// main transcript keeps worker calls even though Quiet hides them. Each
+/// call arrives in its own frame.
 #[gpui_kit::test]
 fn an_update_draws_the_transcript_once(cx: &mut TestAppContext) {
     start(cx);

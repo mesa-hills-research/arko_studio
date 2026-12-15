@@ -1,8 +1,7 @@
-//! The look of GPUI Kit's segmented tabs, for a segmented control Studio
-//! draws itself because the kit's tabs can't carry its roles and keys.
-//!
-//! shortcut: this mirrors the kit's private segmented-tab rule, so use the
-//! kit's own helpers if it exposes them.
+//! Studio draws its own segmented control because GPUI Kit's tabs can't
+//! provide the required roles and keys. These styles match the kit's
+//! private segmented tab rules. Use the kit's helpers if they become
+//! public.
 
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _, Theme, concentric_radius, contrast_ratio, v_flex,
@@ -16,35 +15,36 @@ const SEGMENT_FILL_MIN_CONTRAST: f32 = 1.15;
 /// The least contrast of the chosen segment's outline with its fill and with
 /// the track, on a dark theme.
 const SEGMENT_OUTLINE_MIN_CONTRAST: f32 = 1.4;
-/// The same on a light theme, where the outline alone sets the chosen
-/// segment apart.
+/// Minimum outline contrast on light themes. Only the outline
+/// distinguishes the selected segment.
 const SEGMENT_OUTLINE_LIGHT_MIN_CONTRAST: f32 = 2.;
 /// The least contrast of the track's outline with the window, on a light
 /// theme.
 const TRACK_OUTLINE_LIGHT_MIN_CONTRAST: f32 = 1.4;
-/// The same on a dark theme, where a faint line on a dark window is harder
-/// to see.
+/// Minimum track outline contrast on dark themes. A faint line is harder
+/// to see against a dark window.
 const TRACK_OUTLINE_DARK_MIN_CONTRAST: f32 = 1.6;
 /// The most contrast of the track's outline with the window.
 const TRACK_OUTLINE_MAX_CONTRAST: f32 = 2.;
 
-/// The track behind the segments, as an opaque color. It's the window
-/// background unless the theme sets `tab_bar.segmented.background`.
+/// Returns the opaque track color. Uses the window background unless the
+/// theme sets `tab_bar.segmented.background`.
 fn track(theme: &Theme) -> Hsla {
     theme.background.blend(theme.tab_bar_segmented)
 }
 
-/// The fill and the outline of the chosen segment.
+/// Returns the selected segment's fill and outline.
 ///
-/// On a light theme the fill is the window background, where the label is
-/// darkest, and the outline marks the choice. It's the foreground at 30%
-/// opacity, stronger where needed to stand 2:1 from both the fill and the
+/// On light themes the window background gives the darkest label. The
+/// outline marks the selection. It uses the foreground color at 30%
+/// opacity or more if needed for 2:1 contrast against both fill and
 /// track.
 ///
-/// On a dark theme the fill is `secondary`. Where that sits too close to the
-/// track, it's the foreground at 10% opacity, stronger where needed to stand
-/// out from the track. The outline is the foreground at 25% opacity, stronger
-/// where needed to stand 1.4:1 from both the fill and the track.
+/// On dark themes the fill uses `secondary`. If the contrast with the
+/// track is too low, the fill uses the foreground color starting at 10%
+/// opacity and increases it as needed. The outline starts at 25%
+/// foreground opacity and increases as needed for 1.4:1 contrast against
+/// both fill and track.
 fn selection(theme: &Theme) -> (Hsla, Hsla) {
     let track = track(theme);
     let dark = theme.is_dark();
@@ -110,12 +110,12 @@ fn track_outline(theme: &Theme) -> Hsla {
     theme.border.opacity(alpha)
 }
 
-/// The gap between the track's outer edge and each segment's edge, on every
-/// side, where the kit's default segmented tabs have it.
+/// The gap on all sides between the track's outer edge and each segment.
+/// Matches the kit's default segmented tabs.
 pub(crate) const SEGMENT_INSET: Pixels = px(4.);
 
-/// The track, outlined, 32 px tall around its segments like the kit's default
-/// segmented tabs.
+/// Styles the outlined track around the segments. It is 32 px tall like
+/// the kit's default segmented tabs.
 pub(crate) fn track_style<E: Styled>(track: E, cx: &App) -> E {
     let theme = cx.theme();
     // The padding and the 1 px border make up the inset.
@@ -128,9 +128,9 @@ pub(crate) fn track_style<E: Styled>(track: E, cx: &App) -> E {
         .bg(theme.tokens.tab_bar_segmented)
 }
 
-/// A segment, filled and outlined when `chosen`. Other
-/// segments use muted text that brightens on hover, unless `disabled`. A
-/// disabled choice keeps its fill with a fainter outline.
+/// Fills and outlines a `chosen` segment. A disabled selection keeps the
+/// fill and has a fainter outline. Other segments use muted text that
+/// brightens on hover unless `disabled`.
 pub(crate) fn segment_style<E: Styled + InteractiveElement + FluentBuilder>(
     segment: E,
     chosen: bool,
@@ -175,9 +175,10 @@ pub(crate) fn segment_style<E: Styled + InteractiveElement + FluentBuilder>(
         })
 }
 
-/// A segment's label, as wide as its medium weight. The chosen segment's
-/// label is medium weight, and a hidden medium copy holds every segment at
-/// that width, so a new choice never moves the other segments.
+/// Sizes a segment label to its medium-weight width. The chosen label
+/// uses medium weight. A hidden copy in that weight reserves the same
+/// width for each label so changing the selection doesn't move other
+/// segments.
 pub(crate) fn segment_label(label: impl Into<SharedString>) -> Div {
     let label = label.into();
     v_flex()
@@ -188,8 +189,6 @@ pub(crate) fn segment_label(label: impl Into<SharedString>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{
         SEGMENT_FILL_MIN_CONTRAST, SEGMENT_OUTLINE_LIGHT_MIN_CONTRAST,
         SEGMENT_OUTLINE_MIN_CONTRAST, TRACK_OUTLINE_DARK_MIN_CONTRAST,
@@ -199,9 +198,10 @@ mod tests {
     use gpui_kit::component::Theme;
     use std::rc::Rc;
 
-    /// In every bundled theme, the track's outline shows without framing the
-    /// control heavily, the chosen segment's outline stands out (and on a dark
-    /// theme its fill), and both labels are legible.
+    /// Check contrast in every bundled theme. Keep the track outline
+    /// visible but light and make the selected outline stand out. The
+    /// fill should also stand out on dark themes. Both labels must remain
+    /// legible.
     #[test]
     fn segments_keep_their_contrast_in_every_bundled_theme() {
         let configs = crate::appearance::parse_bundled();
@@ -234,8 +234,8 @@ mod tests {
                 ),
                 (
                     "fill",
-                    // (On a light theme the fill is the window, which the
-                    // outline sets apart.)
+                    // In a light theme the outline separates the fill from the
+                    // matching window color.
                     if dark {
                         contrast_ratio(fill, track)
                     } else {

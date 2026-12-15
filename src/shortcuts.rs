@@ -1,6 +1,6 @@
-//! The keyboard shortcuts sheet (Mod+/, Help › Keyboard shortcuts): every
-//! key chord of the app by group, searchable, in a dialog. It's made from the
-//! command table the key bindings come from, so it lists exactly what works.
+//! The keyboard shortcuts sheet (Mod+/, Help › Keyboard shortcuts) lists
+//! every chord by group in a searchable dialog. It uses the same command
+//! table as the key bindings so the two stay in sync.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,18 +15,18 @@ use gpui_kit::*;
 
 use crate::commands::{Group, commands};
 
-/// A row of the sheet: a command and its chords.
+/// A command and its key chords on the shortcuts sheet.
 pub struct Shortcut {
     pub group: Group,
     pub name: &'static str,
-    /// The action's name, as GPUI knows it ("app::NewSession").
+    /// The GPUI action name (for example, "app::NewSession").
     pub action: &'static str,
     pub keys: Vec<Keystroke>,
 }
 
 impl Shortcut {
-    /// Whether the row matches what the user typed: its name, its group or
-    /// its keys as the keycaps show them.
+    /// Matches the query against the row name, group, or keys as shown on
+    /// the keycaps.
     fn matches(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
         query.is_empty()
@@ -39,7 +39,7 @@ impl Shortcut {
     }
 }
 
-/// Every command with a key chord, in the table's order.
+/// Lists commands with key chords in command table order.
 pub fn shortcuts() -> Vec<Shortcut> {
     commands()
         .into_iter()
@@ -53,7 +53,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         .collect()
 }
 
-/// The sheet's content: a search field over the grouped rows.
+/// A search field above the grouped shortcut rows.
 pub struct ShortcutsView {
     filter: Entity<InputState>,
     shortcuts: Vec<Shortcut>,
@@ -187,8 +187,6 @@ impl Render for ShortcutsView {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::shortcuts;
 
     #[test]

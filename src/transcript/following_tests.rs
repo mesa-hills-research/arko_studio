@@ -1,12 +1,18 @@
-//! The rows of the table of inputs against the reader's states (DESIGN.md
-//! section 9) in Studio's window, at pixel ratios 1, 1.25, 1.5 and 2, with
-//! moves in device pixels. Following leaves blank below a shorter end and
-//! moves no line down, a scroll up that moves a line reads, a scroll down
-//! that leaves the end in sight follows, End, Esc, the marker and sending
-//! follow again, a press holds the view, a fold keeps the clicked line on its
-//! device pixel row, what opens and closes puts every line back, another
-//! view keeps the reader's block, and the marker counts the lines below the
-//! bottom edge the reader hasn't seen.
+//! Tests the input and reader states in the table in DESIGN.md section 9.
+//! Studio runs each case at pixel ratios 1, 1.25, 1.5, and 2 and measures
+//! movement in device pixels.
+//!
+//! While following, the lines move down to keep a shorter transcript at the
+//! bottom edge if rows are hidden above. When reading in place, the lines
+//! stay still and blank space appears below the end. Scrolling up far enough
+//! to move a line stops following. Scrolling down with the end visible
+//! resumes it. End, Esc, clicking the marker, and sending a message also
+//! resume following.
+//!
+//! A press holds the view. Toggling a fold while reading keeps the clicked
+//! line on its device pixel row. Opening and closing a control restores all
+//! line positions. Switching views preserves the reader's block. The marker
+//! counts unseen lines below the bottom edge.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -20,13 +26,13 @@ use crate::transcript::list::{Cap, Fold, Marker};
 const SIZE: (f32, f32) = (900., 640.);
 
 thread_local! {
-    /// Whether each frame drawn is checked as the reader at random checks
-    /// it, and what the reader did up to it.
+    /// Whether to run the random reader's checks on each frame. `FRAME`
+    /// records the reader's actions leading up to it.
     static CHECKED: Cell<bool> = const { Cell::new(false) };
     static FRAME: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// Each tracked line of the last frame, by its id, with its device row.
+/// Maps each tracked line ID in the last frame to its device pixel row.
 fn rows(run: &Run) -> HashMap<String, i32> {
     let last = run.last.as_ref().expect("a frame was drawn");
     ids(&last.lines)
@@ -66,10 +72,10 @@ impl Run<'_> {
         }
     }
 
-    /// Checks the frame just drawn as the reader at random does: a follower
-    /// that nothing holds or caps has the end on the bottom edge, or all of
-    /// the transcript on the screen, with no marker, and a cap stands only
-    /// on a fold that's open, with the end off the screen.
+    /// Checks each frame during randomized input. While following without a
+    /// hold or cap, either the end is at the bottom edge or the whole
+    /// transcript fits on screen. Neither case shows a marker. A cap
+    /// requires an open fold and an off-screen end.
     fn check_frame(&mut self) {
         let at = FRAME.with(|frame| frame.borrow().clone());
         if self.held() {
@@ -231,9 +237,9 @@ impl Run<'_> {
         )
     }
 
-    /// Blank below the end in sight of a reader, who read with the end a
-    /// device pixel below the bottom edge as "Working…" showed there, and
-    /// the end then got shorter as it went.
+    /// Creates space below the end while reading. The end starts one device
+    /// pixel below the bottom edge with "Working…" visible. Removing that
+    /// line shortens the transcript.
     fn blank_while_reading(&mut self) {
         self.working_shows();
         self.wheel_device(1.);
@@ -250,8 +256,8 @@ impl Run<'_> {
         }
     }
 
-    /// A command at the end with `lines` lines of output, its item and the
-    /// id of its line's toggle.
+    /// Adds a command at the end with `lines` lines of output. Returns its
+    /// item and the ID of its toggle.
     fn command(&mut self, lines: usize) -> (u64, ElementId) {
         let command = format!("cargo test {}", self.words(1));
         let id = call(&self.feed, "main", "shell", &[("command", command.into())]);
@@ -329,12 +335,13 @@ fn each_scale(test: impl Fn(f32)) {
     }
 }
 
-/// Following, the end stays on the bottom edge: when "Working…" goes and
-/// the end gets shorter, every line comes down by the space it lost, and no
-/// blank shows below the end while rows are hidden above. Reading with the
-/// end in sight, the lines stay and blank opens below the end, and a scroll
-/// down follows and brings the end down to the bottom edge, every line with
-/// it.
+/// Checks that the end stays at the bottom edge while following. When
+/// "Working…" disappears, every line moves down by the space it occupied.
+/// There's no blank space below the end while rows are hidden above.
+///
+/// When reading in place with the end visible, the lines stay still and
+/// blank space opens below the end. Scrolling down resumes following and
+/// moves all the lines down to align the end with the bottom edge.
 #[test]
 fn a_followers_end_stays_on_the_bottom_edge_as_it_gets_shorter() {
     each_scale(|scale| {
@@ -372,10 +379,10 @@ fn a_followers_end_stays_on_the_bottom_edge_as_it_gets_shorter() {
     });
 }
 
-/// Rule 5 and row 1: a scroll up of a device pixel reads, output then goes
-/// below the lines, and the marker counts the lines that came below the
-/// bottom edge, rounded up (rule 8, PX9). Rows 4 and 6: End and the marker
-/// follow again with the end on the bottom edge.
+/// Checks that scrolling up one device pixel stops following (rule 5, row
+/// 1). New output appears below the existing lines. The marker counts new
+/// lines below the bottom edge and rounds up (rule 8, PX9). End and the
+/// marker resume following at the bottom edge (rows 4 and 6).
 #[test]
 fn a_scroll_up_reads_and_the_marker_counts_only_lines_below() {
     each_scale(|scale| {
@@ -441,8 +448,8 @@ fn a_fold_a_reader_closes_leaves_no_blank_below_the_end() {
     });
 }
 
-/// Row 4 and 5: Esc follows, and brings the end down to the bottom edge
-/// from where blank showed below it.
+/// Checks that Esc resumes following and closes the blank space below the
+/// end by bringing it down to the bottom edge (rows 4 and 5).
 #[test]
 fn esc_follows_from_where_the_end_shows() {
     each_scale(|scale| {
@@ -476,12 +483,11 @@ enum Pressed {
     Long,
 }
 
-/// Rows 10 and 13: a press holds the view, output goes below the held
-/// lines, and a plain click by a follower goes to the end at its release.
-/// Row 14: a press that makes a selection reads, so the selection stays
-/// where it is as output comes. That is a drag, even one of a few pixels
-/// over one glyph, a double or triple click, a Shift-click and a long
-/// press.
+/// Checks that a press holds the view as output arrives below it. A plain
+/// click while following returns to the end on release (rows 10 and 13). A
+/// press that selects text stops following so the selection stays in place
+/// as output arrives (row 14). This includes drags of even a few pixels over
+/// one glyph, double and triple clicks, Shift-clicks, and long presses.
 #[test]
 fn a_press_holds_the_view_and_a_plain_click_catches_up() {
     each_scale(|scale| {
@@ -519,8 +525,8 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
                     run.press(at, false, 1);
                     run.shift_press(to, true);
                 }
-                // (The kit takes a touch held this long for a long press,
-                // which holds the view from there.)
+                // After this delay the kit recognizes a long press and holds
+                // the view.
                 Pressed::Long => {
                     run.touch(at, TouchPhase::Started);
                     run.wait(800);
@@ -578,9 +584,9 @@ fn a_press_holds_the_view_and_a_plain_click_catches_up() {
     });
 }
 
-/// A touch the platform cancels before it's a tap, a pan or a long press
-/// never says it ended, so it never holds the view, and the follower goes
-/// on following.
+/// Checks that cancelling a touch before it becomes a tap, pan, or long
+/// press leaves following active. The platform sends no end event for this
+/// touch, so it must not start a hold.
 #[test]
 fn a_touch_cancelled_before_its_gesture_holds_nothing() {
     let mut meter = Meter::default();
@@ -644,11 +650,11 @@ fn a_drag_that_selects_the_same_word_again_reads() {
     assert!(!run.following(), "{second:?}");
 }
 
-/// Opening a row while following pushes the lines up to keep the end in
-/// view. Where its content would push its line above the top, the line
-/// stops at the top and the fold caps the view there, with "↓ end" below,
-/// while output comes below it. Closing the fold goes to the end, with what
-/// came meanwhile.
+/// Checks that opening a row while following shifts the lines up to keep the
+/// end visible. If the row's line would move past the top edge, it stops
+/// there and the fold caps the view. New output appears below and the marker
+/// shows "↓ end". Closing the fold returns to the end including any new
+/// output.
 #[test]
 fn a_followers_fold_keeps_the_end_in_view_and_caps_at_its_line() {
     each_scale(|scale| {
@@ -695,10 +701,10 @@ fn a_followers_fold_keeps_the_end_in_view_and_caps_at_its_line() {
     });
 }
 
-/// Every frame of a follower that nothing holds or caps follows: a fold
-/// opened with the keyboard, one closed in the frame output comes, and a
-/// cap that ends as the reader scrolls down to the end leave the end on the
-/// bottom edge as output comes.
+/// Checks that each frame without a hold or cap keeps the end at the bottom
+/// edge while following. This includes opening a fold from the keyboard,
+/// closing one in the same frame as new output, and scrolling down to the end
+/// to clear a cap.
 #[test]
 fn a_follower_nothing_holds_or_caps_follows_every_frame() {
     each_scale(|scale| {
@@ -781,8 +787,8 @@ fn a_cap_holds_through_other_views() {
     });
 }
 
-/// A cap holds through a view where the end shows, where the follower
-/// follows, and back in the fold's view it caps there again, until the
+/// Checks that a cap survives a switch to a view where the end is visible.
+/// The new view follows the end. Switching back restores the cap until the
 /// reader moves.
 #[test]
 fn a_cap_holds_through_a_view_where_the_end_shows() {
@@ -820,8 +826,9 @@ fn a_cap_holds_through_a_view_where_the_end_shows() {
     });
 }
 
-/// A thought a follower opened in Full caps the view, and the cap holds in
-/// Quiet, where thoughts keep their own state and this one shows closed.
+/// Checks that opening a thought in Full while following caps the view. The
+/// cap persists in Quiet even though Quiet keeps its own expansion state and
+/// the thought is closed there.
 #[test]
 fn a_thoughts_cap_holds_in_a_view_of_the_other_kind() {
     each_scale(|scale| {
@@ -955,9 +962,9 @@ fn a_cap_ends_where_its_quiet_row_fits() {
     assert!(run.end_shows());
 }
 
-/// A worker's view in the workers panel, docked or a sheet over the session,
-/// and back: a follower comes back to the end with what the main agent
-/// wrote meanwhile, and one a fold capped comes back to its cap.
+/// Checks what happens after leaving a worker view in a docked panel or a
+/// sheet over the session. Following resumes at the end with any new main
+/// agent output. If a fold capped the view, the cap is restored instead.
 #[test]
 fn a_follower_comes_back_from_a_workers_view() {
     for (width, capped) in [(1400., false), (1400., true), (800., false), (800., true)] {
@@ -1066,8 +1073,9 @@ fn the_workers_panels_close_button_closes_it() {
     }
 }
 
-/// The × at the centre of the workers sheet's header, over the transcript's
-/// scrollbar, closes the sheet and leaves the follower following.
+/// Checks that clicking the × in the centre of the workers sheet header
+/// closes the sheet without interrupting following. The button is over the
+/// transcript scrollbar.
 #[test]
 fn closing_the_workers_sheet_with_its_x_keeps_following() {
     let mut meter = Meter::default();
@@ -1105,7 +1113,8 @@ fn closing_the_workers_sheet_with_its_x_keeps_following() {
     assert_eq!(run.marker(), None);
 }
 
-/// Row 7: sending a message goes to the end, for a reader too.
+/// Checks that sending a message returns to the end even when reading in
+/// place (row 7).
 #[test]
 fn sending_a_message_goes_to_the_end() {
     each_scale(|scale| {
@@ -1136,11 +1145,11 @@ fn sending_a_message_goes_to_the_end() {
     });
 }
 
-/// Row 12 and PX10: a fold the reader opens or closes keeps its clicked line
-/// and every line above it on their device pixel rows, reading with blank
-/// below the end in sight and reading further up. Following, a fold opened
-/// pushes them up instead, as far as it takes to keep the end in view, or to
-/// its line at the top.
+/// Checks that opening or closing a fold while reading keeps the clicked
+/// line and every line above it on the same device pixel rows (row 12,
+/// PX10). This applies both with blank space below the end and farther up.
+/// While following, the lines move up to keep the end visible or until the
+/// fold reaches the top edge.
 #[test]
 fn a_fold_keeps_its_clicked_line_on_its_row() {
     each_scale(|scale| {
@@ -1208,9 +1217,10 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
     });
 }
 
-/// Rows 16 and 17, rule 7: the composer grows by three lines and shrinks
-/// again, and the approval tray opens and closes, following and reading with
-/// blank below the end, and every line comes back to its row.
+/// Checks that all lines return to their original positions when the
+/// composer grows by three lines and shrinks again or the approval tray
+/// opens and closes (rows 16 and 17, rule 7). Covers following and reading
+/// with blank space below the end.
 #[test]
 fn what_opens_and_closes_puts_every_line_back() {
     each_scale(|scale| {
@@ -1234,9 +1244,9 @@ fn what_opens_and_closes_puts_every_line_back() {
     });
 }
 
-/// Row 19 and rule 9: another view and back while reading keeps the block
-/// the reader left on the top row, and following, the new view follows at
-/// its end.
+/// Checks that switching views and back preserves the block at the top when
+/// reading in place. While following, the new view follows its own end (row
+/// 19, rule 9).
 #[test]
 fn another_view_keeps_the_readers_block_and_a_follower_follows() {
     each_scale(|scale| {
@@ -1263,8 +1273,8 @@ fn another_view_keeps_the_readers_block_and_a_follower_follows() {
     });
 }
 
-/// Rule 6: a follower's scroll down in the frame that output grows the end
-/// keeps the end on the bottom edge, and the view follows on.
+/// Checks that following continues with the end at the bottom edge when a
+/// scroll down and new output arrive in the same frame (rule 6).
 #[test]
 fn a_followers_scroll_down_as_output_comes_keeps_following() {
     each_scale(|scale| {
@@ -1292,8 +1302,8 @@ fn a_followers_scroll_down_as_output_comes_keeps_following() {
     });
 }
 
-/// Row 18: another text size wraps the rows again with a follower's end on
-/// the bottom edge.
+/// Checks that changing text size wraps the rows again and keeps the end at
+/// the bottom edge while following (row 18).
 #[test]
 fn another_text_size_brings_a_followers_end_to_the_bottom_edge() {
     each_scale(|scale| {
@@ -1312,9 +1322,9 @@ fn another_text_size_brings_a_followers_end_to_the_bottom_edge() {
     });
 }
 
-/// Rule 9: the block another view keeps is the one on the top row as the
-/// reader left it. One an earlier switch kept ends with the reader's scroll,
-/// also a scroll drawn in the one frame before the next switch.
+/// Checks that a view switch preserves the block the reader left at the top
+/// (rule 9). Scrolling replaces the block kept by an earlier switch even if
+/// the scroll draws only one frame before the next switch.
 #[test]
 fn another_view_keeps_the_block_on_the_top_row_now() {
     each_scale(|scale| {
@@ -1339,9 +1349,9 @@ fn another_view_keeps_the_block_on_the_top_row_now() {
     });
 }
 
-/// Draws the marker over a full last line, with output below the screen
-/// ("↓ 6 new lines") and with none ("↓ end"), at pixel ratios 1 and 2, into
-/// `MARKER_SHOTS` (by default `marker-shots`), for its rendering.
+/// Draws the marker over a full last line at pixel ratios 1 and 2. With new
+/// output below the screen it shows "↓ 6 new lines" and otherwise "↓ end".
+/// The images go to `MARKER_SHOTS` (default `marker-shots`).
 #[test]
 #[ignore = "draws the marker's renderings"]
 fn draw_the_marker() {
@@ -1457,7 +1467,7 @@ enum Act {
     End,
     Esc,
     Click,
-    /// A drag over the text, which selects it.
+    /// Drags across text to select it.
     Drag,
     DoubleClick,
     /// A fold on the screen opens or closes, the nth from the bottom.
@@ -1662,14 +1672,16 @@ impl Run<'_> {
     }
 }
 
-/// A reader at random scrolls, clicks, selects, opens and folds rows,
-/// unfolds doors, goes to other views and a worker's and back, and changes
-/// the text size, while the agent writes on. Every frame is checked: a follower that
-/// nothing holds or caps has the end on the bottom edge, or all of the
-/// transcript on the screen, with no marker, and a cap stands only on a
-/// fold that's open, with the end off the screen. After each step no press
-/// holds the view, and a reader's lines didn't move as output came.
-/// `READER_SEEDS` plays that many readers.
+/// Simulates `READER_SEEDS` readers while the agent keeps writing. Each
+/// reader randomly scrolls, clicks, selects, toggles rows, expands long
+/// text, visits other views and a worker's transcript, returns, and changes
+/// the text size.
+///
+/// Checks each frame while following without a hold or cap. The end must be
+/// at the bottom edge or the whole transcript must fit on screen. Neither
+/// case shows a marker. A cap requires an open fold with the end off screen.
+/// After each step, no press should hold the view and incoming output should
+/// leave the lines still for a reader who isn't following.
 #[test]
 fn a_reader_at_random_ends_where_the_rules_say() {
     let seeds: u64 = std::env::var("READER_SEEDS")

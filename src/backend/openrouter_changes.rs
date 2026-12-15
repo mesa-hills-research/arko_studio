@@ -1,11 +1,12 @@
-//! The changes to OpenRouter's routing settings asked for in this app. Each
-//! is made to `openrouter.json` as it is when the change is written, since
-//! another window or the terminal app may have changed other settings. They
-//! are written one at a time and in order, whether or not Settings is still
-//! open, and each write that goes through tells every window
-//! ([`OpenRouterSaved`]). A read of the settings that began before a change
-//! was asked for or written may hold them as they were, so it shows only if
-//! [`OpenRouterRead::is_current`] says so.
+//! Queues changes to OpenRouter routing settings in the order Studio
+//! receives them. Studio writes one change at a time even after Settings
+//! closes. Each write uses the current contents of `openrouter.json` to
+//! preserve changes from other windows or the terminal app.
+//!
+//! Each successful write notifies every window through [`OpenRouterSaved`].
+//! A read that started before a change was requested or written may return
+//! old settings. Display them only if [`OpenRouterRead::is_current`]
+//! returns true.
 
 use std::collections::VecDeque;
 
@@ -13,24 +14,23 @@ use gpui_kit::{App, AppContext as _, BorrowAppContext as _, Context, Subscriptio
 
 use super::{OpenRouterChange, OpenRouterSaved, SharedBackend};
 
-/// The changes asked for and the write that runs.
+/// The queue and current write status for OpenRouter settings.
 #[derive(Default)]
 struct OpenRouterChanges {
-    /// The changes no write has taken yet, in the order asked.
+    /// Changes awaiting a write in the order requested.
     waiting: VecDeque<OpenRouterChange>,
-    /// A change is being written or waits.
+    /// Whether a change is queued or being written.
     running: bool,
-    /// Why the last write failed, until a write goes through.
+    /// The last write error. A successful write clears it.
     error: Option<String>,
-    /// Counts the changes asked for and the writes that ended, which an
-    /// [`OpenRouterRead`] compares.
+    /// A counter for [`OpenRouterRead`] to check. Each request and each
+    /// completed write increments it.
     changes: u64,
 }
 
 impl gpui_kit::Global for OpenRouterChanges {}
 
-/// Makes `change` to OpenRouter's settings, after the changes asked for
-/// before it.
+/// Queues `change` after earlier requests to update OpenRouter settings.
 pub fn change_openrouter(change: OpenRouterChange, cx: &mut App) {
     cx.default_global::<OpenRouterChanges>();
     let start = cx.update_global::<OpenRouterChanges, _>(|changes, _| {
@@ -43,25 +43,27 @@ pub fn change_openrouter(change: OpenRouterChange, cx: &mut App) {
     }
 }
 
-/// Whether a change asked for in this app isn't written yet.
+/// Returns whether Studio has a queued or active write to OpenRouter
+/// settings.
 pub fn openrouter_changing(cx: &App) -> bool {
     cx.try_global::<OpenRouterChanges>()
         .is_some_and(|changes| changes.running)
 }
 
-/// Why the last write of a change failed, until a write goes through.
+/// Returns the last write error until a write succeeds.
 pub fn openrouter_change_error(cx: &App) -> Option<String> {
     cx.try_global::<OpenRouterChanges>()?.error.clone()
 }
 
-/// A read of OpenRouter's settings begun at one moment, which tells whether
-/// what it finds may show.
+/// A snapshot of the change counter at the start of a read. Use it to check
+/// whether the OpenRouter settings are still current before displaying
+/// them.
 #[must_use]
 pub struct OpenRouterRead {
     changes: u64,
 }
 
-/// Begins a read of OpenRouter's settings, as the read off the UI thread
+/// Records the change counter when a background read of OpenRouter settings
 /// starts.
 pub fn begin_openrouter_read(cx: &App) -> OpenRouterRead {
     OpenRouterRead {
@@ -72,15 +74,15 @@ pub fn begin_openrouter_read(cx: &App) -> OpenRouterRead {
 }
 
 impl OpenRouterRead {
-    /// Whether what the read found may show. It may if no change was asked
-    /// for or written since the read began, and none waits.
+    /// Returns false if a change is pending or if one was requested or
+    /// written since the read began. Otherwise the settings can be displayed.
     pub fn is_current(self, cx: &App) -> bool {
         cx.try_global::<OpenRouterChanges>()
             .is_none_or(|changes| changes.changes == self.changes && !changes.running)
     }
 }
 
-/// Calls `changed` whenever a write of the changes starts or ends.
+/// Calls `changed` when a write to OpenRouter settings starts or ends.
 pub fn observe_openrouter_changes<V: 'static>(
     cx: &mut Context<V>,
     changed: impl FnMut(&mut V, &mut Context<V>) + 'static,

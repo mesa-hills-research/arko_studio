@@ -1,7 +1,7 @@
-//! Spell checking and word suggestions for the composer, from GPUI Kit's
-//! writing tools. The vocabulary is Arko Studio's own, in
-//! `<arko folder>/studio-writing/`, and learns only from what the user types
-//! here: never pasted text, program text or the agents' replies.
+//! The composer uses GPUI Kit's spelling and word suggestions. Studio
+//! keeps its own vocabulary in `<arko folder>/studio-writing/`. It learns
+//! only from what the user types here. Pasted text, program output, and
+//! agent replies don't contribute.
 
 use std::path::Path;
 
@@ -10,8 +10,8 @@ use gpui_kit::{App, Global};
 
 use crate::prefs;
 
-/// The folder in Arko's folder that holds the vocabulary and the words the
-/// user added to the dictionary.
+/// The subfolder of the Arko data folder for learned vocabulary and user
+/// dictionary entries.
 pub const FOLDER: &str = "studio-writing";
 
 /// The writing aids every composer shares.
@@ -19,8 +19,8 @@ pub struct WritingAids(pub Writing);
 
 impl Global for WritingAids {}
 
-/// Starts loading the dictionary and the vocabulary from Arko's folder
-/// `arko` (on a background thread), or keeps them in memory (tests).
+/// Loads the dictionary and vocabulary from `arko` on a background
+/// thread. Tests can omit the folder to keep both in memory.
 pub fn init(arko: Option<&Path>, cx: &mut App) {
     let writing = match arko {
         Some(arko) => Writing::load(WritingOptions::new().with_data_dir(arko.join(FOLDER)), cx),
@@ -37,7 +37,7 @@ pub fn init(arko: Option<&Path>, cx: &mut App) {
         .detach();
 }
 
-/// How eagerly suggestions show, as Settings › Input says.
+/// Returns the suggestion mode selected in Settings › Input.
 pub fn mode(suggestions: prefs::Suggestions) -> SuggestionMode {
     match suggestions {
         prefs::Suggestions::Off => SuggestionMode::Off,
@@ -54,7 +54,8 @@ fn follow_prefs(cx: &mut App) {
     }
 }
 
-/// Saves what the suggestions learned, on a background thread.
+/// Saves the vocabulary learned by word suggestions on a background
+/// thread.
 pub fn save(cx: &App) {
     cx.global::<WritingAids>().0.save_in_background(cx).detach();
 }

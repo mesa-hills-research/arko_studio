@@ -1,9 +1,9 @@
-//! Notifications that reach the user away from the session: a turn that
-//! ends, a question that arrives, a worker that reports, fails or stops
-//! while Arko Studio is in the background posts an OS notification and asks
-//! for the window's attention (each as Settings › Notifications says), and a
-//! question in a session no window shows comes up in the app. A sound goes
-//! with them when the user wants one.
+//! When Studio is in the background, it posts system notifications and
+//! requests window attention for events enabled in Settings ›
+//! Notifications. Events include the end of a turn, a new question or
+//! approval request, and a worker report, failure, or stop. In the
+//! foreground, Studio shows questions from other sessions in the app.
+//! Notifications can also play a sound.
 
 use std::rc::Rc;
 
@@ -17,18 +17,18 @@ use crate::live::{Ended, LiveEvent, LiveSession, WorkerEnd};
 use crate::prefs;
 use crate::workspace::Workspace;
 
-/// What a notification does to bring its session forward in the window.
+/// A callback that brings a notification's session to the front.
 pub type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Shows `session` in the window it is called with.
+/// Returns a callback that shows `session` in the given window.
 pub fn opens(session: &Entity<LiveSession>) -> Opens {
     let session = session.clone();
     Rc::new(move |window, cx| open_in(&session, window, cx))
 }
 
-/// The session a card is about, as the card's first line: its title as a
-/// link that brings the session forward. A screen reader says "Open session
-/// Fonts".
+/// A link on the first line of a card. Clicking the session title brings
+/// the session to the front. A screen reader announces it as "Open
+/// session Fonts", for example.
 #[derive(Clone)]
 pub struct SessionLink {
     key: u64,
@@ -37,7 +37,7 @@ pub struct SessionLink {
 }
 
 impl SessionLink {
-    /// A link to the session with `key` and `title`, which runs `opens`.
+    /// Creates a link with `key` and `title` that calls `opens`.
     pub fn new(key: u64, title: impl Into<SharedString>, opens: Opens) -> Self {
         Self {
             key,
@@ -46,19 +46,19 @@ impl SessionLink {
         }
     }
 
-    /// What the link does.
+    /// Returns the callback that opens the session.
     pub fn opens(&self) -> Opens {
         self.opens.clone()
     }
 
-    /// The link for `session`.
+    /// Creates a link for `session`.
     pub fn of(session: &Entity<LiveSession>, cx: &App) -> Self {
         let live = session.read(cx);
         Self::new(live.key(), live.title().clone(), opens(session))
     }
 
-    /// The link's button, which a click or Enter activates. A card that
-    /// closes on a click closes on the link's too.
+    /// Builds a link button activated by a click or Enter. A click on the
+    /// link also closes a card that dismisses on click.
     pub fn button(&self) -> Button {
         let opens = self.opens.clone();
         Button::new(("open-session", self.key))
@@ -73,8 +73,8 @@ impl SessionLink {
     }
 }
 
-/// A card's lines under the session's link: the first as it reads, the
-/// others smaller and muted. A line break in `text` starts a line.
+/// Displays `text` below the session link. Preserves line breaks and uses
+/// smaller, muted text after the first line.
 pub fn lines(text: &str, cx: &App) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
     v_flex()
@@ -87,7 +87,7 @@ pub fn lines(text: &str, cx: &App) -> impl IntoElement {
         }))
 }
 
-/// A card about `session`: its link and `text`.
+/// Builds a card with the session link and `text`.
 pub fn card(link: &SessionLink, text: &str, cx: &App) -> AnyElement {
     v_flex()
         .min_w_0()
@@ -97,8 +97,8 @@ pub fn card(link: &SessionLink, text: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// An in-app notification about `session` that says `text` under the
-/// session's link, of the type `kind`.
+/// Creates an in-app notification of type `kind` with `text` below the
+/// link to `session`.
 pub fn session_note(
     session: &Entity<LiveSession>,
     kind: NotificationType,
@@ -112,7 +112,7 @@ pub fn session_note(
         .content(move |_, _, cx| card(&link, &text, cx))
 }
 
-/// Every window's workspace.
+/// Returns the workspace for each window.
 pub fn workspaces(cx: &App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
     cx.windows()
         .into_iter()
@@ -124,7 +124,7 @@ pub fn workspaces(cx: &App) -> Vec<(AnyWindowHandle, Entity<Workspace>)> {
         .collect()
 }
 
-/// The windows showing `session`.
+/// Lists the windows showing `session`.
 pub fn windows_showing(session: &Entity<LiveSession>, cx: &App) -> Vec<AnyWindowHandle> {
     workspaces(cx)
         .into_iter()
@@ -138,28 +138,29 @@ pub fn windows_showing(session: &Entity<LiveSession>, cx: &App) -> Vec<AnyWindow
         .collect()
 }
 
-/// Whether the window in front shows `session`.
+/// Checks whether the active window shows `session`.
 pub fn shown_in_front(session: &Entity<LiveSession>, cx: &App) -> bool {
     cx.active_window()
         .is_some_and(|active| windows_showing(session, cx).contains(&active))
 }
 
-/// The window to tell the user of `session` in: the one in front while the
-/// app has the focus (where the user looks), else one showing the session
-/// (which a notification's click brings forward), else the first.
+/// Chooses the window for a notification about `session`. Uses the active
+/// window while the app has focus. Otherwise prefers a window showing the
+/// session so a click can bring it forward. Falls back to the first
+/// window.
 pub fn window_for(session: &Entity<LiveSession>, cx: &App) -> Option<AnyWindowHandle> {
     cx.active_window()
         .or_else(|| windows_showing(session, cx).first().copied())
         .or_else(|| cx.windows().first().copied())
 }
 
-/// Whether one of the app's windows has the focus.
+/// Returns whether any app window has focus.
 pub fn app_focused(cx: &App) -> bool {
     cx.active_window().is_some()
 }
 
-/// Plays the system's notification sound, when the user wants sounds, off
-/// the UI thread.
+/// Plays the system notification sound off the UI thread if sounds are
+/// enabled.
 pub fn play_sound(cx: &App) {
     if !prefs::get(cx).notifications.sound {
         return;
@@ -167,7 +168,7 @@ pub fn play_sound(cx: &App) {
     cx.background_spawn(async move { sound() }).detach();
 }
 
-/// The system's sound for a message, where a player for it is found.
+/// Plays the system's message sound if a player is available.
 fn sound() {
     use std::process::{Command, Stdio};
     let quiet = |command: &mut Command| {
@@ -207,11 +208,11 @@ fn sound() {
     }
 }
 
-/// Where a notice shows, besides the history, which keeps every one.
+/// Where to show a notice in addition to recording it in the history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// Nowhere else: the user sees it in the window already (the sidebar
-    /// marks a turn that ended, the question's card asks).
+    /// History only. The window already shows the event in the sidebar or
+    /// on a question card.
     History,
     /// A card in the app.
     InApp,
@@ -219,7 +220,7 @@ pub enum Delivery {
     System,
 }
 
-/// What a session's event tells the user, when it does.
+/// A notification about a session event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
     /// The session's title.
@@ -228,12 +229,14 @@ pub struct Notice {
     pub delivery: Delivery,
 }
 
-/// What `event` from the session titled `title` tells the user, when
-/// Settings › Notifications has it on: `focused` is whether the app has the
-/// focus, `shown` whether its active window shows the session. Questions
-/// come up in the app when no window in front shows them, turns that end
-/// only in the OS's notifications (the sidebar marks them). What is not
-/// shown is still kept in the history.
+/// Returns the notice for `event` in the session named `title` if enabled
+/// in Settings › Notifications. `focused` indicates whether the app has
+/// focus. `shown` indicates whether the active window shows the session.
+///
+/// In the foreground, questions from other sessions appear in the app.
+/// Completed turns appear in the sidebar and only generate system
+/// notifications in the background. History also records notices that
+/// don't appear on screen.
 pub fn notice(
     event: &LiveEvent,
     title: &str,
@@ -286,9 +289,10 @@ pub fn notice(
     }
 }
 
-/// What a worker's end says, as Arko's terminal words it: "r1 reported.
-/// Fixed the parser", "r2 (under r1) failed (the model gave no reply)" and
-/// "r3 stopped (OpenAI request failed (invalid_api_key, status 401): …)".
+/// Formats the outcome in Arko's terminal wording. Examples include "r1
+/// reported. Fixed the parser", "r2 (under r1) failed (the model gave no
+/// reply)", and "r3 stopped (OpenAI request failed (invalid_api_key,
+/// status 401): …)".
 fn worker_words(end: &WorkerEnd) -> String {
     let name = match &end.parent {
         Some(parent) => format!("{} (under {parent})", end.id),
@@ -304,7 +308,7 @@ fn worker_words(end: &WorkerEnd) -> String {
     }
 }
 
-/// The first line of `text`, shortened for a notification.
+/// Shortens the first nonempty line of `text` for a notification.
 fn first_line(text: &str) -> String {
     let line = text
         .lines()
@@ -318,10 +322,10 @@ fn first_line(text: &str) -> String {
     short
 }
 
-/// Whether `event` is news for the user, who gets the sidebar's dot when
-/// it comes out of their sight: a turn that ended, a question, a request
-/// for approval, a worker the main agent started that reported and any
-/// worker that failed or stopped.
+/// Checks whether an event outside the user's view warrants a sidebar
+/// dot. Turn endings, questions, and approval requests count. So do
+/// reports from workers the main agent started and failures or stops from
+/// any worker.
 fn is_news(event: &LiveEvent) -> bool {
     match event {
         LiveEvent::TurnEnded | LiveEvent::QuestionAsked | LiveEvent::ApprovalRequested => true,
@@ -332,9 +336,9 @@ fn is_news(event: &LiveEvent) -> bool {
 
 struct TurnNotice;
 
-/// Tells the user of `session`'s turns, questions and workers as they come,
-/// as Settings › Notifications says. Called once for each session the app
-/// opens.
+/// Subscribes to notifications about turns, questions, and workers in
+/// `session` according to Settings › Notifications. Called once per
+/// session the app opens.
 pub fn watch(session: &Entity<LiveSession>, cx: &mut App) {
     cx.subscribe(session, |session, event: &LiveEvent, cx| {
         // The turn that kept the cache warm is no news.
@@ -343,8 +347,8 @@ pub fn watch(session: &Entity<LiveSession>, cx: &mut App) {
         }
         let window = window_for(&session, cx);
         let shown = shown_in_front(&session, cx);
-        // What came out of the user's sight gives the session news, for the
-        // sidebar's dot, whichever notifications Settings has on.
+        // Mark unseen events with a sidebar dot regardless of notification
+        // settings.
         if is_news(event)
             && !shown
             && let Some(id) = session.read(cx).id().cloned()
@@ -355,7 +359,7 @@ pub fn watch(session: &Entity<LiveSession>, cx: &mut App) {
             let live = session.read(cx);
             (
                 live.title().to_string(),
-                // The latest question or request, which is the news.
+                // Use the latest question or approval request.
                 if *event == LiveEvent::ApprovalRequested {
                     live.approvals()
                         .last()
@@ -377,8 +381,8 @@ pub fn watch(session: &Entity<LiveSession>, cx: &mut App) {
         ) else {
             return;
         };
-        // Kept whether or not it shows: the user may want it later. Read
-        // already when they are looking at the session.
+        // Keep the notification even if it doesn't appear. Mark it read if
+        // the user is looking at the session.
         let id = session.read(cx).id().cloned();
         crate::notifications::record(id.as_ref(), &notice.title, &notice.body, shown, cx);
         let (Some(window), true) = (window, notice.delivery != Delivery::History) else {
@@ -428,8 +432,6 @@ pub fn open_in(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App)
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{Delivery, Notice, first_line, is_news, notice};
     use crate::live::{Ended, LiveEvent, LiveSession, WorkerEnd};
     use crate::prefs::Notifications;
@@ -535,9 +537,10 @@ mod tests {
         })
     }
 
-    /// A worker stopped with a reason notifies in the terminal's words, the
-    /// reason's first line, whoever started it, and gives its session news.
-    /// (A stop the user asked for in Arko Studio never comes as an end.)
+    /// A stopped worker with a reason marks the session and sends a
+    /// notification no matter who started it. Match the terminal's
+    /// wording and use the first line of the reason. Stops requested from
+    /// Arko Studio don't produce an end event.
     #[test]
     fn a_worker_stopped_with_a_reason_notifies_in_the_terminals_words() {
         let on = Notifications::default();
@@ -557,7 +560,7 @@ mod tests {
             Some(Delivery::System)
         );
         assert!(is_news(&stopped));
-        // A worker's worker too, as for a failure.
+        // This includes child workers just as for failures.
         let under = ended_as("r2", Some("r1"), Ended::Stopped, Some("plans changed"));
         assert_eq!(
             words(&under).as_deref(),
@@ -572,8 +575,8 @@ mod tests {
         assert_eq!(notice(&stopped, "Fonts", None, false, false, &off), None);
     }
 
-    /// A report of a worker the main agent started and any failure notify.
-    /// A worker that another worker started finishing is routine.
+    /// Notify on reports from direct workers and failures from any
+    /// worker. Skip routine reports from child workers.
     #[test]
     fn workers_notify_when_the_main_agents_report_or_any_fail() {
         let on = Notifications::default();
@@ -589,7 +592,8 @@ mod tests {
             notice(&report, "Fonts", None, false, false, &on).map(|notice| notice.delivery),
             Some(Delivery::System)
         );
-        // In front, the history keeps it and nothing pops up.
+        // Keep the history entry without a popup while the app is in
+        // front.
         assert_eq!(
             notice(&report, "Fonts", None, true, false, &on).map(|notice| notice.delivery),
             Some(Delivery::History)
@@ -598,7 +602,8 @@ mod tests {
             words(&ended("r1", None, false, None), false).as_deref(),
             Some("r1 reported.")
         );
-        // A worker's worker finishing is routine, its failure is not.
+        // A child worker's normal completion needs no notice. A failure
+        // does.
         assert_eq!(
             words(&ended("r2", Some("r1"), false, Some("Counted 14.")), false),
             None
@@ -647,7 +652,7 @@ mod tests {
         cx.update(|cx| crate::init(crate::Startup::for_tests(backend), cx));
     }
 
-    /// Brings `window` to the front: the app has the focus.
+    /// Brings `window` to the front and focuses the app.
     fn activate(window: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
         cx.update_window(window, |_, window, _| window.activate_window())
             .unwrap();
@@ -680,8 +685,8 @@ mod tests {
         }
     }
 
-    /// A turn that ends while the app is in the background posts an OS
-    /// notification. In front, the sidebar's mark says it.
+    /// Notify through the OS if a turn ends while the app is in the
+    /// background. In the foreground the sidebar mark is enough.
     #[gpui_kit::test]
     fn a_turn_that_ends_in_the_background_posts_an_os_notification(cx: &mut TestAppContext) {
         start(cx);
@@ -731,7 +736,7 @@ mod tests {
             worker.state = state;
             worker.parent = parent.map(str::to_string);
             worker.report = report.map(str::to_string);
-            // The summary's `last` is cut short, its error is whole.
+            // Arko shortens `last` in the summary but keeps the full error.
             worker.last = (state == WorkerState::Failed).then(|| "the model failed".to_string());
             worker.error = (state == WorkerState::Failed)
                 .then(|| "the model failed after 3 tries\nThe last was a 429.".to_string());
@@ -876,12 +881,11 @@ mod tests {
         assert_eq!(cards(cx), before - 1);
     }
 
-    /// A question in a session the window in front doesn't show comes up
-    /// in the app.
-    /// What isn't shown is still kept: a turn that ends with the app in
-    /// front, where only the sidebar marks it, is unread in the history
-    /// until its session is opened. In sight, it is read at once, and what
-    /// Settings has off isn't kept.
+    /// Show an in-app notification for a question outside the front
+    /// window's session. When the app is in front, a turn ending out of
+    /// view gets only a sidebar mark. Keep it unread in the history until
+    /// the session opens. Visible events count as read immediately. Skip
+    /// events disabled in Settings.
     #[gpui_kit::test]
     fn what_is_not_shown_is_still_kept_in_the_history(cx: &mut TestAppContext) {
         use crate::notifications::{entries, unread};
@@ -923,7 +927,7 @@ mod tests {
             assert_eq!(entries(cx).len(), 3);
             assert_eq!(unread(cx), 0);
         });
-        // Off in Settings, nothing is kept.
+        // Skip events disabled in Settings.
         cx.update(|cx| {
             crate::prefs::update(cx, |prefs| {
                 prefs.notifications.turn_ended = false;
@@ -981,8 +985,8 @@ mod tests {
         assert!(cx.shown_system_notifications().is_empty());
     }
 
-    /// With the session on screen in a window behind the one in front, its
-    /// cache reminder comes up in front, where the user looks.
+    /// Show a reminder in the front window even when a window behind it
+    /// displays the session.
     #[gpui_kit::test]
     fn a_reminder_comes_up_in_the_window_in_front(cx: &mut TestAppContext) {
         use crate::cache_reminders::ReminderClock;
@@ -1001,7 +1005,8 @@ mod tests {
             })
         })
         .unwrap();
-        // 50 s of a 5-minute cache left: the last reminder is due.
+        // The last reminder is due with 50 seconds left on a five-minute
+        // cache.
         let reading = Reading {
             cache: CacheStatus {
                 lifetime: Some(Duration::from_secs(300)),

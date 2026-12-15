@@ -1,6 +1,6 @@
-//! Dictation in the composer, with a fake service and microphone. The
-//! service's events are given by hand, so nothing needs a model or a
-//! microphone.
+//! Tests dictation in the composer. Most tests use a fake microphone and
+//! supply events directly to a fake service, so they need neither a model
+//! nor a microphone.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,7 +29,8 @@ use crate::prefs::Keymap;
 use crate::tests::{act, open, press_mouse, row_of};
 use crate::workspace::Workspace;
 
-/// What an open dictation of the fake service took.
+/// The sample count and completion status of one dictation in the fake
+/// service.
 #[derive(Default)]
 struct Taken {
     samples: usize,
@@ -56,17 +57,17 @@ impl Drop for FakeOpened {
     }
 }
 
-/// A dictation the fake service opened.
+/// A dictation opened by the fake service.
 struct Open {
     download: bool,
-    /// It was given a session's words to favour.
+    /// Whether the request included a session to favour its vocabulary.
     session: bool,
     sink: Sink,
     taken: Rc<RefCell<Taken>>,
 }
 
-/// The fake service, with whether its model is downloaded, whether full
-/// cleanup's is missing, and each dictation it opened.
+/// The fake service's model availability, busy state, and dictation
+/// requests.
 #[derive(Default)]
 struct Fake {
     installed: Cell<bool>,
@@ -109,7 +110,7 @@ impl Service for FakeService {
     }
 }
 
-/// A microphone that records while the kit's state has it on.
+/// A fake microphone that records while the kit holds its subscription.
 #[derive(Clone, Default)]
 struct FakeMicrophone {
     sink: Rc<RefCell<Option<AudioSink>>>,
@@ -139,8 +140,8 @@ struct Test {
 }
 
 impl Test {
-    /// The app with a new session's composer, the fake service (its model
-    /// downloaded or not) and the fake microphone.
+    /// Opens a new session's composer with a fake microphone and service.
+    /// `installed` sets whether the speech model is already available.
     fn start(installed: bool, cx: &mut TestAppContext) -> Self {
         let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
         cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
@@ -188,7 +189,7 @@ impl Test {
         cx.read(|cx| composer.read(cx).text(cx))
     }
 
-    /// The words that may still change, which the box shows after the caret.
+    /// Returns the tentative text displayed after the caret.
     fn tentative(&self, cx: &mut TestAppContext) -> String {
         let textarea = self.textarea(cx);
         cx.read(|cx| textarea.read(cx).tentative_text().to_string())
@@ -199,7 +200,7 @@ impl Test {
         cx.read(|cx| dictation.read(cx).speech().read(cx).status())
     }
 
-    /// What shows beside the button.
+    /// Returns the status text beside the dictation button, if any.
     fn words(&self, cx: &mut TestAppContext) -> Option<String> {
         let dictation = self.dictation(cx);
         let words = cx.read(|cx| dictation.read(cx).words().map(|words| words.to_string()));
@@ -221,7 +222,7 @@ impl Test {
         press_mouse(cx, self.window, "dictate", false);
     }
 
-    /// Dictation `index` of the fake service hears `event`.
+    /// Delivers `event` to dictation `index` in the fake service.
     fn hear(&self, index: usize, event: DictationEvent, cx: &mut TestAppContext) {
         (self.fake.opened.borrow_mut()[index].sink)(DictationUpdate {
             id: index as u64 + 1,
@@ -234,7 +235,8 @@ impl Test {
         self.fake.opened.borrow()[index].taken.clone()
     }
 
-    /// A recording that listens, as dictation 0.
+    /// Starts the first recording and simulates loading the model and
+    /// beginning to listen.
     fn listening(&self, cx: &mut TestAppContext) {
         self.click(cx);
         assert_eq!(self.status(cx), SpeechStatus::Connecting);
@@ -246,7 +248,7 @@ impl Test {
         assert_eq!(self.words(cx), None);
     }
 
-    /// Accepts the download dialog, which starts dictation 0 downloading.
+    /// Confirms the download for dictation 0.
     fn start_download(&self, cx: &mut TestAppContext) {
         self.click(cx);
         act(cx, self.window, |window, cx| {
@@ -260,7 +262,7 @@ impl Test {
             .unwrap()
     }
 
-    /// Another recording that listens, and its dictation's index.
+    /// Starts another recording and returns its dictation index.
     fn record(&self, cx: &mut TestAppContext) -> usize {
         self.click(cx);
         let index = self.fake.opened.borrow().len() - 1;
@@ -273,13 +275,13 @@ impl Test {
         act(cx, self.window, |window, cx| window.press(key, cx));
     }
 
-    /// Moves the caret, or selects, without changing the text.
+    /// Moves the caret or selects a range without changing the text.
     fn select(&self, range: std::ops::Range<usize>, cx: &mut TestAppContext) {
         let textarea = self.textarea(cx);
         textarea.update(cx, |textarea, cx| textarea.set_selected_range(range, cx));
     }
 
-    /// An input method composes `text` at the caret.
+    /// Simulates an input method composing `text` at the caret.
     fn compose(&self, text: &str, cx: &mut TestAppContext) {
         let textarea = self.textarea(cx);
         act(cx, self.window, |window, cx| {
@@ -294,7 +296,8 @@ impl Test {
         cx.read(|cx| dictation.read(cx).is_recording(cx))
     }
 
-    /// Replaces the whole text, as a draft or a message to edit does.
+    /// Replaces the entire text as when restoring a draft or editing a
+    /// message.
     fn set_text(&self, text: &str, cx: &mut TestAppContext) {
         let composer = self.composer(cx);
         act(cx, self.window, |window, cx| {
@@ -302,7 +305,7 @@ impl Test {
         });
     }
 
-    /// Shows a session that hasn't opened, which keeps what it's sent.
+    /// Shows a session that queues input while it starts.
     fn show_session(&self, cx: &mut TestAppContext) -> Entity<LiveSession> {
         let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
         let workspace = self.workspace.clone();
@@ -322,15 +325,17 @@ fn text(settled: &str, tentative: &str) -> DictationEvent {
     }
 }
 
-/// A click records until the next click. The microphone's audio goes to
-/// the service at its rate, settled words go in as they come, the tentative
-/// ones show beside the button, and the waveform shows while it listens.
-/// The second click stops the microphone and lets the last words come.
+/// Checks that one click starts recording and the next stops the microphone.
+/// The service receives audio at 48 kHz. While it listens, the composer
+/// shows a waveform, displays tentative words after the caret, and inserts
+/// confirmed words as they arrive. The last words can arrive after the
+/// second click.
 #[gpui_kit::test]
 fn a_click_records_until_the_next_click(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
     test.listening(cx);
-    // A new session's box has no session whose words it could favour.
+    // Before a session starts, the recognizer has no session vocabulary to
+    // favour.
     assert!(!test.fake.opened.borrow()[0].session);
     act(cx, test.window, |window, _| {
         assert_eq!(window.find("dictation-waveform").label(), Some("Listening"));
@@ -340,8 +345,6 @@ fn a_click_records_until_the_next_click(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(test.taken(0).borrow().samples, 960);
 
-    // Words that may still change show in the box after the caret, and
-    // settled ones go in from there.
     test.hear(0, text("", "Hello wor"), cx);
     assert_eq!(test.text(cx), "");
     assert_eq!(test.tentative(cx), "Hello wor");
@@ -363,13 +366,13 @@ fn a_click_records_until_the_next_click(cx: &mut TestAppContext) {
     assert!(test.taken(0).borrow().dropped);
     assert_eq!(test.text(cx), "Hello world.");
     assert_eq!(test.tentative(cx), "");
-    // The words are the user's now, and Esc leaves them.
+    // Once dictation ends, Esc leaves the text intact.
     act(cx, test.window, |window, cx| window.press("escape", cx));
     assert_eq!(test.text(cx), "Hello world.");
 }
 
-/// A press held past the hold time records until it's released, and a
-/// shorter one keeps recording.
+/// Checks that holding the button past the hold threshold records until
+/// release. A shorter press acts as a click and keeps recording.
 #[gpui_kit::test]
 fn a_held_press_records_until_released(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -387,7 +390,6 @@ fn a_held_press_records_until_released(cx: &mut TestAppContext) {
     test.hear(0, DictationEvent::Done, cx);
     assert_eq!(test.text(cx), "Hold");
 
-    // A short press is a click.
     press_mouse(cx, test.window, "dictate", true);
     cx.executor()
         .advance_clock(HOLD - Duration::from_millis(100));
@@ -398,8 +400,8 @@ fn a_held_press_records_until_released(cx: &mut TestAppContext) {
     assert!(!test.taken(1).borrow().finished);
 }
 
-/// Words go in at the caret, with a space after a word, and the caret
-/// follows them.
+/// Checks that dictation inserts text at the caret and adds a space after a
+/// word. The caret follows the inserted text.
 #[gpui_kit::test]
 fn words_go_in_at_the_caret(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -410,14 +412,13 @@ fn words_go_in_at_the_caret(cx: &mut TestAppContext) {
     test.hear(0, text("big", ""), cx);
     assert_eq!(test.text(cx), "Hello big world");
     assert_eq!(cx.read(|cx| textarea.read(cx).cursor()), "Hello big".len());
-    // The next words follow the first.
     test.hear(0, text(" round", ""), cx);
     assert_eq!(test.text(cx), "Hello big round world");
 }
 
-/// With medium or full cleanup, a whole utterance stays tentative until it
-/// ends, then settles shorter, its repeats gone. The box ends with the
-/// settled words alone.
+/// Checks that a shorter final transcription replaces the entire preview.
+/// With medium or full cleanup, the whole utterance stays tentative until it
+/// ends. Removing repeated words can shorten it.
 #[gpui_kit::test]
 fn an_utterance_can_settle_shorter_than_it_showed(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -434,9 +435,8 @@ fn an_utterance_can_settle_shorter_than_it_showed(cx: &mut TestAppContext) {
     assert_eq!(test.tentative(cx), "");
 }
 
-/// The words that may still change join what's before the caret wherever
-/// it goes, with a space after a word and none after a space, as they will
-/// when they settle.
+/// Checks that tentative text follows the caret. Like confirmed text, it
+/// gets a leading space after a word but not after another space.
 #[gpui_kit::test]
 fn the_tentative_words_join_where_the_caret_is(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -450,8 +450,8 @@ fn the_tentative_words_join_where_the_caret_is(cx: &mut TestAppContext) {
     assert_eq!(test.tentative(cx), "Hello");
 }
 
-/// A composition that ends while words may still change has them join
-/// what it put in, as they will when they settle.
+/// Checks that tentative words follow text committed by an input method,
+/// just as confirmed words do.
 #[gpui_kit::test]
 fn the_tentative_words_join_a_finished_composition(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -464,9 +464,9 @@ fn the_tentative_words_join_a_finished_composition(cx: &mut TestAppContext) {
     assert_eq!(test.tentative(cx), " Hello");
 }
 
-/// Esc cancels. The recording ends at once, and the words it put in leave
-/// the box, wherever the caret took them. Moving the caret and selecting
-/// leave its hold on them.
+/// Checks that Esc immediately stops recording and removes the words it
+/// inserted. Moving the caret or selecting text doesn't prevent
+/// cancellation, even if the words span several parts of the message.
 #[gpui_kit::test]
 fn esc_takes_out_the_recordings_words(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -482,7 +482,7 @@ fn esc_takes_out_the_recordings_words(cx: &mut TestAppContext) {
     assert_eq!(test.words(cx), None);
     assert_eq!(test.tentative(cx), "", "the words to come go too");
 
-    // Words put in before the earlier ones, after the caret moved.
+    // Move the caret back so the next words precede the earlier ones.
     let index = test.record(cx);
     test.hear(index, text("cat", ""), cx);
     assert_eq!(test.text(cx), "Note: cat");
@@ -494,10 +494,9 @@ fn esc_takes_out_the_recordings_words(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "Note: ");
 }
 
-/// Once anything else changes the text, the recording no longer holds its
-/// words. Esc then ends it and leaves everything, for undo to take out.
-/// Replacing its words, even with the same ones, typing elsewhere, undo and
-/// redo all count.
+/// Checks that after any other edit, Esc stops recording but leaves the text
+/// for the user to undo. Edits include typing elsewhere, undo, redo, and
+/// even replacing dictated words with identical text.
 #[gpui_kit::test]
 fn an_edit_ends_the_recordings_hold_on_its_words(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -549,8 +548,8 @@ fn an_edit_ends_the_recordings_hold_on_its_words(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "Note cat");
 }
 
-/// The send key while recording stops it rather than sending, and sends
-/// once the words are in. A recording never sends by itself.
+/// Checks that the send key stops a recording without sending anything. The
+/// user must press it again after the last words arrive to send the message.
 #[gpui_kit::test]
 fn the_send_key_stops_a_recording_and_sends_after(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -568,7 +567,7 @@ fn the_send_key_stops_a_recording_and_sends_after(cx: &mut TestAppContext) {
     test.hear(0, text("Ship it", ""), cx);
     act(cx, test.window, |window, cx| window.press("enter", cx));
     assert_eq!(test.status(cx), SpeechStatus::Stopping);
-    // Again while the last words come, and it waits for them.
+    // A second press while waiting for the last words still can't send.
     act(cx, test.window, |window, cx| window.press("enter", cx));
     assert_eq!(sent.get(), 0);
     test.hear(0, text(".", ""), cx);
@@ -578,8 +577,9 @@ fn the_send_key_stops_a_recording_and_sends_after(cx: &mut TestAppContext) {
     assert_eq!(sent.get(), 1);
 }
 
-/// Showing another session ends the recording. Its words stay in the draft
-/// of the session they were for, and the rest of it goes nowhere.
+/// Checks that switching sessions stops the recording. The original
+/// session's draft keeps the text already inserted. Studio discards later
+/// words.
 #[gpui_kit::test]
 fn another_session_ends_the_recording(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -601,8 +601,9 @@ fn another_session_ends_the_recording(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "");
 }
 
-/// Replacing the whole text ends the recording first, as a message to edit
-/// or the input history does, so a later Esc takes nothing out.
+/// Checks that replacing the entire message stops recording first. After
+/// loading a message for editing or recalling one from input history, Esc
+/// leaves the replacement intact.
 #[gpui_kit::test]
 fn replacing_the_text_ends_the_recording(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -616,7 +617,7 @@ fn replacing_the_text_ends_the_recording(cx: &mut TestAppContext) {
     test.press("escape", cx);
     assert_eq!(test.text(cx), "Edit me");
 
-    // ↑ in the empty box takes a message from the history.
+    // Up in an empty composer recalls a message from input history.
     cx.update(|cx| crate::history::add("First message", cx));
     test.set_text("", cx);
     let index = test.record(cx);
@@ -626,8 +627,8 @@ fn replacing_the_text_ends_the_recording(cx: &mut TestAppContext) {
     assert!(test.taken(index).borrow().dropped);
 }
 
-/// Esc reaches a recording before Vim does, and the send key before the
-/// slash menu does.
+/// Checks that dictation handles Esc before Vim and the send key before the
+/// slash command menu.
 #[gpui_kit::test]
 fn the_recordings_keys_come_before_the_keymap_and_the_menus(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -640,7 +641,7 @@ fn the_recordings_keys_come_before_the_keymap_and_the_menus(cx: &mut TestAppCont
     test.press("escape", cx);
     assert_eq!(test.text(cx), "Note: ");
     assert_eq!(test.status(cx), SpeechStatus::Idle);
-    // Vim stayed in insert mode.
+    // Typing still works because Vim stayed in insert mode.
     test.type_text("x", cx);
     assert_eq!(test.text(cx), "Note: x");
 
@@ -656,9 +657,9 @@ fn the_recordings_keys_come_before_the_keymap_and_the_menus(cx: &mut TestAppCont
     assert_eq!(test.text(cx), "/");
 }
 
-/// While an input method composes, settled words wait in the recording's
-/// queue, in order, and go in once it's done. Enter ends a composition
-/// without changing the text. Later words follow the queued ones.
+/// Checks that dictation queues confirmed words in order while an input
+/// method is composing. Enter ends the composition without changing its
+/// text. The composer inserts the queued words before any later words.
 #[gpui_kit::test]
 fn words_wait_for_an_input_method(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -675,9 +676,10 @@ fn words_wait_for_an_input_method(cx: &mut TestAppContext) {
     assert_eq!(test.status(cx), SpeechStatus::Recording);
 }
 
-/// Send waits for queued words as it does for the last ones. The recording
-/// stays on until they're in, after its recognition ended too, and a new
-/// one can't start meanwhile.
+/// Checks that Send waits for queued words as well as the last words from
+/// the recognizer. Even after recognition ends, Studio keeps the recording
+/// active until the composer inserts the queued words. Another recording
+/// can't start in the meantime.
 #[gpui_kit::test]
 fn send_waits_for_queued_words(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -712,9 +714,9 @@ fn send_waits_for_queued_words(cx: &mut TestAppContext) {
     assert_eq!(sent.get(), 1);
 }
 
-/// A recording that fails while words wait puts them in once the input
-/// method is done, and then says why. The next recording has a queue and
-/// words of its own.
+/// Checks what happens if recording fails during composition. Once the input
+/// method finishes, Studio inserts the queued words before reporting the
+/// error. The next recording starts with its own queue.
 #[gpui_kit::test]
 fn a_failure_while_words_wait_puts_them_in_first(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -746,8 +748,8 @@ fn a_failure_while_words_wait_puts_them_in_first(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "に Hello");
 }
 
-/// When the last words take too long, the recording ends with the words so
-/// far, and says so.
+/// Checks that a timeout waiting for the last words ends the recording,
+/// preserves the text so far, and notifies the user.
 #[gpui_kit::test]
 fn last_words_that_take_too_long_leave_the_rest(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -764,8 +766,8 @@ fn last_words_that_take_too_long_leave_the_rest(cx: &mut TestAppContext) {
     assert_eq!(test.notifications(cx), notes + 1);
 }
 
-/// Approval answers leave out the box while a recording is on, and the box
-/// keeps its words.
+/// Checks that answering a request for approval during recording leaves the
+/// composer's text in place and out of the reply.
 #[gpui_kit::test]
 fn an_approval_answer_leaves_a_recordings_box_alone(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -779,7 +781,7 @@ fn an_approval_answer_leaves_a_recordings_box_alone(cx: &mut TestAppContext) {
     });
     act(cx, test.window, |window, _| window.activate_window());
     test.type_text("Run it on opus", cx);
-    // The request shows for long enough to read.
+    // Allow time to read the request before answering it.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
             arko::approvals::ShownApprovals::READ_MS,
@@ -797,13 +799,13 @@ fn an_approval_answer_leaves_a_recordings_box_alone(cx: &mut TestAppContext) {
     assert_eq!(test.status(cx), SpeechStatus::Recording);
 }
 
-/// Continue after Arko asked about a worker's lapsed cache sends again, but
-/// not while a recording is on.
+/// Checks that Continue retries a message after Arko warns that a worker's
+/// cache has expired. Recording prevents the retry.
 #[gpui_kit::test]
 fn a_retry_waits_for_no_recording(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
     let session = test.show_session(cx);
-    // Its worker r1 finished two hours ago, its prompt cache long expired.
+    // Worker r1 finished two hours ago. Its prompt cache has expired.
     session.update(cx, |session, cx| {
         let r1 = crate::workers::ended_with_cache("r1", 2 * 3_600_000, 340_000);
         session.set_workers(vec![r1], &[], cx)
@@ -822,7 +824,7 @@ fn a_retry_waits_for_no_recording(cx: &mut TestAppContext) {
         "confirm": "continue_uncached"
     }))
     .unwrap();
-    // How many sends the session answers so.
+    // Count the sends that receive this verdict.
     let answer = |verdict: arko::Verdict, cx: &mut TestAppContext| {
         let sent = session.update(cx, |session, _| session.answer_sends(|_| verdict.clone()));
         cx.run_until_parked();
@@ -859,10 +861,10 @@ fn a_retry_waits_for_no_recording(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "Use tabs.");
 }
 
-/// The first recording without a model asks before downloading it, and
-/// Cancel leaves it. Download runs beside the button with the service's
-/// steps, without the microphone, and says when the model is ready. The
-/// download can be stopped.
+/// Checks that Studio asks before downloading a missing speech model. Cancel
+/// skips the download. Download shows progress beside the button without
+/// starting the microphone. The user can cancel the download or wait for a
+/// notification that the model is ready.
 #[gpui_kit::test]
 fn the_first_recording_asks_before_downloading_the_model(cx: &mut TestAppContext) {
     let test = Test::start(false, cx);
@@ -919,7 +921,6 @@ fn the_first_recording_asks_before_downloading_the_model(cx: &mut TestAppContext
     assert_eq!(test.status(cx), SpeechStatus::Idle);
     assert!(!test.microphone.on.get());
 
-    // Cancel download.
     test.click(cx);
     act(cx, test.window, |window, cx| {
         window.within("dialog").click("ok", cx)
@@ -934,10 +935,10 @@ fn the_first_recording_asks_before_downloading_the_model(cx: &mut TestAppContext
     });
 }
 
-/// Full cleanup's model alone is asked about and downloads beside the box
-/// as the speech model does, its steps naming it, and a notification
-/// follows. A download that brought nothing, because another window
-/// finished it first, says nothing.
+/// Checks that Studio asks only for the missing full cleanup model. As with
+/// the speech model, the status beside the composer names the model during
+/// download. Studio posts a notification unless another window finished
+/// first and there was nothing to download.
 #[gpui_kit::test]
 fn full_cleanups_model_downloads_as_the_speech_model_does(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -981,8 +982,8 @@ fn full_cleanups_model_downloads_as_the_speech_model_does(cx: &mut TestAppContex
     assert_eq!(test.words(cx), None);
 }
 
-/// The steps after the download shimmer their label, without motion they
-/// show it plain, and the download's count never shimmers.
+/// Checks that labels for steps after the download shimmer unless motion is
+/// reduced. The byte count stays still.
 #[gpui_kit::test]
 fn the_steps_after_the_download_shimmer_unless_motion_is_reduced(cx: &mut TestAppContext) {
     let test = Test::start(false, cx);
@@ -1018,9 +1019,9 @@ fn the_steps_after_the_download_shimmer_unless_motion_is_reduced(cx: &mut TestAp
     }
 }
 
-/// Only the download's bytes can be cancelled. In the steps after them the
-/// button is gone, and a click that was already on its way leaves the model
-/// preparing.
+/// Checks that the user can cancel only while bytes are downloading. The
+/// button disappears during preparation and loading, and a late click can't
+/// interrupt either step.
 #[gpui_kit::test]
 fn the_download_cancels_only_while_bytes_come(cx: &mut TestAppContext) {
     let test = Test::start(false, cx);
@@ -1041,8 +1042,8 @@ fn the_download_cancels_only_while_bytes_come(cx: &mut TestAppContext) {
     assert_eq!(test.words(cx), None);
 }
 
-/// Busy and a recording that fails say so in a notification. The words
-/// that went in stay.
+/// Checks that Studio notifies the user if the service is busy or a
+/// recording fails. It keeps any text already inserted.
 #[gpui_kit::test]
 fn busy_and_failures_say_so(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -1066,8 +1067,8 @@ fn busy_and_failures_say_so(cx: &mut TestAppContext) {
     assert_eq!(test.notifications(cx), 2);
 }
 
-/// A WAV file's mono 16-bit samples, at three times its rate (16 kHz to
-/// the 48 kHz the recognizer asks for), each sample repeated.
+/// Converts 16-bit mono WAV audio from 16 kHz to the recognizer's 48 kHz by
+/// repeating each sample three times.
 fn wav_at_48_khz(path: &std::path::Path) -> Vec<i16> {
     let bytes = std::fs::read(path).unwrap();
     let mut at = 12;
@@ -1084,8 +1085,8 @@ fn wav_at_48_khz(path: &std::path::Path) -> Vec<i16> {
         .collect()
 }
 
-/// A microphone that hears a WAV file and then 3 s of silence, in 20 ms
-/// pieces.
+/// A fake microphone that sends a WAV clip followed by three seconds of
+/// silence in 20 ms chunks.
 struct WavMicrophone(Vec<i16>);
 
 impl AudioInput for WavMicrophone {
@@ -1103,7 +1104,8 @@ impl AudioInput for WavMicrophone {
     }
 }
 
-/// Puts the file at `from` at `to`, a link where the system has them.
+/// Creates a symbolic link at `to` pointing to `from` on Unix. Copies the
+/// file on other platforms.
 fn link(from: &std::ffi::OsStr, to: &std::path::Path) {
     std::fs::create_dir_all(to.parent().unwrap()).unwrap();
     #[cfg(unix)]
@@ -1112,9 +1114,9 @@ fn link(from: &std::ffi::OsStr, to: &std::path::Path) {
     std::fs::copy(from, to).unwrap();
 }
 
-/// Dictates the clip after "Notes:" in an empty box. The model loads, the
-/// words go into the box as they settle, and a click lets the last ones
-/// come. The box then holds the clip's words.
+/// Types “Notes:” into an empty composer and dictates the clip. The model
+/// loads and the composer inserts words as the recognizer confirms them.
+/// After the second click, wait for the last words before checking the text.
 fn dictate_the_clip(test: &Test, cx: &mut TestAppContext) {
     test.set_text("", cx);
     test.type_text("Notes:", cx);
@@ -1139,13 +1141,15 @@ fn dictate_the_clip(test: &Test, cx: &mut TestAppContext) {
     }
 }
 
-/// A WAV file dictated through the recognizer, Arko's service and Granite
-/// Speech's real pack, without a microphone ([`dictate_the_clip`]), then
-/// again with full cleanup and the tagger's real pack. It runs only with `ARKO_TEST_SPEECH_PACK` naming Granite's
-/// int8 pack and `ARKO_TEST_SPEECH_WAV` LibriSpeech's clip 260-123286-0018,
-/// as Arko's own test does, and full cleanup only with
-/// `ARKO_TEST_CLEANUP_PACK` naming the tagger's pack. One test does both,
-/// since the process has one service, for the first folder it's given.
+/// Tests the recognizer and Arko's dictation service with the Granite Speech
+/// pack. [`dictate_the_clip`] supplies WAV audio instead of microphone
+/// input. As in Arko's test, set `ARKO_TEST_SPEECH_PACK` to Granite's int8
+/// pack and `ARKO_TEST_SPEECH_WAV` to LibriSpeech clip 260-123286-0018. The
+/// test skips dictation unless both are set.
+///
+/// Set `ARKO_TEST_CLEANUP_PACK` to the tagger pack to repeat the test with
+/// full cleanup. Both runs share a test because each process has one service
+/// that uses the first folder it receives.
 #[gpui_kit::test]
 fn a_wav_file_is_dictated_through_arkos_service(cx: &mut TestAppContext) {
     let (Some(pack), Some(wav)) = (
@@ -1159,8 +1163,8 @@ fn a_wav_file_is_dictated_through_arkos_service(cx: &mut TestAppContext) {
     let settings = root.path().join(arko::dictation::settings::FILE);
     std::fs::write(&settings, r#"{"model": "granite"}"#).unwrap();
     link(&pack, &GRANITE.pack(root.path()));
-    // The service's thread wakes the app's tasks, which the test scheduler
-    // allows as for real I/O.
+    // Let the scheduler wait for Studio tasks to wake on events from the
+    // service thread, just as it would for real I/O.
     cx.executor().allow_parking();
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
     cx.update(|cx| {
@@ -1193,9 +1197,10 @@ fn a_wav_file_is_dictated_through_arkos_service(cx: &mut TestAppContext) {
     dictate_the_clip(&test, cx);
 }
 
-/// Listening draws the session view once per level (80 ms of audio), with
-/// motion or without, and leaves the other panes as they were. The waveform
-/// scrolls in paint, so only the window's root draws on the frames between.
+/// Checks that listening redraws the session view once per audio level (80
+/// ms of audio) with or without motion. Other panes stay unchanged. The
+/// waveform scrolls during paint, so only the window root redraws between
+/// levels.
 #[gpui_kit::test]
 fn listening_draws_no_other_pane(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -1206,7 +1211,7 @@ fn listening_draws_no_other_pane(cx: &mut TestAppContext) {
         cx.update(|cx| cx.set_reduce_motion(!motion));
         let before = cx.read(|cx| view.read(cx).render_count());
         crate::testing::count_renders();
-        // A second of a 60 Hz display, and 12 levels of audio.
+        // Simulate one second at 60 Hz with 12 audio levels.
         for frame in 0..60 {
             if frame % 5 == 0 {
                 cx.update(|cx| audio.push(vec![8_000; 3_840], cx));
@@ -1234,9 +1239,9 @@ fn refuse_sends(session: &Entity<LiveSession>, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// Words given back from another window's refused send wait while this
-/// window records, and the draft keeps them meanwhile. They join the box
-/// once the recording ends.
+/// Checks that a refused message from another window waits while this window
+/// records. The draft keeps the returned text until recording ends and the
+/// composer appends it.
 #[gpui_kit::test]
 fn words_given_back_wait_for_a_recording_to_end(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);
@@ -1266,7 +1271,8 @@ fn words_given_back_wait_for_a_recording_to_end(cx: &mut TestAppContext) {
     assert_eq!(test.text(cx), "Half a thought\n\nGo on.");
 }
 
-/// Words given back that the box holds already leave its recording on.
+/// Checks that recording continues if the composer already contains the text
+/// of a refused message.
 #[gpui_kit::test]
 fn words_a_recording_box_holds_already_leave_it_recording(cx: &mut TestAppContext) {
     let test = Test::start(true, cx);

@@ -1,30 +1,33 @@
-//! What a row's height will be before the list draws it.
+//! Estimates row heights before layout. The list measures each row when it
+//! draws it. The scrollbar uses estimates for undrawn rows. Closer estimates
+//! make the thumb move more evenly and change size less as new rows come
+//! into view.
 //!
-//! The list measures a row when it draws it. For the rows it hasn't drawn,
-//! its scrollbar counts the heights estimated here, so the closer they are,
-//! the more evenly the thumb moves and the less its size changes as the
-//! reader scrolls onto new rows. An estimate is made from what is known of
-//! a row without laying it out:
+//! The calculation depends on the row type:
 //!
-//! - rows of fixed layout (a separator, a call's line, a footer, a worker's
-//!   card, a thumbnail) exactly, from the theme's sizes
-//! - code and a call's output as their lines, as many as the row shows,
-//!   times the code's line height, a call's long lines broken as their
-//!   plans break them ([`super::wrap`]) in the code font's own widths
-//! - prose (a message, a paragraph, a heading, a list, a thinking's text)
-//!   as the lines its characters wrap to at the row's width, times the line
-//!   height, from the font's average character width.
+//! - Fixed layouts use exact sizes from the theme. These include separators,
+//!   call lines, footers, worker cards, and thumbnails.
 //!
-//! Each font's average character width is measured once with the text
-//! system, from a sample of prose, and again when the fonts, their sizes or
-//! the zoom change. The characters of a row's text are counted once, when
-//! the text comes or changes, so an estimate costs a few multiplications.
+//! - Code and call output use the number of visible lines times the code
+//!   line height. Long lines in call output break according to the same
+//!   plans used for drawing ([`super::wrap`]) with the actual code font
+//!   widths.
+//!
+//! - For messages, paragraphs, headings, lists, and thoughts, the estimate
+//!   uses average character width to predict how many lines fit at the row
+//!   width. The number of lines times the line height gives the height of
+//!   the text.
+//!
+//! The text system measures each font's average character width once from a
+//! prose sample and again when fonts, sizes, or zoom change. Character counts
+//! are computed when the text arrives or changes, so each estimate takes
+//! only a few multiplications.
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
-/// How tall a line of text is, as a share of its font's size (GPUI's
-/// default line height, which the transcript's text keeps).
+/// GPUI's default line height as a fraction of the font size. The transcript
+/// uses this default.
 pub(super) const LINE_HEIGHT: f32 = 1.618_034;
 
 /// The prose the fonts' average character width is measured on, sentences
@@ -35,9 +38,8 @@ const SAMPLE: &str = "The parser keeps the block open while text streams in, and
     tests with cargo test -p parse, then check that every one of them passes \
     before you commit the change and push it to the branch for review.";
 
-/// A font's average character width, and how many characters a wrapped
-/// line leaves unused at its end, on average (the line breaks between
-/// words).
+/// The font's average character width and the average number of unused
+/// character positions at the end of a line due to word wrapping.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Font {
     /// The size it was measured at.
@@ -47,7 +49,7 @@ pub(super) struct Font {
 }
 
 impl Font {
-    /// The lines `chars` characters wrap to in `width` pixels.
+    /// Estimates how many lines `chars` characters take at `width` pixels.
     pub fn lines(&self, chars: u32, width: f32) -> f32 {
         if chars == 0 {
             return 1.;
@@ -56,13 +58,14 @@ impl Font {
         (chars as f32 / per_line).ceil()
     }
 
-    /// The width of a character, on average (of every one, in a monospaced
-    /// font).
+    /// Returns the average character width. In a monospaced font every
+    /// character has this width.
     pub fn advance(&self) -> f32 {
         self.advance
     }
 
-    /// The lines of a text whose hard lines have `lines` characters each.
+    /// Estimates the wrapped line count from the character count of each
+    /// hard line in `lines`.
     pub fn text_lines(&self, lines: &[u32], width: f32) -> f32 {
         if lines.is_empty() {
             return 1.;
@@ -146,14 +149,13 @@ impl Key {
     }
 }
 
-/// The sizes the rows are laid out with, in pixels (lines, fonts and the
-/// theme's rem).
+/// Line heights, font sizes, and the theme's rem size in pixels.
 #[derive(Debug, Clone)]
 pub(super) struct Metrics {
     key: Key,
     pub rem: f32,
-    /// Line heights of the interface's text at its sizes: extra small
-    /// (0.75 rem), small (0.875 rem) and normal (1 rem).
+    /// Line heights for extra small (0.75 rem), small (0.875 rem), and normal
+    /// (1 rem) interface text.
     pub line_xs: f32,
     pub line_sm: f32,
     pub line: f32,
@@ -182,12 +184,13 @@ impl Metrics {
         self.key == *key
     }
 
-    /// What the sizes were measured for.
+    /// Returns the settings used for these measurements.
     pub fn key(&self) -> &Key {
         &self.key
     }
 
-    /// Resolving a new font weight can take a frame, so measure off the UI thread.
+    /// Measures fonts off the UI thread because resolving a new weight can
+    /// take a frame.
     pub fn measure(key: Key, window: &Window, cx: &App) -> Task<Self> {
         let rem = f32::from(key.rem);
         let snap = |size: f32| f32::from(window.pixel_snap(px(size * LINE_HEIGHT)));
@@ -236,11 +239,10 @@ impl Metrics {
     }
 }
 
-/// The rows a text in the code font takes in `width` pixels, each of its
-/// hard lines wrapped as GPUI wraps text: at the start of a word after a
-/// space, or before a character that isn't part of a word, and in a word
-/// only where no such place came since the row began. `widths` gives each
-/// character's width.
+/// Counts the rows of code text that wrap at `width` pixels using the
+/// character widths in `widths`. Each hard line wraps as in GPUI. A break
+/// can fall at the start of a word after a space or before a non-word
+/// character. Only a row without such a break splits a word.
 pub(super) fn mono_rows(text: &str, width: f32, widths: &mut impl FnMut(char) -> f32) -> usize {
     text.split('\n')
         .map(|line| wrapped_rows(line.trim_end_matches('\r'), width, widths))
@@ -251,7 +253,7 @@ pub(super) fn mono_rows(text: &str, width: f32, widths: &mut impl FnMut(char) ->
 /// `LineLayout::compute_wrap_boundaries` breaks it.
 fn wrapped_rows(line: &str, width: f32, widths: &mut impl FnMut(char) -> f32) -> usize {
     let mut rows = 1;
-    // How far the line has gone, where the row starts and where it may
+    // How far the line has gone, where the row starts, and where it may
     // break.
     let mut used = 0.;
     let mut start = 0.;
@@ -312,16 +314,15 @@ fn word_char(c: char) -> bool {
         || matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
 }
 
-/// The characters of each hard line of `text` (its lines between
-/// newlines).
+/// Counts characters in each line of `text` between newlines.
 pub(super) fn hard_lines(text: &str) -> Vec<u32> {
     text.split('\n')
         .map(|line| line.trim_end_matches('\r').chars().count() as u32)
         .collect()
 }
 
-/// What a block of Markdown takes to estimate its height, counted from its
-/// source when it comes or changes.
+/// The information needed to estimate a Markdown block's height. Counts come
+/// from the source when it arrives or changes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) enum BlockFacts {
     /// The characters a paragraph shows (its soft line breaks are
@@ -333,7 +334,8 @@ pub(super) enum BlockFacts {
         level: u8,
         chars: u32,
     },
-    /// A list's items, each one's depth (0 at the top) and characters.
+    /// Nesting depth (zero at the top level) and character count per list
+    /// item.
     List(Vec<(u8, u32)>),
     /// The characters of each line of a code block's code.
     Code(Vec<u32>),
@@ -376,8 +378,8 @@ impl BlockFacts {
 
 use gpui_kit::component::text;
 
-/// The characters Markdown `source` shows: without emphasis and code marks
-/// and without the destinations of links, its line breaks as spaces.
+/// Counts visible characters in Markdown `source`. Omits emphasis and code
+/// delimiters and link destinations. Line breaks count as spaces.
 pub(super) fn prose_chars(source: &str) -> u32 {
     let mut chars = 0;
     let mut in_link_target = false;
@@ -423,8 +425,8 @@ fn code_line_chars(source: &str) -> Vec<u32> {
         .collect()
 }
 
-/// A list's items from its source, each one's depth and the characters
-/// it shows.
+/// Returns the nesting depth and visible character count of each list item
+/// in `source`.
 fn list_items(source: &str) -> Vec<(u8, u32)> {
     let mut items: Vec<(u8, u32)> = Vec::new();
     for line in source.lines() {
@@ -469,9 +471,8 @@ fn list_marker(line: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
 
-    /// Lines wrap as the window wraps them: at a word's start, a whole
-    /// word to the next row where it fits there, each character as wide as
-    /// the font draws it.
+    /// Checks that wrapping matches the window. A word that fits on the next
+    /// row wraps at its start. Each character uses its actual font width.
     #[test]
     fn monospaced_lines_wrap_a_word_at_a_time() {
         let mono_rows = |text: &str, columns: usize| {
@@ -483,7 +484,8 @@ mod tests {
             super::mono_rows(text, columns as f32, &mut cells)
         };
         let word = "word".repeat(8);
-        // "// " and three words of 32: each word to a row of its own at 50.
+        // At 50 columns, the "// " prefix and three 32-character words fit
+        // one word per row.
         let line = format!("// {word} {word} {word}");
         assert_eq!(mono_rows(&line, 50), 3);
         assert_eq!(mono_rows(&line, 70), 2);

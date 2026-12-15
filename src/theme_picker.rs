@@ -1,8 +1,10 @@
-//! The light or dark theme setting: a button naming the chosen theme, which
-//! opens a searchable list. Resting on a theme in the list shows it (after
-//! [`PREVIEW_REST`]), Enter or a click keeps it, and Esc or a click outside
-//! goes back to the chosen one. The first time the list opens it says that
-//! previews can flash, and offers to turn them off.
+//! The light and dark theme buttons show the selected theme and open a
+//! searchable list. A theme previews after the selection rests on it for
+//! [`PREVIEW_REST`]. Click or press Enter to keep it. Esc or a click
+//! outside the list restores the previous theme.
+//!
+//! The first time the list opens, a warning explains that previews can
+//! flash and offers to disable them.
 
 use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::popover::Popover;
@@ -17,7 +19,7 @@ use gpui_kit::*;
 use crate::appearance::{self, PREVIEW_REST};
 use crate::prefs;
 
-/// What previews do, said before the first one.
+/// The warning shown before the first theme preview.
 pub const FLASH_NOTICE: &str = "Resting on a theme in the list shows it. Moving between light and dark themes makes the whole window flash. If flashing light affects you, choose No previews. Settings can change this later.";
 
 pub struct ThemePicker {
@@ -69,8 +71,8 @@ impl ThemePicker {
         self.open
     }
 
-    /// Opens the list on the chosen theme, or closes it, going back to the
-    /// chosen theme.
+    /// Opens the list at the chosen theme or closes it and restores that
+    /// theme.
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if open == self.open {
             return;
@@ -106,7 +108,7 @@ impl ThemePicker {
         cx.notify();
     }
 
-    /// The selection moved to `name`: show it once it rests there.
+    /// Previews `name` once the selection rests on it.
     fn rest_on(&mut self, name: SharedString, cx: &mut Context<Self>) {
         let appearance = &prefs::get(cx).appearance;
         if !appearance.theme_previews || !appearance.flash_notice {
@@ -226,7 +228,7 @@ impl Render for ThemePicker {
     }
 }
 
-/// The themes of one mode, filtered by the search.
+/// Search results for one appearance mode.
 pub struct ThemeList {
     picker: WeakEntity<ThemePicker>,
     dark: bool,
@@ -235,9 +237,10 @@ pub struct ThemeList {
     shown: Vec<usize>,
     /// The selected theme, an index into `names`.
     selected: Option<usize>,
-    /// The picker moves the selection itself: no preview.
+    /// Whether the picker moved the selection itself. This suppresses the
+    /// preview.
     quiet: bool,
-    /// The search, as typed.
+    /// The search query as typed.
     query: String,
 }
 
@@ -311,7 +314,8 @@ impl ListDelegate for ThemeList {
             return;
         }
         if let Some(name) = index.and_then(|index| self.name(index)) {
-            // Deferred: the picker may be the one moving the selection.
+            // Defer the preview because the picker itself may be moving the
+            // selection.
             let picker = self.picker.clone();
             cx.defer(move |cx| {
                 picker

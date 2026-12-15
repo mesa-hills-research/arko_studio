@@ -1,6 +1,6 @@
-//! End-to-end tests: the app's windows on arko's real engine, its sessions
-//! answered by arko's mock model server. The engine runs on threads of its
-//! own, in real time, and `wait_until` lets the app follow it.
+//! End-to-end tests run Studio windows with the Arko engine and Arko's mock
+//! model server. The engine runs in real time on its own threads.
+//! `wait_until` lets Studio process updates from those threads.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,8 +19,9 @@ use crate::transcript::TranscriptView;
 use crate::workspace::Workspace;
 use crate::{Startup, menus};
 
-/// An app on a real Arko folder in a temporary folder, its sessions on
-/// `mock`, a new agent session set to work in `work`.
+/// A Studio app with an Arko data folder in a temporary directory. Sessions
+/// use `mock` as the model server. The working directory for a new Agent
+/// session is `work`.
 struct App {
     _temp: tempfile::TempDir,
     root: PathBuf,
@@ -33,7 +34,8 @@ fn start(cx: &mut TestAppContext, mock: &Mock) -> App {
     start_with(cx, mock, |backend| backend)
 }
 
-/// As [`start`], on the backend `backend` makes of the usual one.
+/// Starts the app as in [`start`] but calls `backend` to customize the
+/// default backend first.
 fn start_with(
     cx: &mut TestAppContext,
     mock: &Mock,
@@ -64,8 +66,8 @@ fn start_in_with(
     work: PathBuf,
     backend: impl FnOnce(ArkoBackend) -> ArkoBackend,
 ) -> App {
-    // The engine's threads wake the app's tasks: the test scheduler lets
-    // them, as for real I/O.
+    // Allow the test scheduler to wait for the engine's threads to wake
+    // Studio tasks, just as it would for real I/O.
     cx.executor().allow_parking();
     let backend = Arc::new(backend(
         ArkoBackend::new(&root).with_configure(mock.configure()),
@@ -94,7 +96,7 @@ impl App {
         act(cx, self.window, |window, cx| window.press("enter", cx));
     }
 
-    /// The texts of the shown session's feed.
+    /// Returns the text of each item in the current session's feed.
     fn feed(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.feed_of(self.shown(cx).as_ref(), cx)
     }
@@ -125,7 +127,7 @@ impl App {
         });
     }
 
-    /// The shown transcript, once the window has drawn it.
+    /// Draws the window and returns the current transcript if there is one.
     fn transcript(&self, cx: &mut TestAppContext) -> Option<Entity<TranscriptView>> {
         cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
             .unwrap();
@@ -139,7 +141,7 @@ impl App {
         })
     }
 
-    /// Waits for the shown transcript to have at least `rows` rows.
+    /// Waits until the current transcript has at least `rows` rows.
     fn wait_for_rows(&self, cx: &mut TestAppContext, rows: usize) {
         wait_until(cx, "the transcript's rows", |cx| {
             self.transcript(cx)
@@ -159,7 +161,7 @@ impl App {
         })
     }
 
-    /// Closes every session, as quitting does, and waits for them to end.
+    /// Closes all sessions as on quit and waits for them to end.
     fn close_all(&self, cx: &mut TestAppContext) {
         act(cx, self.window, |window, cx| {
             let sessions = LiveSessions::all(cx);
@@ -171,7 +173,7 @@ impl App {
     }
 }
 
-/// The mock model's turn: a reply, or after `delay`.
+/// Returns a mock reply after `delay` or immediately if `delay` is zero.
 fn answer(text: &'static str, delay: Duration) -> Answer {
     if delay.is_zero() {
         reply("r1", text)
@@ -191,14 +193,14 @@ fn a_first_message_starts_a_session_and_its_reply_arrives(cx: &mut TestAppContex
     });
     let app = start(cx, &mock);
     app.send(cx, "Count the pears.");
-    // At once: the session shows, named by its first message, and the
-    // composer is empty again.
+    // Studio immediately uses the first message as the session title and
+    // clears the composer.
     assert_eq!(
         open_title(&app.workspace, cx).as_deref(),
         Some("Count the pears.")
     );
     assert_eq!(app.composer_text(cx), "");
-    // Last used starts the next new session as this one started.
+    // With Last used, the next session also starts in Agent mode.
     assert_eq!(
         cx.read(|cx| crate::prefs::get(cx).new_sessions.last_mode),
         Some(crate::prefs::NewSessionMode::Agent)
@@ -207,12 +209,13 @@ fn a_first_message_starts_a_session_and_its_reply_arrives(cx: &mut TestAppContex
     assert!(mock.was_sent("Count the pears."));
     // The transcript shows the message and its reply.
     app.wait_for_rows(cx, 2);
-    // The turn's end comes after its reply, and draws the transcript again.
+    // The turn ends after the reply arrives. Wait for that final redraw
+    // before measuring redraws during typing.
     wait_until(cx, "the turn to end", |cx| {
         app.shown(cx)
             .is_some_and(|session| cx.read(|cx| !session.read(cx).is_working()))
     });
-    // Typing in the composer draws the composer, not the transcript.
+    // Typing should redraw the composer but not the transcript.
     let transcript = app.transcript(cx).unwrap();
     let draw = |cx: &mut TestAppContext| {
         cx.run_until_parked();
@@ -223,8 +226,8 @@ fn a_first_message_starts_a_session_and_its_reply_arrives(cx: &mut TestAppContex
     draw(cx);
     let drawn = cx.read(|cx| transcript.read(cx).render_count());
     for key in ["a", "b", "c", "backspace"] {
-        // As the platform delivers it (the test's `press` draws the whole
-        // window again, around the key).
+        // Dispatch the key as the platform does. The test helper `press`
+        // would redraw the whole window around each keystroke.
         cx.update_window(app.window, |_, window, cx| {
             window.dispatch_keystroke(gpui_kit::Keystroke::parse(key).unwrap(), cx)
         })
@@ -233,7 +236,8 @@ fn a_first_message_starts_a_session_and_its_reply_arrives(cx: &mut TestAppContex
     }
     assert_eq!(app.composer_text(cx), "ab");
     assert_eq!(cx.read(|cx| transcript.read(cx).render_count()), drawn);
-    // It's in Arko's folder, listed in the sidebar and kept in the history.
+    // Arko saves the session in its data folder. Studio lists it in the
+    // sidebar and keeps the message in the input history.
     wait_until(cx, "the sidebar to list it", |cx| {
         cx.read(|cx| {
             app.workspace
@@ -252,8 +256,8 @@ fn a_first_message_starts_a_session_and_its_reply_arrives(cx: &mut TestAppContex
         cx.read(|cx| crate::history::InputHistory::entries(cx).to_vec()),
         ["Count the pears."]
     );
-    // A name that comes while the session is open and idle (a model's, a
-    // rename) reaches the title bar and the sidebar's row.
+    // When a model or user renames an open but idle session, both the title
+    // bar and the sidebar update.
     let shown = app.shown(cx).unwrap();
     cx.update(|cx| shown.update(cx, |session, cx| session.rename("Pears".into(), cx)));
     assert_eq!(open_title(&app.workspace, cx).as_deref(), Some("Pears"));
@@ -275,8 +279,8 @@ fn a_first_message_starts_a_session_and_its_reply_arrives(cx: &mut TestAppContex
     );
 }
 
-/// A recording in a session's box favours that session's words, so the
-/// dictation opens with the session's feed and details.
+/// Checks that dictation in the composer uses the session's feed and details
+/// to favour words from that session.
 #[gpui_kit::test]
 fn a_recording_favours_the_words_of_its_session(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -288,7 +292,8 @@ fn a_recording_favours_the_words_of_its_session(cx: &mut TestAppContext) {
     use crate::dictation::{Opened, Service, Speech};
     use crate::live::Link;
 
-    /// Says whether each dictation it opens has a session, and refuses it.
+    /// A mock service that records whether each dictation request includes a
+    /// session and refuses every request.
     struct Sessions(Rc<RefCell<Vec<bool>>>);
 
     impl Service for Sessions {
@@ -337,9 +342,10 @@ fn a_recording_favours_the_words_of_its_session(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// A name an engine gives a session that the window isn't showing (a
-/// model's, after its first message) reaches the sidebar's row and the
-/// palette's entry without the window coming forward again.
+/// Checks that the sidebar and command palette update when the engine
+/// reports a new name for a background session. For example, a model might
+/// name the session after its first message. The window needn't regain
+/// focus.
 #[gpui_kit::test]
 fn a_name_given_to_a_session_in_the_background_reaches_the_sidebar_and_the_palette(
     cx: &mut TestAppContext,
@@ -352,7 +358,8 @@ fn a_name_given_to_a_session_in_the_background_reaches_the_sidebar_and_the_palet
     wait_until(cx, "the first turn to end", |cx| {
         cx.read(|cx| !first.read(cx).is_working())
     });
-    // A second session in the same window: the first is in the background.
+    // Open a second session in the same window to put the first in the
+    // background.
     act(cx, app.window, |window, cx| window.press("secondary-n", cx));
     app.send(cx, "Count the apples.");
     app.wait_for_text(cx, "Done.");
@@ -360,7 +367,6 @@ fn a_name_given_to_a_session_in_the_background_reaches_the_sidebar_and_the_palet
         open_title(&app.workspace, cx).as_deref(),
         Some("Count the apples.")
     );
-    // The first is given a name, which its engine says.
     cx.update(|cx| first.update(cx, |session, cx| session.rename("Pear count".into(), cx)));
     let listed = |cx: &mut TestAppContext| {
         cx.read(|cx| {
@@ -383,10 +389,10 @@ fn a_name_given_to_a_session_in_the_background_reaches_the_sidebar_and_the_palet
     app.close_all(cx);
 }
 
-/// A name a model is still being asked for goes on after its session
-/// closes, and it is kept for the next time the session is listed. Quitting
-/// the app ends it, and what the model answers after the app quit isn't
-/// kept.
+/// Checks what happens to a pending request for a model to name a session.
+/// Closing the session leaves the request running and the new name appears
+/// in subsequent listings. Quitting Studio cancels the request and discards
+/// any late reply.
 fn name_asked_after_the_session_closed(cx: &mut TestAppContext, quits: bool) {
     use arko::session_names::Way;
     use arko::testing::{NamingFake, NamingStep, name_sessions_with};
@@ -404,7 +410,6 @@ fn name_asked_after_the_session_closed(cx: &mut TestAppContext, quits: bool) {
     wait_until(cx, "the model to be asked", |_| {
         fake.ways_asked().len() == 1
     });
-    // The session closes. The name is still being asked for.
     app.close_all(cx);
     if quits {
         cx.quit();
@@ -424,8 +429,8 @@ fn name_asked_after_the_session_closed(cx: &mut TestAppContext, quits: bool) {
     }
 }
 
-/// Waits up to 10 s of real time for `done`, which the engine's threads
-/// bring about (the test clock may run faster than they do).
+/// Waits up to 10 seconds of real time for `done` to return true. The test
+/// clock can advance faster than the engine threads can run.
 fn until_real(cx: &mut TestAppContext, what: &str, mut done: impl FnMut() -> bool) {
     let started = std::time::Instant::now();
     while !done() {
@@ -461,7 +466,6 @@ fn escape_stops_a_turn_and_send_comes_back(cx: &mut TestAppContext) {
         assert!(window.try_find("stop").is_some(), "Stop instead of Send");
         assert!(window.try_find("send").is_none());
     });
-    // What is written now joins the task.
     let view = cx.read(|cx| app.workspace.read(cx).session_view().clone());
     assert_eq!(
         cx.read(|cx| view.read(cx).placeholder(cx)),
@@ -479,11 +483,13 @@ fn escape_stops_a_turn_and_send_comes_back(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// A mock model that asks `questions` (with `wait` when given) in its first
-/// turn and goes on, and answers "Thanks." once the user's answer comes.
+/// Starts a mock model that calls `ask_user` with `questions` and `wait` on
+/// its first turn. It continues in the meantime and replies “Thanks.” when
+/// the user answers.
 fn asking(questions: serde_json::Value, wait: bool) -> Mock {
     Mock::start(move |_, body| {
-        // (The tool's description has examples of its own, of q3 and q4.)
+        // Check for q1 because the tool description includes examples for q3
+        // and q4.
         if body.contains("The user answered q1") || body.contains("This message answers q1") {
             answer("Thanks.", Duration::ZERO)
         } else if body.contains("Asked q1") {
@@ -497,14 +503,14 @@ fn asking(questions: serde_json::Value, wait: bool) -> Mock {
 }
 
 impl App {
-    /// Sends `text`, then lets the keys rest, so the user no longer counts
-    /// as typing when the agent's questions come.
+    /// Sends `text` and advances the clock so Studio no longer counts the
+    /// user as typing when the questions arrive.
     fn send_and_rest(&self, cx: &mut TestAppContext, text: &str) {
         self.send(cx, text);
         cx.executor().advance_clock(Duration::from_secs(3));
     }
 
-    /// Draws the window and says whether it shows `id`.
+    /// Draws the window and returns whether `id` is visible.
     fn shows(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
@@ -514,11 +520,11 @@ impl App {
     }
 }
 
-/// Questions that come while the message box is empty open the answer
-/// panel by itself. Its choices, "You decide" and "Other" reach the agent
-/// as one note, the words in Other with a choice or "You decide" too. The
-/// answers stay in a user bubble below the questions, including after the
-/// session resumes.
+/// Checks that questions open the answer panel automatically when the
+/// message box is empty. The agent receives one note with the user's
+/// choices, “You decide”, and any text from Other. The user can add text
+/// to either kind of answer. The answers remain in a user bubble below the
+/// questions even after the session resumes.
 #[gpui_kit::test]
 fn the_agents_questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
     let mock = asking(
@@ -615,10 +621,10 @@ fn the_agents_questions_are_answered_in_the_panel(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// When worker billing asks first, a worker the main agent starts on a
-/// model billed per token waits for the user's OK in the approval tray.
-/// Approve starts it, with the words typed going to the agent, and its
-/// report reaches the agent.
+/// Checks the approval tray when the main agent requests a worker billed
+/// per token. If worker billing requires confirmation, the worker waits
+/// until the user clicks Approve. The agent receives the user's typed
+/// message and the worker's report.
 #[gpui_kit::test]
 fn a_worker_billed_per_token_starts_once_approved_in_the_tray(cx: &mut TestAppContext) {
     const RUN: &str = "You are agent run";
@@ -664,7 +670,8 @@ fn a_worker_billed_per_token_starts_once_approved_in_the_tray(cx: &mut TestAppCo
     act(cx, app.window, |window, cx| {
         window.input("Keep it short", cx)
     });
-    // Approve takes it once it showed for long enough to read.
+    // Approve becomes available once the user has had time to read the
+    // request.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
             arko::approvals::ShownApprovals::READ_MS,
@@ -680,8 +687,8 @@ fn a_worker_billed_per_token_starts_once_approved_in_the_tray(cx: &mut TestAppCo
     app.close_all(cx);
 }
 
-/// Esc from the message box closes the panel and attaches the questions
-/// to the message box, and the next message answers them.
+/// Checks that Esc in the message box closes the panel and attaches the
+/// questions to the message box. The next message answers them.
 #[gpui_kit::test]
 fn the_next_message_answers_the_questions_attached(cx: &mut TestAppContext) {
     let mock = asking(
@@ -709,10 +716,10 @@ fn the_next_message_answers_the_questions_attached(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// While questions are open, the transcript shows only their card's line,
-/// which opens the answer panel. Answered, they join the record under it,
-/// and the session resumed shows the same record, with the user's message
-/// as typed, without Arko's labels.
+/// Checks that open questions occupy a single line in the transcript.
+/// Clicking that line opens the answer panel. After the user replies, the
+/// transcript shows the questions below the line and the message as typed,
+/// without Arko's labels. Resuming the session preserves that record.
 #[gpui_kit::test]
 fn a_question_card_is_a_line_then_a_record_that_a_resume_keeps(cx: &mut TestAppContext) {
     let mock = asking(
@@ -793,9 +800,9 @@ fn a_question_card_is_a_line_then_a_record_that_a_resume_keeps(cx: &mut TestAppC
     app.close_all(cx);
 }
 
-/// A command typed while the agent waits for an answer runs, and the
-/// question stays open. A long question scrolls inside the panel, which
-/// leaves the message box on screen.
+/// Checks that a command runs while the agent waits for an answer and leaves
+/// the question open. Long questions scroll within the panel so the message
+/// box stays visible.
 #[gpui_kit::test]
 fn a_command_typed_while_the_agent_waits_runs_and_the_question_stays(cx: &mut TestAppContext) {
     let plan: Vec<String> = (1..=60).map(|step| format!("{step}. A step.")).collect();
@@ -847,7 +854,6 @@ fn a_slash_command_is_completed_from_the_menu_and_runs(cx: &mut TestAppContext) 
     });
     act(cx, app.window, |window, cx| window.press("tab", cx));
     assert_eq!(app.composer_text(cx), "/cost");
-    // The command is complete: Enter sends it, and the session answers.
     act(cx, app.window, |window, cx| window.press("enter", cx));
     assert_eq!(app.composer_text(cx), "");
     app.wait_for_text(cx, "/cost");
@@ -859,7 +865,7 @@ fn a_slash_command_is_completed_from_the_menu_and_runs(cx: &mut TestAppContext) 
     app.close_all(cx);
 }
 
-/// The tools a request offered, by name.
+/// Returns the names of the tools offered in the request.
 fn offered(body: &str) -> Vec<String> {
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
     body["tools"]
@@ -870,7 +876,8 @@ fn offered(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// The tools offered with the request that sent `text`.
+/// Returns the names of the tools offered in the last request containing
+/// `text`.
 fn offered_with(mock: &Mock, text: &str) -> Vec<String> {
     let bodies = mock.bodies.lock().unwrap();
     let body = bodies
@@ -880,15 +887,15 @@ fn offered_with(mock: &Mock, text: &str) -> Vec<String> {
     offered(body)
 }
 
-/// A session offers run_code once `/tools` typed in the composer asks for
-/// it, as in the terminal. Classic, a session's default, doesn't.
+/// Checks that entering `/tools both` in the composer enables `run_code` as
+/// it does in the terminal. The default Classic mode omits `run_code`.
 #[cfg(feature = "code-mode")]
 #[gpui_kit::test]
 fn a_session_offers_run_code_when_its_tools_ask_for_it(cx: &mut TestAppContext) {
     use arko::code_mode::{RUN_CODE, Tools};
     let mock = Mock::start(|_, _| answer("Done.", Duration::ZERO));
     let app = start(cx, &mock);
-    // (Chosen, so ARKO_TOOLS in the test's environment doesn't decide.)
+    // Select Classic explicitly to override ARKO_TOOLS in the environment.
     cx.update(|cx| {
         crate::prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(Tools::Classic))
     });
@@ -916,8 +923,8 @@ fn a_session_offers_run_code_when_its_tools_ask_for_it(cx: &mut TestAppContext) 
     app.close_all(cx);
 }
 
-/// A new session takes the tools Settings › Sessions chose, here code,
-/// whose agents reach the shell only from code.
+/// Checks that new sessions use the tools selected in Settings › Sessions.
+/// In Code mode, agents can use the shell only through code.
 #[cfg(feature = "code-mode")]
 #[gpui_kit::test]
 fn a_new_session_takes_the_tools_of_its_preferences(cx: &mut TestAppContext) {
@@ -933,10 +940,10 @@ fn a_new_session_takes_the_tools_of_its_preferences(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// On the ChatGPT login, the context window in the session info raises the
-/// main agent's through Arko's `/context-window`, which keeps it in Arko's
-/// folder, and shows the size once the session's status says it. Arko takes
-/// a change while a turn works too.
+/// Checks that users signed in with ChatGPT can increase the main agent's
+/// context window from session info, even during a turn. Arko saves the size
+/// in its data folder via `/context-window`. Studio displays the new size
+/// once the session reports it in the status.
 #[gpui_kit::test]
 fn the_context_window_raises_the_main_agents_window(cx: &mut TestAppContext) {
     let (go, gone) = tokio::sync::watch::channel(false);
@@ -985,7 +992,7 @@ fn the_context_window_raises_the_main_agents_window(cx: &mut TestAppContext) {
             window.within("popup-menu").click(item, cx)
         });
     };
-    // The most it takes, the last of its sizes.
+    // The last menu item selects the largest context window.
     choose(cx, 7);
     wait_until(cx, "the raised window", |cx| {
         shown(cx).as_deref() == Some("Context window, 872k")
@@ -995,8 +1002,8 @@ fn the_context_window_raises_the_main_agents_window(cx: &mut TestAppContext) {
     let kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(kept, serde_json::json!({ "gpt-6-luna": 872_000 }));
-    // While a turn works. (The info has the focus, so the message goes to
-    // the session itself.)
+    // Change the size during a turn. Session info has focus, so send the
+    // message directly to the session.
     session
         .update(cx, |session, cx| {
             let message = arko::Message {
@@ -1019,15 +1026,15 @@ fn the_context_window_raises_the_main_agents_window(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// A worker whose request fails with an error no retry gets past stops,
-/// and its stop notifies in the words of Arko's terminal, with the
-/// provider's reason. A worker the user stops from the workers panel
-/// notifies nothing.
+/// Checks the notification when a worker stops after a request fails with a
+/// persistent error. Studio uses the same wording as Arko in the terminal
+/// and includes the provider's reason. Stopping a worker from the workers
+/// panel produces no notification.
 #[gpui_kit::test]
 fn a_worker_stopped_by_an_error_notifies_and_one_the_user_stops_doesnt(cx: &mut TestAppContext) {
     const RUN: &str = "You are agent run";
     let (go, gone) = tokio::sync::watch::channel(false);
-    // r1's request fails once the app follows it.
+    // Delay r1's failure until Studio lists it as active.
     let (refuse, refusing) = tokio::sync::watch::channel(false);
     let mock = Mock::start(move |_, body| {
         if body.contains(&format!("{RUN} r1")) {
@@ -1043,7 +1050,7 @@ fn a_worker_stopped_by_an_error_notifies_and_one_the_user_stops_doesnt(cx: &mut 
             });
         }
         if body.contains(&format!("{RUN} r2")) {
-            // It works until it's stopped.
+            // Keep r2 running until the user stops it.
             let mut gone = gone.clone();
             let done = arko::testing::complete("w1", "Reviewed.");
             return Box::pin(async move {
@@ -1121,7 +1128,8 @@ fn a_worker_stopped_by_an_error_notifies_and_one_the_user_stops_doesnt(cx: &mut 
     wait_until(cx, "r2 to stop", |cx| {
         worker(cx, "r2").is_some_and(|worker| worker.state == arko::remote::WorkerState::Stopped)
     });
-    // (Once the status no longer counts it running, closing asks nothing.)
+    // Once the session reports no running workers, closing it no longer
+    // requires confirmation.
     wait_until(cx, "no worker running", |cx| {
         cx.read(|cx| session.read(cx).reading().workers_running.is_empty())
     });
@@ -1136,8 +1144,8 @@ fn a_worker_stopped_by_an_error_notifies_and_one_the_user_stops_doesnt(cx: &mut 
     app.close_all(cx);
 }
 
-/// A handover size set for the workers' model while the session info shows
-/// appears beside the workers' size, with no need to open the info again.
+/// Checks that session info updates while open to show the handover size for
+/// the workers' model alongside the general worker setting.
 #[gpui_kit::test]
 fn a_size_set_for_the_workers_model_shows_in_the_open_info(cx: &mut TestAppContext) {
     let mock = Mock::start(|_, _| answer("Checked.", Duration::ZERO));
@@ -1177,8 +1185,8 @@ fn a_size_set_for_the_workers_model_shows_in_the_open_info(cx: &mut TestAppConte
         .unwrap();
     app.wait_for_text(cx, "Workers on luna hand over at 90k");
     wait_until(cx, "the size for the model", &shown);
-    // The workers' size set to the model's leaves nothing to say, and
-    // another brings it back.
+    // Hide the model's handover size when it matches the general worker
+    // setting. Show it again when the two differ.
     for (line, shows) in [
         ("/handover-at workers 90k", false),
         ("/handover-at workers 150k", true),
@@ -1193,8 +1201,8 @@ fn a_size_set_for_the_workers_model_shows_in_the_open_info(cx: &mut TestAppConte
     app.close_all(cx);
 }
 
-/// A handover size set for a worker shows in its view in the workers panel
-/// as Arko's list of workers says it, while the panel shows.
+/// Checks that the open workers panel updates a worker's handover size when
+/// Arko reports the new size in its worker list.
 #[gpui_kit::test]
 fn a_size_set_for_a_worker_shows_in_its_view(cx: &mut TestAppContext) {
     const RUN: &str = "You are agent run";
@@ -1241,9 +1249,9 @@ fn a_size_set_for_a_worker_shows_in_its_view(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// The switches for what agents add, changed in Settings while a session is
-/// open, reach its status, which its web page shows, with nothing in its
-/// transcript. Its project's .arko folder follows the git switch.
+/// Checks that changing project skill review and Git settings updates the
+/// open session's status on its web page without adding transcript entries.
+/// The Git setting also applies to the project's `.arko` folder.
 #[gpui_kit::test]
 fn a_switch_changed_in_settings_reaches_the_open_session_silently(cx: &mut TestAppContext) {
     use crate::settings_page::{EXTENSIONS_PAGE, PROFILES_PAGE};
@@ -1287,7 +1295,6 @@ fn a_switch_changed_in_settings_reaches_the_open_session_silently(cx: &mut TestA
         !live(cx).keep_agents_files_out_of_git
     });
     assert!(!ignore.exists(), "the session's project follows it");
-    // No item says the switches or the command that sets them.
     let feed = app.feed_of(Some(&session), cx);
     assert!(
         !feed.iter().any(|item| {
@@ -1317,7 +1324,8 @@ fn a_session_streams_on_while_the_window_shows_another(cx: &mut TestAppContext) 
     });
     let slow_id: SessionId = cx.read(|cx| slow.read(cx).id().cloned().unwrap());
 
-    // A second session in the same window: the first keeps working.
+    // The first session keeps working while a second opens in the same
+    // window.
     act(cx, app.window, |window, cx| window.press("secondary-n", cx));
     assert_eq!(open_title(&app.workspace, cx), None);
     app.send(cx, "The quick one.");
@@ -1332,7 +1340,8 @@ fn a_session_streams_on_while_the_window_shows_another(cx: &mut TestAppContext) 
                 })
                 .unwrap()
     });
-    // It ends out of sight: the sidebar's dot says so until the window shows it.
+    // When the background turn ends, the sidebar shows a dot until the
+    // window displays that session again.
     wait_until(cx, "the slow reply", |cx| {
         app.feed_of(Some(&slow), cx)
             .iter()
@@ -1349,7 +1358,7 @@ fn a_session_streams_on_while_the_window_shows_another(cx: &mut TestAppContext) 
     });
     assert!(!has_news(cx));
     assert_eq!(cx.read(|cx| LiveSessions::all(cx).len()), 2);
-    // Its transcript was kept, with the answer that came meanwhile.
+    // The transcript now includes the reply that arrived in the background.
     app.wait_for_rows(cx, 2);
     app.close_all(cx);
 }
@@ -1376,7 +1385,8 @@ fn a_projects_mcp_servers_are_approved_in_a_dialog(cx: &mut TestAppContext) {
         .unwrap()
     });
     act(cx, app.window, |window, cx| window.click("mcp-refuse", cx));
-    // The session opens without them, and arko remembers the answer.
+    // The session opens without the project's MCP servers. Arko remembers
+    // the refusal.
     app.wait_for_text(cx, "Hello.");
     let approvals = std::fs::read_to_string(app.root.join("mcp-approvals.json")).unwrap();
     assert!(approvals.contains("echo"), "{approvals}");
@@ -1393,7 +1403,7 @@ fn a_session_closed_before_it_opened_never_sends_its_first_message(cx: &mut Test
     )
     .unwrap();
     app.send(cx, "Say hello.");
-    // It waits on the approval, and is closed meanwhile.
+    // Close the session while it waits for approval.
     wait_until(cx, "the approval dialog", |cx| {
         cx.update_window(app.window, |_, window, cx| {
             window.render_frame(cx);
@@ -1405,7 +1415,8 @@ fn a_session_closed_before_it_opened_never_sends_its_first_message(cx: &mut Test
     act(cx, app.window, |window, cx| {
         crate::quit::close(LiveSessions::all(cx), false, window, cx);
     });
-    // The question is answered for the user: it ends without waiting.
+    // Studio answers the prompt so the session can end without waiting for
+    // the user.
     wait_until(cx, "the session to end", |cx| {
         cx.read(|cx| !session.read(cx).is_running())
     });
@@ -1414,7 +1425,6 @@ fn a_session_closed_before_it_opened_never_sends_its_first_message(cx: &mut Test
         mock.bodies.lock().unwrap().is_empty(),
         "nothing went to the model"
     );
-    // The message it didn't send is back in the composer.
     wait_until(cx, "the message back", |cx| {
         app.composer_text(cx) == "Say hello."
     });
@@ -1428,7 +1438,7 @@ fn a_session_open_elsewhere_says_who_has_it(cx: &mut TestAppContext) {
     let work = temp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let id = testing::create_session(&root, &work, "Count the pears.");
-    // Another Arko (here, a session spawned beside the app) holds it.
+    // Start a separate Arko session outside Studio to hold the lock.
     let mut options = arko::Options {
         root: Some(root.clone()),
         session: arko::SessionChoice::Resume(id.0.clone()),
@@ -1444,7 +1454,7 @@ fn a_session_open_elsewhere_says_who_has_it(cx: &mut TestAppContext) {
         .unwrap()
         .unwrap_or_else(|error| panic!("{error}"));
     let app = start_in(cx, &mock, temp, root, work);
-    // The window says so, and shows what it showed before.
+    // The window reports the conflict and keeps the current view.
     act(cx, app.window, |window, cx| {
         let workspace = app.workspace.clone();
         workspace.update(cx, |workspace, cx| {
@@ -1458,7 +1468,7 @@ fn a_session_open_elsewhere_says_who_has_it(cx: &mut TestAppContext) {
         .unwrap()
     });
     assert_eq!(open_title(&app.workspace, cx), None);
-    // In words: which app, which process.
+    // The error identifies the app and the process holding the lock.
     let entry = arko::sessions::list(&app.root)
         .into_iter()
         .map(|entry| crate::backend::SessionEntry {
@@ -1523,14 +1533,13 @@ fn closing_a_session_with_a_background_job_asks_first(cx: &mut TestAppContext) {
     act(cx, app.window, |window, cx| {
         assert!(window.has_active_dialog(cx));
         assert!(window.try_find("quit-work").is_some());
-        // Cancel: it runs on.
         window.within("dialog").click("cancel", cx);
     });
     assert!(cx.read(|cx| session.read(cx).is_running()));
     act(cx, app.window, |window, cx| {
         window.dispatch_action(Box::new(menus::CloseSession), cx)
     });
-    // "Don't ask again" counts once the user agrees.
+    // “Don't ask again” takes effect only when the user confirms.
     act(cx, app.window, |window, cx| window.click("dont-ask", cx));
     assert!(cx.read(|cx| crate::prefs::get(cx).sessions.ask_before_quit));
     act(cx, app.window, |window, cx| {
@@ -1545,13 +1554,14 @@ fn closing_a_session_with_a_background_job_asks_first(cx: &mut TestAppContext) {
         None,
         "back to a new session"
     );
-    // The job stopped with it.
+    // Closing the session also stopped the job.
     assert!(cx.read(|cx| LiveSessions::all(cx).is_empty()));
 }
 
 #[gpui_kit::test]
 fn a_turn_that_ends_after_its_window_closed_gives_the_session_news(cx: &mut TestAppContext) {
-    // Slow enough for the window to close first on a loaded machine.
+    // Allow time for the window to close before the reply arrives even on a
+    // busy machine.
     let mock = Mock::start(|_, _| answer("Slow answer.", Duration::from_secs(6)));
     let app = start(cx, &mock);
     let (second, _) = open(cx, 1300.);
@@ -1561,7 +1571,7 @@ fn a_turn_that_ends_after_its_window_closed_gives_the_session_news(cx: &mut Test
         cx.read(|cx| slow.read(cx).is_working() && slow.read(cx).id().is_some())
     });
     let id = cx.read(|cx| slow.read(cx).id().cloned().unwrap());
-    // Its window closes, and another stays open.
+    // Close the session's window but leave the second window open.
     cx.update_window(app.window, |_, window, cx| {
         assert!(crate::chrome::can_close(window, cx));
         window.remove_window();
@@ -1580,9 +1590,8 @@ fn a_turn_that_ends_after_its_window_closed_gives_the_session_news(cx: &mut Test
     });
 }
 
-/// A long command moves to the background from its row, and the agent
-/// goes on. The row then follows the command's job, and Stop on it stops
-/// the job.
+/// Checks that moving a long command to the background from its row lets the
+/// agent continue. The row tracks the background job and Stop ends it.
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_running_command_moves_to_the_background_from_its_row(cx: &mut TestAppContext) {
@@ -1620,7 +1629,6 @@ fn a_running_command_moves_to_the_background_from_its_row(cx: &mut TestAppContex
     });
     app.wait_for_text(cx, "It goes on in the background.");
     assert!(mock.was_sent("in the background as job "));
-    // Its row offers to stop the job while it runs.
     wait_until(cx, "Stop", |cx| drawn(cx, ("stop-job", item)));
     act(cx, app.window, |window, cx| {
         window.click(("stop-job", item), cx)
@@ -1639,9 +1647,9 @@ fn a_running_command_moves_to_the_background_from_its_row(cx: &mut TestAppContex
     app.close_all(cx);
 }
 
-/// A monitor the agent starts shows on its call's row while it runs, with
-/// Stop, and closing the session names it by what it watches. Stop on the
-/// row stops it, and the row says so.
+/// Checks that the tool call row shows the agent's running monitor and a
+/// Stop button. The quit dialog identifies the monitor by the command it
+/// watches. Clicking Stop ends the monitor and updates the row.
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_monitor_shows_on_its_calls_row_and_stops_from_it(cx: &mut TestAppContext) {
@@ -1664,7 +1672,6 @@ fn a_monitor_shows_on_its_calls_row_and_stops_from_it(cx: &mut TestAppContext) {
     wait_until(cx, "the monitor in the status", |cx| {
         cx.read(|cx| !session.read(cx).reading().jobs.is_empty())
     });
-    // The quit dialog names it by what it runs.
     let work = cx.read(|cx| session.read(cx).running_work());
     assert_eq!(work.jobs.len(), 1);
     assert_eq!(work.jobs[0].command, "monitor · sleep 600");
@@ -1710,7 +1717,8 @@ fn a_monitor_shows_on_its_calls_row_and_stops_from_it(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// A session running a background job, listed in the sidebar.
+/// Starts a session with a background job and waits for the sidebar to list
+/// the session.
 fn a_session_with_a_job(cx: &mut TestAppContext) -> (Mock, App, Entity<LiveSession>, SessionId) {
     let mock = Mock::start(|index, _| {
         if index == 0 {
@@ -1742,7 +1750,8 @@ fn a_session_with_a_job(cx: &mut TestAppContext) -> (Mock, App, Entity<LiveSessi
 }
 
 impl App {
-    /// Delete… on `id` in the sidebar, then Delete in the dialog.
+    /// Chooses Delete… for `id` in the sidebar and confirms with Delete in
+    /// the dialog.
     fn delete(&self, id: &SessionId, cx: &mut TestAppContext) {
         act(cx, self.window, |window, cx| {
             let sidebar = self.workspace.read(cx).sidebar().clone();
@@ -1766,7 +1775,7 @@ impl App {
 #[gpui_kit::test]
 fn quitting_with_no_window_open_asks_about_the_work_in_a_new_one(cx: &mut TestAppContext) {
     let (_mock, app, session, _) = a_session_with_a_job(cx);
-    // As on macOS: the last window closed, and the sessions run on.
+    // Simulate closing the last window on macOS. Sessions keep running.
     cx.update_window(app.window, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
@@ -1796,7 +1805,7 @@ fn quitting_with_no_window_open_asks_about_the_work_in_a_new_one(cx: &mut TestAp
 fn deleting_a_session_with_running_work_asks_to_stop_it_then_deletes_it(cx: &mut TestAppContext) {
     let (_mock, app, session, id) = a_session_with_a_job(cx);
     app.delete(&id, cx);
-    // The Delete dialog gave way to the question about the job.
+    // After the Delete dialog closes, Studio asks whether to stop the job.
     act(cx, app.window, |window, cx| {
         assert!(window.try_find("quit-work").is_some());
         window.within("dialog").click("ok", cx);
@@ -1826,7 +1835,7 @@ fn a_cancelled_delete_leaves_nothing_behind_for_a_later_close(cx: &mut TestAppCo
         assert!(!window.has_active_dialog(cx), "no dialog left behind");
     });
     assert!(cx.read(|cx| session.read(cx).is_running()));
-    // Later, a plain close: the session closes and stays.
+    // Closing the session later leaves it on disk.
     act(cx, app.window, |window, cx| {
         window.dispatch_action(Box::new(menus::CloseSession), cx)
     });
@@ -1873,8 +1882,8 @@ fn an_agent_session_switches_to_chat_after_saying_what_it_costs(cx: &mut TestApp
     act(cx, app.window, |window, cx| {
         window.within("dialog").click("ok", cx)
     });
-    // The engine closes the session and the app opens it again, as a chat:
-    // the window goes on showing it.
+    // The engine closes the session and Studio reopens it as a chat. The
+    // window keeps showing the same session.
     wait_until(cx, "the session to open again as a chat", |cx| {
         cx.read(|cx| {
             let session = session.read(cx);
@@ -1887,11 +1896,10 @@ fn an_agent_session_switches_to_chat_after_saying_what_it_costs(cx: &mut TestApp
         app.shown(cx).map(|shown| shown.entity_id()),
         Some(session.entity_id())
     );
-    // The first feed went, with the tasks that drained it.
+    // Studio drops the original feed and the tasks that read it.
     let feed_tasks = cx.read(|cx| session.read(cx).feed_tasks());
     assert_eq!(feed_tasks, 4);
-    // The reopened session's feed has a transcript of its own, with the
-    // conversation so far.
+    // The new feed has its own transcript of the conversation so far.
     app.wait_for_rows(cx, 2);
     assert_ne!(
         app.transcript(cx).map(|view| view.entity_id()),
@@ -1903,7 +1911,7 @@ fn an_agent_session_switches_to_chat_after_saying_what_it_costs(cx: &mut TestApp
         arko::sessions::list(&app.root)[0].mode,
         arko::sessions::Mode::Chat
     );
-    // Last used starts the next new session as a chat.
+    // With Last used, the next session starts in Chat mode.
     assert_eq!(
         cx.read(|cx| crate::prefs::get(cx).new_sessions.last_mode),
         Some(crate::prefs::NewSessionMode::Chat)
@@ -1911,9 +1919,9 @@ fn an_agent_session_switches_to_chat_after_saying_what_it_costs(cx: &mut TestApp
     app.close_all(cx);
 }
 
-/// Closing a session as it switches between Chat and Agent closes it. The
-/// engine shuts down to reopen, and the session ends instead, so a delete
-/// waiting on the close goes ahead.
+/// Checks that closing a session during a switch between Chat and Agent ends
+/// the session. Once the engine shuts down, Studio can finish a pending
+/// deletion instead of reopening the session.
 #[gpui_kit::test]
 fn a_close_during_a_switch_ends_the_session(cx: &mut TestAppContext) {
     let mock = Mock::start(|_, _| answer("Working.", Duration::ZERO));
@@ -1949,15 +1957,14 @@ fn a_close_during_a_switch_ends_the_session(cx: &mut TestAppContext) {
     });
     assert_eq!(cx.read(|cx| session.read(cx).phase().clone()), Phase::Ended);
     wait_until(cx, "the close to finish", |_| closed.get());
-    // The engine saved the switch before it closed.
     assert_eq!(
         arko::sessions::list(&app.root)[0].mode,
         arko::sessions::Mode::Chat
     );
 }
 
-/// An engine that stops without saying how (it panicked) ends its session
-/// all the same, and the window says so.
+/// Checks that Studio ends the session and notifies the user if the engine
+/// stops without reporting why, as it might after a panic.
 #[gpui_kit::test]
 fn a_session_whose_engine_stops_unsaid_ends(cx: &mut TestAppContext) {
     let mock = Mock::start(|_, _| answer("Working.", Duration::ZERO));
@@ -1980,9 +1987,9 @@ fn a_session_whose_engine_stops_unsaid_ends(cx: &mut TestAppContext) {
     });
 }
 
-/// An engine that stops without saying how right after it opened ends its
-/// session, though the end reaches the app before the app has taken the
-/// opening.
+/// Checks that the session ends if the engine stops without reporting why
+/// immediately after startup. Studio receives the shutdown before it can
+/// process the startup result.
 #[gpui_kit::test]
 fn a_session_whose_engine_stops_as_it_opens_ends(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::SeqCst;
@@ -1996,7 +2003,8 @@ fn a_session_whose_engine_stops_as_it_opens_ends(cx: &mut TestAppContext) {
     let waiting = testing::attempts_waiting();
     cx.update_window(app.window, |_, window, cx| window.press("enter", cx))
         .unwrap();
-    // The attempt starts waiting for the opening, and nothing else runs yet.
+    // Run the scheduler just until the task is waiting for the session to
+    // open.
     while testing::attempts_waiting() == waiting {
         assert!(
             cx.dispatcher.tick(false),
@@ -2049,7 +2057,7 @@ fn an_image_goes_with_the_message(cx: &mut TestAppContext) {
         mock.was_sent("data:image/png;base64,"),
         "the image went to the model"
     );
-    // The message keeps its image, for the transcript's thumbnail.
+    // The message retains the image for the transcript thumbnail.
     let session = app.shown(cx);
     let images = cx.read(|cx| {
         session
@@ -2068,9 +2076,9 @@ fn an_image_goes_with_the_message(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// MCP config files set in Settings › Advanced that are gone, or aren't MCP
-/// config files, are left out: a new session opens anyway, its message
-/// sent, and says which it left out.
+/// Checks that a new session skips missing or invalid MCP config files
+/// listed in Settings › Advanced. The session opens, sends the message, and
+/// reports each file it skipped.
 #[gpui_kit::test]
 fn a_session_opens_without_the_mcp_config_files_it_cant_read(cx: &mut TestAppContext) {
     let mock = Mock::start(|_, _| answer("Hello.", Duration::ZERO));
@@ -2108,11 +2116,11 @@ fn a_session_opens_without_the_mcp_config_files_it_cant_read(cx: &mut TestAppCon
     app.close_all(cx);
 }
 
-/// While two workers run, the user writes to r1 from the workers panel
-/// (its Message, then the composer). The message reaches r1 only, as the
-/// user's: r2 never sees it, and the main agent gets only the copy its
-/// news brings. It shows in r1's own transcript, and in no view of the
-/// main transcript, nor in r2's.
+/// Checks delivery of a direct message while two workers run. The user
+/// chooses Message for r1 in the workers panel and sends the message from
+/// the composer. Only r1 receives it directly. The main agent gets one
+/// copy in its news if copies are enabled. Worker r2 never receives it.
+/// In every view the message appears only in r1's transcript.
 #[gpui_kit::test]
 fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut TestAppContext) {
     use crate::prefs::TranscriptView as View;
@@ -2120,8 +2128,8 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
     const RUN: &str = "You are agent run";
     let (go, gone) = tokio::sync::watch::channel(false);
     let mock = Mock::start(move |_, body| {
-        // Each worker waits for the user's message, takes a step, and
-        // reports.
+        // Pause both workers until the user sends a message to r1. Each
+        // worker then takes one step and reports.
         for (run, step, report) in [("r1", "w", "Indented."), ("r2", "v", "Tested.")] {
             if body.contains(&format!("{RUN} {run}")) {
                 if body.contains(&format!("call_{step}1")) {
@@ -2159,7 +2167,7 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
         }
     });
     let app = start(cx, &mock);
-    // A new session sends no copies unless the preference asks for them.
+    // New sessions send copies only if the preference is enabled.
     cx.update(|cx| crate::prefs::update(cx, |prefs| prefs.new_sessions.message_copies = true));
     app.send(cx, "Indent and test.");
     app.wait_for_text(cx, "Started them.");
@@ -2179,7 +2187,6 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
         !bodies("r1").is_empty() && !bodies("r2").is_empty()
     });
 
-    // r1's Message in the panel: the composer writes to r1.
     let panel = cx.read(|cx| app.workspace.read(cx).workers_panel().clone());
     let view = cx.read(|cx| app.workspace.read(cx).session_view().clone());
     act(cx, app.window, |window, cx| {
@@ -2200,13 +2207,14 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
     wait_until(cx, "the message in the feed", |cx| {
         items(cx).iter().any(|item| item.text == "Use tabs.")
     });
-    // The docked panel shows r1's transcript, which shows the message, so
-    // no notification says it went.
+    // The docked panel already shows the message in r1's transcript, so
+    // Studio skips the notification.
     act(cx, app.window, |window, cx| {
         assert!(gpui_kit::component::WindowExt::notifications(window, cx).is_empty())
     });
     go.send(true).unwrap();
-    // (Closing asks first while the status says workers run.)
+    // Closing requires confirmation while the session still reports running
+    // workers.
     wait_until(cx, "the lead to hear both reports", |cx| {
         let lead = mock.bodies.lock().unwrap().iter().any(|body| {
             !body.contains(RUN) && body.contains("Indented.") && body.contains("Tested.")
@@ -2217,7 +2225,6 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
         })
     });
 
-    // Only r1's conversation has it, as the user's.
     let read = bodies("r1").pop().unwrap();
     assert!(
         read.contains("The user sent you a message directly.") && read.contains(":\\n  Use tabs."),
@@ -2226,7 +2233,6 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
     for body in bodies("r2") {
         assert!(!body.contains("Use tabs."), "{body}");
     }
-    // The main agent's has it once, in the copy its news brings.
     let lead = mock
         .bodies
         .lock()
@@ -2240,7 +2246,7 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
     let copy = "The user sent r1 a message directly (a copy for you):";
     let heading = lead[..at].rfind(copy).expect(&lead);
     assert!(at - heading - copy.len() <= "\\n\\n".len(), "{lead}");
-    // The feed has it as r1's.
+    // The feed records a user message for r1.
     let sent: Vec<_> = items(cx)
         .into_iter()
         .filter(|item| item.text.contains("Use tabs."))
@@ -2248,7 +2254,6 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
         .collect();
     assert_eq!(sent, [("r1".to_string(), arko::remote::Kind::User)]);
 
-    // It shows in r1's transcript, in no view of the main one, and not in r2's.
     let shown = |cx: &mut TestAppContext, worker: Option<&str>| {
         if let Some(worker) = worker {
             act(cx, app.window, |window, cx| {
@@ -2282,17 +2287,18 @@ fn a_message_to_a_worker_reaches_it_and_shows_in_its_transcript_only(cx: &mut Te
     app.close_all(cx);
 }
 
-/// What frames cost around a long session, and how often each view draws,
-/// as the sidebar, the status bar, the composer and the transcript ask for
-/// them. It runs 40 turns, so it is ignored by default.
+/// Measures frame times and counts redraws of the session view and
+/// transcript. The workspace, sidebar, status bar, composer, session view,
+/// and transcript each request frames in turn. The test runs 40 turns, so
+/// it is ignored by default.
 ///
 /// ```sh
 /// cargo test --lib frames_around_a_long_session -- --ignored --nocapture
 /// ```
 ///
-/// Each step asks for a frame and draws one more, so a time is for two draws
-/// of the window, on the test platform, which doesn't shape text. The times are
-/// of the fastest batch, as they vary with the load.
+/// Each step requests a frame and draws one more, so the time per step
+/// covers two draws of the window. The test platform skips text shaping.
+/// Timing varies with system load, so the test reports the fastest batch.
 #[gpui_kit::test]
 #[ignore]
 fn frames_around_a_long_session(cx: &mut TestAppContext) {
@@ -2387,8 +2393,8 @@ fn frames_around_a_long_session(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// A session of 40 turns, and a mock model that answers "The last question"
-/// with a shell command that runs for a while.
+/// Runs 40 turns with a mock model. The model responds to “The last
+/// question” by starting a long-running shell command.
 fn a_long_session(cx: &mut TestAppContext) -> (App, Mock) {
     let mock = Mock::start(|_, body| {
         if body.contains("The last question") {
@@ -2426,14 +2432,13 @@ fn a_long_session(cx: &mut TestAppContext) -> (App, Mock) {
     (app, mock)
 }
 
-/// What a second of time costs with the spinners turning, and how often the
-/// session view and the transcript drew in it. Time is stepped in sixtieths of
-/// a second, with a display frame at each step, on the test platform, which
-/// doesn't shape text. A time is of the processor, for the fastest of 12
-/// seconds.
+/// Measures CPU time per second of spinner animation. The test platform
+/// draws a frame every 1/60 second of simulated time without shaping text.
+/// The test reports the lowest CPU time over 12 simulated seconds and the
+/// average number of redraws per second for the session view and transcript.
 fn spinner_seconds(cx: &mut TestAppContext, app: &App, name: &str) {
-    // The time this thread has run, which other programs using the processor
-    // don't stretch, where the clock on the wall would.
+    // Use thread CPU time rather than wall time to exclude time spent
+    // waiting for other programs to release the CPU.
     fn cpu_time() -> Duration {
         std::fs::read_to_string("/proc/thread-self/schedstat")
             .ok()
@@ -2464,7 +2469,7 @@ fn spinner_seconds(cx: &mut TestAppContext, app: &App, name: &str) {
         let start = cpu_time();
         for _ in 0..60 {
             cx.executor().advance_clock(Duration::from_micros(16_667));
-            // The display's next frame, for the spinners that turn in each one.
+            // The spinners advance once per display frame.
             cx.update_window(app.window, |_, window, cx| {
                 window.simulate_next_frame(cx);
             })
@@ -2492,9 +2497,8 @@ fn spinner_seconds(cx: &mut TestAppContext, app: &App, name: &str) {
     );
 }
 
-/// What the running indicator of a command costs in a long session, which
-/// turns in each frame of the display. It runs 40 turns, so it is ignored by
-/// default.
+/// Measures the cost of animating a running command's spinner on every frame
+/// in a long session. The test runs 40 turns, so it's ignored by default.
 ///
 /// ```sh
 /// cargo test --lib frames_while_a_command_runs -- --ignored --nocapture
@@ -2509,13 +2513,13 @@ fn frames_while_a_command_runs(cx: &mut TestAppContext) {
         cx.read(|cx| !session.read(cx).reading().movable.is_empty())
     });
     spinner_seconds(cx, &app, "a command running in the shown session");
-    // The command runs on: the session ends with the app.
+    // The command is still running when the app closes the session.
     app.close_all(cx);
 }
 
-/// What the spinner of a session that works in the background costs next to
-/// a long session, in the sidebar, in each frame of the display. It runs 40
-/// turns, so it is ignored by default.
+/// Measures the cost of updating a background session's sidebar spinner on
+/// every frame while a long session is open. The test runs 40 turns, so it's
+/// ignored by default.
 ///
 /// ```sh
 /// cargo test --lib frames_while_another_session_works -- --ignored --nocapture
@@ -2525,7 +2529,7 @@ fn frames_while_a_command_runs(cx: &mut TestAppContext) {
 fn frames_while_another_session_works(cx: &mut TestAppContext) {
     let (app, _mock) = a_long_session(cx);
     let long = app.shown(cx).unwrap();
-    // A second session starts a command, and the window goes back to the long one.
+    // Start a command in a second session, then return to the long one.
     act(cx, app.window, |window, cx| window.click("new-session", cx));
     let view = cx.read(|cx| app.workspace.read(cx).session_view().clone());
     cx.update(|cx| view.update(cx, |view, cx| view.set_draft_folder(app.work.clone(), cx)));
@@ -2568,10 +2572,11 @@ fn frames_while_another_session_works(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// What each frame costs in the whole window at the end of a long
-/// conversation, by the views it draws: a command running at the end, then
-/// a worker writing while the agent waits for it, then the agent waiting on
-/// the model. `TURNS` sets the length (300 by default). Ignored by default.
+/// Measures frame times for the whole window at the end of a long
+/// conversation. The test groups frames by the views they redraw. It first
+/// times a running command alone, then the same command while a worker
+/// writes. `TURNS` sets the conversation length and defaults to 300. The
+/// test is ignored by default.
 ///
 /// ```sh
 /// TURNS=300 cargo test --lib frames_at_the_end_of_a_long_conversation -- --ignored --nocapture
@@ -2716,8 +2721,9 @@ fn frames_at_the_end_of_a_long_conversation(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// The drop that ends a resize must still reach the window's text selection.
-/// Otherwise the selection goes on following the pointer over the transcript.
+/// Checks that the window's text selection receives the drop event at the
+/// end of a sidebar resize. Otherwise the selection keeps following the
+/// pointer over the transcript.
 #[gpui_kit::test]
 fn resizing_the_sidebar_leaves_no_selection_following_the_pointer(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseMoveEvent, PlatformInput, Point, px};
@@ -2755,9 +2761,9 @@ fn resizing_the_sidebar_leaves_no_selection_following_the_pointer(cx: &mut TestA
     app.close_all(cx);
 }
 
-/// `/new continue` asks the agent for a report first, and the session works
-/// meanwhile. Stop skips the report, and the new conversation opens with
-/// its marker.
+/// Checks that Stop skips the report requested by `/new continue`. The
+/// session stays busy while the agent writes the report. After Stop, the new
+/// conversation opens with its marker.
 #[gpui_kit::test]
 fn stop_skips_the_report_for_a_new_conversation(cx: &mut TestAppContext) {
     const REQUEST: &str = "a new conversation that goes on from a report you write now";
@@ -2797,9 +2803,9 @@ fn stop_skips_the_report_for_a_new_conversation(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// On Arko's engine, while the old model writes its report, Arko refuses a
-/// message to the main agent, which comes back to the composer. A send the
-/// app makes gets the refusal as its verdict.
+/// Checks that Arko refuses messages to the main agent while the previous
+/// model writes its report. Studio restores the message to the composer.
+/// Sending directly to the session returns the refusal as the verdict.
 #[gpui_kit::test]
 fn a_message_waits_for_the_report_on_arkos_engine(cx: &mut TestAppContext) {
     use std::cell::RefCell;

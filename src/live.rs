@@ -1,15 +1,16 @@
-//! The sessions running in this app: each on arko's engine, on threads of
-//! its own, several at once, whichever window shows them.
+//! Studio can run several sessions at once. Each runs on its own engine
+//! threads regardless of which window displays it. Switching sessions in a
+//! window leaves the previous session running. The sidebar shows its
+//! activity.
 //!
-//! A [`LiveSession`] holds what the app keeps of a session's seam: where its
-//! input goes, its feed and its figures. Everything the app sends goes with
-//! [`arko::Request::Send`], in the order sent, and the engine answers each
-//! send with what became of it ([`Sent`]). What the engine says (the feed's
-//! activity and workers, the status, its questions before quitting) is
-//! drained on background tasks and applied on the UI thread at most once a
-//! frame, so the engine never waits for the interface and a burst of
-//! updates is one change. Switching the window to another session leaves
-//! this one running, and the sidebar shows what it does.
+//! A [`LiveSession`] keeps the input channel, event feed, and statistics for
+//! one session. Studio sends input in order with [`arko::Request::Send`].
+//! The engine replies to each send with a verdict (see [`Sent`]).
+//!
+//! Background tasks collect activity and worker updates from the feed,
+//! session status, and prompts to confirm quitting. The UI thread applies
+//! these updates at most once per frame. A burst of updates becomes one
+//! change without making the engine wait for the UI.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,41 +28,40 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::backend::{Launch, Mode, NewSession, SessionEntry, SessionId, SharedBackend, Start};
 
-/// How often at most what a session's engine says reaches the interface:
-/// once a frame.
+/// Minimum interval between UI updates from the engine (one frame).
 pub const FRAME: Duration = Duration::from_millis(16);
 
-/// How often a view reads the session's details again while it shows
-/// them. A command can change them (a handover size for a model or a
-/// worker) without the status or the feed saying so.
+/// The refresh interval for views that display session details. Commands
+/// can change details such as the handover size for a model or worker
+/// without an update to the status or feed.
 pub const DETAILS_EVERY: Duration = Duration::from_secs(1);
 
-/// What a session's indicators in the sidebar show: only what is unusual.
+/// Session indicators for the sidebar. Only unusual states are shown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Indicator {
-    /// A turn runs.
+    /// A turn is in progress.
     pub working: bool,
-    /// The agent asked a question that waits for an answer.
+    /// The agent has an unanswered question.
     pub question: bool,
-    /// A request waits in the approval tray.
+    /// A request is pending in the approval tray.
     pub approval: bool,
 }
 
-/// The sessions open in this app, shared by its windows.
+/// The open sessions shared by all Studio windows.
 #[derive(Default)]
 pub struct LiveSessions {
     sessions: Vec<Entity<LiveSession>>,
     indicators: HashMap<SessionId, Indicator>,
-    /// Each session's name as its engine gave it last, which the sidebar
-    /// lists again for when it changes (a model's name arrives while the
-    /// window shows another session).
+    /// The latest title from each engine. The sidebar refreshes the list
+    /// when a title changes, even if a model generates a title while the
+    /// window displays a different session.
     titles: HashMap<SessionId, SharedString>,
 }
 
 impl Global for LiveSessions {}
 
 impl LiveSessions {
-    /// The session `id`, if it is open in this app.
+    /// Returns the session with ID `id` if it's open in Studio.
     pub fn find(id: &SessionId, cx: &App) -> Option<Entity<LiveSession>> {
         cx.global::<Self>()
             .sessions
@@ -70,12 +70,12 @@ impl LiveSessions {
             .cloned()
     }
 
-    /// Every session open in this app.
+    /// Returns all sessions open in Studio.
     pub fn all(cx: &App) -> Vec<Entity<LiveSession>> {
         cx.global::<Self>().sessions.clone()
     }
 
-    /// What the sidebar shows of the session `id`.
+    /// Returns the sidebar indicators for session `id`.
     pub fn indicator(id: &SessionId, cx: &App) -> Indicator {
         cx.global::<Self>()
             .indicators
@@ -84,8 +84,7 @@ impl LiveSessions {
             .unwrap_or_default()
     }
 
-    /// The names of the sessions open in this app, as their engines gave
-    /// them last.
+    /// Returns the latest title from each open session's engine.
     pub fn titles(cx: &App) -> HashMap<SessionId, SharedString> {
         cx.global::<Self>().titles.clone()
     }
@@ -98,7 +97,7 @@ impl LiveSessions {
         }
     }
 
-    /// The ids of the sessions open in this app.
+    /// Returns the IDs of sessions open in Studio.
     pub fn ids(cx: &App) -> Vec<SessionId> {
         cx.global::<Self>()
             .sessions
@@ -117,7 +116,7 @@ impl LiveSessions {
         Self::add(session, cx);
     }
 
-    /// Forgets the session `entity` (with `id`), called while it updates.
+    /// Removes `entity` and any entries for `id` during a session update.
     fn remove(entity: EntityId, id: Option<&SessionId>, cx: &mut App) {
         cx.update_global::<Self, _>(|this, _| {
             this.sessions
@@ -129,8 +128,9 @@ impl LiveSessions {
         });
     }
 
-    /// Shows `indicator` for the session `id` (previews and screenshots,
-    /// where no session runs). A running session sets its own.
+    /// Sets the sidebar indicators for session `id` in previews and
+    /// screenshots without a running session. Running sessions set their
+    /// own indicators.
     #[doc(hidden)]
     pub fn set_indicator(id: &SessionId, indicator: Indicator, cx: &mut App) {
         if cx.global::<Self>().indicators.get(id) != Some(&indicator) {
@@ -141,94 +141,98 @@ impl LiveSessions {
     }
 }
 
-/// Where a session is.
+/// The current stage of a session's lifecycle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
-    /// The engine opens it: credentials, MCP servers, the workflow.
+    /// The engine is opening the session. It checks credentials and sets up
+    /// MCP servers and the workflow.
     Opening,
     Open,
-    /// A sample session that shows but doesn't run (the fake backend).
+    /// A sample session from the fake backend. Studio displays it without
+    /// running it.
     Sample,
-    /// Asked to quit: the engine stops what it started.
+    /// The engine is stopping its work after a quit request.
     Closing,
-    /// Its engine shut down.
+    /// The session's engine has shut down.
     Ended,
-    /// It didn't open: why, for the user.
+    /// The session couldn't open. The message explains why to the user.
     Failed(String),
 }
 
-/// What the app keeps of an open session's seam.
+/// Studio's connection to the engine of an open session.
 #[derive(Clone)]
 pub struct Link {
     pub info: arko::SessionInfo,
     pub feed: Feed,
-    /// Held, because the engine takes its input closing as the end of the
-    /// session. What the app sends goes with `requests`.
+    /// The input sender keeps the session alive. The engine shuts down if
+    /// the input channel closes. Studio sends input through `requests`.
     _input: mpsc::UnboundedSender<arko::Input>,
     requests: mpsc::UnboundedSender<arko::Request>,
     pub details: Arc<arko::details::Details>,
-    /// The images of the session's messages and tools, by the ids the feed
-    /// gives them.
+    /// Images from messages and tools indexed by their IDs in the feed.
     pub images: arko::images::Images,
-    /// The session's facts as it opened (its MCP servers, skills and
-    /// indexes in a line each).
+    /// Session details at startup. MCP servers, skills, and indexes each get
+    /// a line.
     pub banner: arko::Banner,
 }
 
-/// What a session asks of the window that shows it.
+/// An event for the window displaying the session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiveEvent {
     Opened,
-    /// It didn't open (`None` when the user cancelled).
+    /// The session failed to open. `None` means the user cancelled.
     Failed(Option<String>),
-    /// It asks for credentials or MCP approval: [`LiveSession::prompt`].
+    /// The engine needs credentials or MCP approval. See
+    /// [`LiveSession::prompt`].
     Prompt,
-    /// Arko said this as the session opened.
+    /// A message from Arko during startup.
     Note(arko::Level, String),
-    /// It asks whether to stop its jobs and workers to quit:
-    /// [`LiveSession::quit_ask`].
+    /// The engine asks whether to stop jobs and workers before quitting.
+    /// See [`LiveSession::quit_ask`].
     QuitAsked,
     Ended,
     TurnEnded,
     QuestionAsked,
-    /// A request came to the approval tray.
+    /// A new request arrived in the approval tray.
     ApprovalRequested,
-    /// A request to the engine failed: the sentence to show.
+    /// A request to the engine failed. The message explains the failure.
     Refused(String),
-    /// A worker reported, failed, or stopped with a reason, unless the user
-    /// stopped it here.
+    /// A worker reported, failed, or stopped with a reason. Studio
+    /// suppresses this event for workers the user stopped here.
     WorkerEnded(WorkerEnd),
 }
 
-/// A send the session took, or keeps until it opens.
+/// A request to send input to the engine now or when the session opens.
 pub struct Sent {
-    /// The attempt to open the session that takes it
-    /// ([`LiveSession::attempt`]). Its verdict is of no concern to a later
-    /// one.
+    /// The session's attempt number when Studio sent the input (see
+    /// [`LiveSession::attempt`]). The verdict applies only to that attempt.
     pub attempt: u64,
-    /// What became of it. It closes without one when the engine stopped
-    /// before it said, so the send may have gone.
+    /// The engine's verdict. If the engine stops before replying, the
+    /// channel closes without a verdict. The input may still have reached
+    /// the engine.
     pub verdict: oneshot::Receiver<arko::Verdict>,
 }
 
-/// What a send settles here, the questions it answers or dismisses and
-/// the approval requests it answers, while its verdict is to come. They're
-/// hidden meanwhile, settled once it's accepted, and open again once it's
-/// refused. A refused send stops none of the workers it names either.
+/// Local changes awaiting the engine's verdict on a send. Studio hides
+/// questions the user answered or dismissed and approval requests the user
+/// answered. Acceptance settles them. Refusal reopens them and leaves the
+/// named workers running.
 struct Pending {
-    /// Which send it is.
+    /// The ID of the send awaiting a verdict.
     id: u64,
     questions: Vec<String>,
     approvals: Vec<String>,
     stops: Vec<String>,
 }
 
-/// A worker the user stopped from here, whose end is to come.
+/// A worker the user asked Studio to stop. The engine hasn't reported the
+/// end of its run yet.
 struct Stop {
     id: String,
-    /// When they asked (Unix milliseconds).
+    /// The time of the stop request in Unix milliseconds.
     at: i64,
-    /// To close the session, which they may still take back.
+    /// Whether the stop is part of closing the session. The user may still
+    /// cancel the close.
     closing: bool,
 }
 
@@ -237,28 +241,29 @@ struct Stop {
 pub enum Ended {
     Reported,
     Failed,
-    /// Stopped, by an error a message may get past (an expired login, a
-    /// usage limit), its lead, or the user.
+    /// The lead or the user stopped the worker, or an error stopped it. A
+    /// new message may let it resume after an expired login or a usage
+    /// limit.
     Stopped,
 }
 
-/// A worker that reported, failed or stopped, as a notification tells of
-/// it.
+/// Notification details for a worker that reported, failed, or stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkerEnd {
-    /// Its ID, such as `r2`.
+    /// The worker ID (for example, `r2`).
     pub id: String,
-    /// The worker that started it, when a worker did and not the main agent.
+    /// The worker that started this one, or `None` if the main agent did.
     pub parent: Option<String>,
     pub how: Ended,
-    /// The first line of its report, or why it failed or stopped (the whole
-    /// error or reason is read here, its first line is shown).
+    /// The first nonempty line of the report or the reason the worker
+    /// failed or stopped. Studio keeps the full error or reason when
+    /// available but shows only the first line.
     pub detail: Option<String>,
 }
 
 impl WorkerEnd {
-    /// How `worker` ended, if it reported, failed, or stopped with a reason.
-    /// A stop without one says nothing a notification could.
+    /// Returns notification details if `worker` reported, failed, or stopped
+    /// with a reason. A stop without a reason needs no notification.
     fn of(worker: &WorkerSummary) -> Option<Self> {
         let how = match worker.state {
             WorkerState::Finished => Ended::Reported,
@@ -271,7 +276,7 @@ impl WorkerEnd {
                 .report
                 .as_deref()
                 .and_then(|report| report.lines().find(|line| !line.trim().is_empty())),
-            // The error is whole, `last` is cut short.
+            // Prefer the full error to the truncated `last` message.
             Ended::Failed => worker.error.as_deref().or(worker.last.as_deref()),
             Ended::Stopped => worker.error.as_deref(),
         }
@@ -290,39 +295,40 @@ impl WorkerEnd {
     }
 }
 
-/// What a session asks as it opens.
+/// The kind of prompt the engine issues when opening a session.
 pub enum PromptKind {
-    /// The credentials it can't open without.
+    /// Credentials required to open the session.
     Credentials(Credentials),
     /// Whether to start the project's MCP servers.
     Mcp(McpRequest),
 }
 
-/// The credentials a session can't open without, and for a key, where the
-/// user can give it.
+/// The credentials required to open a session and where to supply an API
+/// key if applicable.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Credentials {
     pub need: arko::Need,
-    /// Where a key that meets the need goes, or None when no key does (a
-    /// login or a CLI).
+    /// Where to supply the key. `None` means a key won't work (for example,
+    /// the session requires a login or a CLI).
     pub key: Option<KeyEntry>,
 }
 
-/// Where the user gives a key a session asks for.
+/// Where to provide an API key requested by the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEntry {
-    /// In the dialog, which saves it in the keyring.
+    /// The dialog saves the key in the keyring.
     Dialog,
-    /// In the environment Arko Studio starts in, since no keyring is
-    /// reachable to save it in.
+    /// The environment Studio starts in. No keyring is available to save
+    /// the key.
     Environment,
 }
 
 impl Credentials {
-    /// What the dialog for `need` offers. For a need a key meets, it reads
-    /// whether the keyring can save one, as the session found it when it
-    /// started, and for any other it doesn't read the keyring. It may wait
-    /// for the keyring: call it off the UI thread.
+    /// Determines what the credentials dialog offers for `need`. If a key
+    /// can meet the requirement, this checks whether the keyring was
+    /// available at session startup. Other prompts skip the keyring check.
+    ///
+    /// Call this off the UI thread because it may wait for the keyring.
     pub fn asked(need: arko::Need, backend: &dyn crate::backend::Backend) -> Self {
         let key = crate::prompts::takes_key(&need).then(|| {
             if backend.keyring().is_some_and(|note| note.unreachable) {
@@ -338,11 +344,12 @@ impl Credentials {
 /// A project's MCP servers waiting for the user's approval.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpRequest {
-    /// The project's `.mcp.json`.
+    /// The project's `.arko/mcp.json` or `.mcp.json` file.
     pub file: PathBuf,
     /// Each server's name and command.
     pub servers: Vec<(String, String)>,
-    /// Servers left out (approved or refused before, or invalid).
+    /// Invalid server entries and the reasons Arko skipped them. Arko
+    /// checks earlier approvals and refusals before issuing a prompt.
     pub skipped: Vec<String>,
 }
 
@@ -353,37 +360,38 @@ pub enum PromptAnswer {
     Again,
     /// Don't open the session.
     Cancel,
-    /// Start the MCP servers (`Some(true)`), not (`Some(false)`), both
-    /// remembered by arko. `None`: not this time, asked again next time.
+    /// `Some(true)` starts the MCP servers and `Some(false)` refuses them.
+    /// Arko remembers either decision. With `None`, Arko skips the servers
+    /// this time and asks again next time.
     Mcp(Option<bool>),
 }
 
-/// Tells a prompt from those asked before and after it, so that an answer
-/// goes only to the prompt it was made for.
+/// An identifier that keeps each answer tied to the prompt it was meant
+/// for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromptId(u64);
 
-/// A question the engine waits on.
+/// A question the engine is waiting for the user to answer.
 pub struct Prompt {
     pub kind: PromptKind,
     reply: oneshot::Sender<PromptAnswer>,
 }
 
-/// What the prompter sends the interface.
+/// A prompt or message sent from the engine to Studio.
 enum Asked {
     Prompt(Prompt),
     Note(arko::Level, String),
 }
 
-/// What an open session asks for and says, into the app: the engine's
-/// side of the prompts, on its threads.
+/// The engine's end of the prompt channel. It sends prompts and messages
+/// from the engine threads to Studio as the session opens.
 struct AppPrompter {
     asked: mpsc::UnboundedSender<Asked>,
     backend: SharedBackend,
 }
 
-/// What a cancelled prompt makes the open fail with, so the window says
-/// nothing more.
+/// The error returned when cancelling a prompt prevents the session from
+/// opening. The window suppresses the error message.
 pub const CANCELLED: &str = "You cancelled.";
 
 #[async_trait]
@@ -431,15 +439,15 @@ impl arko::Prompter for AppPrompter {
     }
 }
 
-/// What the background tasks drained since the interface last looked.
+/// Engine updates collected by background tasks since the last UI update.
 #[derive(Default)]
 struct Drained {
     reading: Option<Arc<Reading>>,
     activity: Option<Activity>,
     workers: Vec<WorkerSummary>,
-    /// The workers that ended, which the feed tells once, right after the
-    /// summary of the end, by ID with that summary. A summary of the same
-    /// worker going on may follow in the same batch.
+    /// Worker IDs and summaries at the end of each run. The feed reports
+    /// each end once, just after the final summary. A worker may resume and
+    /// send another summary in the same batch.
     ended: Vec<(String, Option<WorkerSummary>)>,
     quit_asks: Vec<arko::QuitAsk>,
 }
@@ -454,26 +462,27 @@ impl Drained {
     }
 }
 
-/// What the user did with the agent's questions in this app, beside what
-/// the engine's status says of them.
+/// Studio's record of how the user handled questions. The engine reports
+/// open questions separately in its status.
 #[derive(Default)]
 struct Questions {
-    /// Answered, dismissed or replied to here, and taken: hidden until the
-    /// status no longer lists them open.
+    /// Questions answered, dismissed, or replied to in Studio. Once the
+    /// engine accepts the input, these stay hidden until the status stops
+    /// listing them as open.
     settled: std::collections::HashSet<String>,
-    /// Attached to the message box ("Replying to 2 questions"), in the order
-    /// asked.
+    /// Questions attached to the message box in the order asked (for
+    /// example, "Replying to 2 questions").
     attached: Vec<String>,
-    /// Shown in the answer panel.
+    /// Questions the answer panel has shown.
     seen: std::collections::HashSet<String>,
-    /// The questions open when the session opened, and those the status
-    /// listed since.
+    /// Questions that were open when the session opened or appeared in the
+    /// status since then.
     known: std::collections::HashSet<String>,
 }
 
 impl Questions {
-    /// Takes the open questions of a new status. Returns whether one of
-    /// them is new.
+    /// Updates the open questions from the latest status. Returns whether
+    /// any question is new.
     fn read(&mut self, open: &[AgentQuestion]) -> bool {
         let is_open = |id: &String| open.iter().any(|question| question.id == *id);
         self.settled.retain(is_open);
@@ -485,7 +494,8 @@ impl Questions {
         new
     }
 
-    /// The questions `input` answers, dismisses or replies to.
+    /// Returns the IDs of questions `input` answers, dismisses, or replies
+    /// to.
     fn settled_by(input: &arko::Input) -> Vec<String> {
         match input {
             arko::Input::AnswerQuestions(answers) => answers
@@ -500,36 +510,37 @@ impl Questions {
         }
     }
 
-    /// Forgets the session's questions, which open anew with it.
+    /// Clears the question state so the session can reload it on reopening.
     fn reopened(&mut self) {
         *self = Self::default();
     }
 }
 
-/// The devices that wait to be let in to the session's web page, beside
-/// what the engine's status says of them.
+/// Local state for devices waiting to access the session's web page. The
+/// engine reports pending requests separately in its status.
 #[derive(Default)]
 struct Devices {
-    /// The engine's pairing, which lets them in.
+    /// The engine's pairing service for granting access.
     pairing: Option<Arc<arko::remote::Pairing>>,
-    /// The requests answered here, until the status drops them.
+    /// Requests answered in Studio until the engine drops them from its
+    /// status.
     answered: Vec<u64>,
 }
 
-/// What the user did with the requests in the approval tray in this app,
-/// beside what the engine's status says of them.
+/// Studio's record of how the user handled requests in the approval tray.
+/// The engine reports pending requests separately in its status.
 #[derive(Default)]
 struct Approvals {
-    /// Answered here, and taken: hidden until the status no longer lists
-    /// them.
+    /// Requests answered in Studio and accepted by the engine. They stay
+    /// hidden until the engine stops listing them in its status.
     answered: std::collections::HashSet<String>,
-    /// The requests the status listed since the session opened.
+    /// Requests listed in the status since the session opened.
     known: std::collections::HashSet<String>,
 }
 
 impl Approvals {
-    /// Takes the requests of a new status. Returns whether one of them is
-    /// new.
+    /// Updates the requests from the latest status. Returns whether any
+    /// request is new.
     fn read(&mut self, waiting: &[ApprovalRequest]) -> bool {
         self.answered
             .retain(|id| waiting.iter().any(|request| request.id == *id));
@@ -540,7 +551,7 @@ impl Approvals {
         new
     }
 
-    /// The requests `input` answers.
+    /// Returns the IDs of approval requests answered by `input`.
     fn answered_by(input: &arko::Input) -> Vec<String> {
         match input {
             arko::Input::AnswerApprovals(answers) => answers
@@ -557,87 +568,87 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// A session open in this app.
+/// A session open in Studio.
 pub struct LiveSession {
-    /// Tells this one from the others, before it has an id.
+    /// A key that identifies the session before it has an ID.
     key: u64,
-    /// `None` for a new session until the engine created it.
+    /// The session ID. `None` until the engine creates a new session.
     id: Option<SessionId>,
     title: SharedString,
     mode: Mode,
     /// The folder an agent session works in.
     workspace: Option<PathBuf>,
-    /// The main agent's model, as people say it.
+    /// The display name of the main agent's model.
     model: SharedString,
     phase: Phase,
     link: Option<Link>,
     reading: Arc<Reading>,
     activity: Activity,
     workers: Vec<WorkerSummary>,
-    /// How many windows show it.
+    /// The number of windows displaying the session.
     shown: usize,
-    /// What the app sent and asked while the session opens, in order, sent
-    /// once it opens.
+    /// Input and requests queued during startup. Studio sends them in order
+    /// when the session opens.
     queued_requests: std::cell::RefCell<Vec<arko::Request>>,
-    /// A Stop or Close invalidates earlier Share completions in every window.
+    /// A counter that invalidates earlier Share results in all windows when
+    /// the user chooses Stop or Close.
     sharing_epoch: std::cell::Cell<u64>,
     prompt: Option<(PromptId, Prompt)>,
-    /// Counts the prompts asked, which [`PromptId`] tells apart.
+    /// The prompt count used to assign each [`PromptId`].
     prompts: u64,
     quit_ask: Option<arko::QuitAsk>,
-    /// What the user agreed to stop to close it.
+    /// The jobs and workers the user agreed to stop to close the session.
     quit_agreed: Option<arko::QuitAsk>,
-    /// What the user did with the agent's questions in this app.
+    /// The user's responses to agent questions in Studio.
     questions: Questions,
-    /// What the user did with the approval tray's requests in this app,
-    /// for as long as one engine runs the session.
+    /// Local state for the approval tray during the current engine run.
     approvals: Approvals,
-    /// The devices that wait to be let in to the session's web page, as
-    /// this app answers them, for as long as one engine runs the session.
+    /// Device requests for the session's web page and Studio's responses
+    /// during the current engine run.
     devices: Devices,
-    /// Whether an approval answer takes the message box's text (arko's
-    /// rules). It describes the session's draft, which outlives an engine
-    /// (a switch between Chat and Agent keeps it), and follows the
-    /// session's own requests, whichever window shows the session or none.
+    /// Whether Arko includes the message box text in an approval response.
+    /// The switch belongs to the draft and survives a switch between Chat
+    /// and Agent. It tracks the session's requests even if another window
+    /// shows the session or no window does.
     message: MessageSwitch,
-    /// When the user last sent it something or looked at it, in Unix
-    /// milliseconds: cache reminders leave sessions alone after an hour.
+    /// The last time the user viewed the session or sent input, in Unix
+    /// milliseconds. Cache reminders stop after an hour of inactivity.
     touched_at: i64,
-    /// Counts what this app sent that changes the conversation (input,
-    /// edits, messages sent again), so that a read of it made before one
-    /// of them can tell it's out of date.
+    /// A counter for detecting stale reads of the conversation. Studio
+    /// increments it for new input, edits, and resends.
     input_epoch: std::cell::Cell<u64>,
-    /// Counts the times it opened: each opening is a new feed.
+    /// The number of times the session opened. Each opening has a new feed.
     opened: u64,
-    /// Counts the attempts to open it, each start and each reopen. What is
-    /// sent belongs to the attempt current then, which retires when it
-    /// fails, ends or gives way to the next.
+    /// The number of attempts to start or reopen the session. Input belongs
+    /// to the attempt active when it was sent. That attempt expires on
+    /// failure, shutdown, or the next attempt.
     attempt: u64,
-    /// What the sends whose verdicts are to come settle here.
+    /// Local changes awaiting a verdict on the corresponding input.
     pending: Vec<Pending>,
-    /// The workers running that the user stopped from here, until each
-    /// one's end comes. A stop after they asked is no news.
+    /// Workers the user asked Studio to stop. Each stays here until the end
+    /// of its run. A stop after the request needs no notification.
     stops: Vec<Stop>,
-    /// Counts the sends, which [`Pending`] tells apart.
+    /// The send count used to distinguish [`Pending`] entries.
     sends: u64,
-    /// The cache is kept warm with a short message: the next turn (or the
-    /// one running) is that message's.
+    /// Whether the current or next turn is a short message to refresh the
+    /// cache.
     refresh_coming: bool,
-    /// The turn running is the cache refresh's message.
+    /// Whether the current turn is a cache refresh message.
     refresh_running: bool,
-    /// The last turn to end was a cache refresh's.
+    /// Whether the last completed turn was a cache refresh.
     refreshed_last: bool,
-    /// How many times what was drained was applied (tests).
+    /// Number of batches of engine updates applied during a test.
     #[cfg(test)]
     applied: usize,
-    /// What a refresh of its cache answers (tests).
+    /// The test response to a cache refresh request.
     #[cfg(test)]
     refresh_answer: Option<Result<arko::Refreshed, String>>,
-    /// The feed it follows without having opened (tests).
+    /// A test feed for a session that hasn't opened.
     #[cfg(test)]
     followed: Option<Feed>,
     _tasks: Vec<Task<()>>,
-    /// The tasks draining the feed it has open: dropped with that feed.
+    /// Background tasks that drain the current feed. They stop when Studio
+    /// drops the feed.
     _feed: Vec<Task<()>>,
     _rename: Option<Task<()>>,
 }
@@ -693,15 +704,16 @@ impl LiveSession {
         }
     }
 
-    /// Opens the saved session `entry` in this app.
+    /// Opens the saved session `entry` in Studio.
     pub fn resume(entry: &SessionEntry, cx: &mut App) -> Entity<Self> {
         let mut this = Self::blank(cx);
         this.set_entry(entry);
         Self::start(this, Start::Resume(entry.id.clone()), cx)
     }
 
-    /// Creates a new session, which sends `first` as soon as it opens. The
-    /// send is kept until then, `Err` when the session can't take it.
+    /// Creates a session and queues `first` until it opens. Returns the
+    /// session and either a handle to the send or an error if the session
+    /// can't accept it.
     pub fn create(
         new: NewSession,
         first: arko::Input,
@@ -731,15 +743,15 @@ impl LiveSession {
             this.launch(start, cx);
             this
         });
-        // One the backend refused to start doesn't run, so it has nothing
-        // to tell the user later either.
+        // A session the backend refused to start won't run or produce later
+        // notifications.
         let runs = !matches!(session.read(cx).phase, Phase::Failed(_));
         if runs {
             LiveSessions::add(session.clone(), cx);
         }
         session.update(cx, |session, cx| session.update_indicator(cx));
-        // Its turns and questions reach the user away from it, and so does
-        // its cache's lapse.
+        // Notify the user about turns, questions, and cache expiry even
+        // while they're away from the session.
         if runs {
             crate::notify::watch(&session, cx);
             crate::cache_reminders::watch(&session, cx);
@@ -768,8 +780,8 @@ impl LiveSession {
                 self.phase = Phase::Opening;
                 let arko::Running { opened, ended } = running;
                 let attempt = self.attempt;
-                // The attempt's opening, then its end, in that order, each
-                // taken once and only while the attempt is the session's.
+                // Handle startup before shutdown. Process each result once
+                // and only while this attempt is current.
                 self._tasks.push(cx.spawn(async move |this, cx| {
                     #[cfg(test)]
                     crate::testing::attempt_waits();
@@ -793,8 +805,8 @@ impl LiveSession {
                             }
                         }
                     });
-                    // One that didn't open has no end to wait for, and
-                    // `failed` said why.
+                    // After a failed start there's no shutdown to wait for.
+                    // `failed` already reported the reason.
                     if !matches!(open, Ok(true)) {
                         return;
                     }
@@ -804,10 +816,11 @@ impl LiveSession {
                             return;
                         }
                         match end {
-                            // It switched between Chat and Agent: it opens again.
+                            // Reopen after a switch between Chat and Agent.
                             Ok(arko::RunEnd::Reopen) => this.reopen(cx),
                             Ok(_) => this.ended(cx),
-                            // It stopped without saying how (it panicked).
+                            // A panic can stop the engine without a shutdown
+                            // result.
                             Err(_) => this.stopped(cx),
                         }
                     })
@@ -866,7 +879,7 @@ impl LiveSession {
         }
         self.reading = status.borrow().clone();
         self.apply_reading();
-        // The questions open as it opens (a resumed session's) aren't news.
+        // Questions already open on resume don't need a new notification.
         self.questions.known = feed
             .open_questions()
             .into_iter()
@@ -875,7 +888,7 @@ impl LiveSession {
         self.questions.read(&self.reading.questions);
         self.approvals.read(&self.reading.approvals);
         self.follow_requests();
-        // Closed before it opened, only the quit is queued.
+        // If the user closed the session during startup, only Quit is queued.
         for request in self.queued_requests.get_mut().drain(..) {
             let _ = requests.send(request);
         }
@@ -898,8 +911,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Drains what the engine says on background tasks, and applies it on
-    /// the UI thread at most once a frame.
+    /// Collects engine updates in background tasks and applies them on the
+    /// UI thread at most once per frame.
     fn drain(
         &mut self,
         feed: Feed,
@@ -913,11 +926,11 @@ impl LiveSession {
         self._feed.push(cx.background_spawn({
             let (drained, wake) = (drained.clone(), wake.clone());
             async move {
-                // Subscribing copies the session's history so far: never on
-                // the UI thread.
+                // Subscribe off the UI thread because subscribing copies the
+                // entire session history so far.
                 let (snapshot, mut batches) = feed.subscribe_batched();
-                // Each worker's latest summary, in the feed's order, for the
-                // summary each end comes with.
+                // Track the latest summary for each worker in feed order to
+                // pair each end with its summary.
                 let mut latest: HashMap<String, WorkerSummary> = snapshot
                     .workers
                     .iter()
@@ -985,7 +998,7 @@ impl LiveSession {
             loop {
                 wake.notified().await;
                 let batch = std::mem::take(&mut *lock(&drained));
-                // A wake-up whose news an earlier frame took already.
+                // An earlier frame may have handled this update already.
                 if batch.is_empty() {
                     continue;
                 }
@@ -1022,8 +1035,8 @@ impl LiveSession {
                 self.refresh_running = std::mem::take(&mut self.refresh_coming);
             }
             if was.working && !now.working {
-                // A cache refresh's message is no news for the user (its
-                // answer may come while its turn already runs).
+                // Don't notify the user about a cache refresh message. The
+                // turn may already be running when the reply arrives.
                 self.refreshed_last = std::mem::take(&mut self.refresh_running)
                     || std::mem::take(&mut self.refresh_coming);
                 cx.emit(LiveEvent::TurnEnded);
@@ -1035,17 +1048,17 @@ impl LiveSession {
                 None => self.workers.push(worker),
             }
         }
-        // The feed tells of an end once, when it happens, and not of the
-        // workers that had ended when the session opened. The summary it
-        // ended with says how, since the worker may go on in the same batch.
+        // The feed reports each worker's end once and skips workers that
+        // finished before the session opened. Use the summary from that
+        // moment because the worker may resume within the same batch.
         for (id, summary) in drained.ended {
             let summary =
                 summary.or_else(|| self.workers.iter().find(|worker| worker.id == id).cloned());
             let end = summary.as_ref().and_then(WorkerEnd::of);
-            // A stop after the user asked for it here, with /stop-workers or
-            // by agreeing to stop it to close the session, is no news. One
-            // before is the engine's own, such as an error's, which the app
-            // hadn't drawn yet.
+            // Suppress notifications for stops the user requested through
+            // /stop-workers or confirmed when closing the session. An earlier
+            // stop came from the engine, perhaps after an error Studio hadn't
+            // displayed yet.
             let asked = self
                 .stops
                 .iter()
@@ -1070,7 +1083,7 @@ impl LiveSession {
         if !self.reading.title.is_empty() {
             self.title = self.reading.title.clone().into();
         }
-        // (Before the engine's first status, the settings are the default's.)
+        // Until the first status arrives, the settings are defaults.
         let (model, _) = conversation_model(&self.reading.models);
         if !model.is_empty() {
             self.model = arko::models::display_name(model).into();
@@ -1089,11 +1102,12 @@ impl LiveSession {
         }
     }
 
-    /// Opens the session again after its engine closed it to switch modes:
-    /// a new seam, the same entity, so every window keeps showing it.
+    /// Reopens the session after the engine closes it to switch modes. The
+    /// new engine connection uses the same entity so all windows keep
+    /// displaying the session.
     fn reopen(&mut self, cx: &mut Context<Self>) {
-        // The user asked to close it as its engine shut down to reopen, so
-        // it has closed. (The Quit queued behind the switch is never read.)
+        // A close during shutdown takes precedence over reopening. The engine
+        // won't read the Quit queued after the mode switch.
         if self.phase == Phase::Closing {
             return self.ended(cx);
         }
@@ -1105,16 +1119,17 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Its seam goes, with the feed, the tasks that drained it, its
-    /// requests and what it settled here, so the attempt that opened it
-    /// retires. Include message stays with the draft, which stays, and
-    /// forgets the requests, since arko numbers each engine's from a1 and
-    /// the next engine's are other requests.
+    /// Retires the current attempt by dropping the engine connection, feed,
+    /// background tasks, requests, and local responses.
+    ///
+    /// Include message stays with the draft but forgets the requests. Each
+    /// engine starts numbering at `a1`, so the same ID from the next engine
+    /// refers to a different request.
     fn depart(&mut self) {
-        // Every field is named, so that a new one has to say whether it
-        // outlives the engine.
+        // Name every field so adding one requires deciding whether to keep it
+        // when the engine stops.
         let Self {
-            // The session itself, which the next engine opens.
+            // The next engine reopens the same session.
             key: _,
             id: _,
             title: _,
@@ -1128,16 +1143,17 @@ impl LiveSession {
             opened: _,
             attempt: _,
             sends: _,
-            // `launch` sets it next.
+            // `launch` sets the next phase.
             phase: _,
             link,
             reading,
             activity,
-            // Each engine's feed sends them again.
+            // Each engine sends worker summaries again in its feed.
             workers: _,
-            // They went as the engine opened.
+            // Startup already sent the queued requests.
             queued_requests: _,
-            // Asked only while an engine opens, and cleared once it has.
+            // Prompts occur only during startup and clear when the session
+            // opens.
             prompt: _,
             prompts: _,
             quit_ask,
@@ -1145,10 +1161,10 @@ impl LiveSession {
             questions,
             approvals,
             devices,
-            // It describes the draft, which outlives the engine.
+            // The switch belongs to the draft and survives the engine change.
             message: _,
             pending,
-            // That engine's workers.
+            // Stop requests apply only to the old engine's workers.
             stops,
             refresh_coming,
             refresh_running,
@@ -1159,7 +1175,7 @@ impl LiveSession {
                 refresh_answer: _,
             #[cfg(test)]
                 followed: _,
-            // The tasks of earlier engines, which end with them.
+            // Tasks from earlier engines finish when those engines stop.
             _tasks: _,
             _feed,
             _rename: _,
@@ -1170,26 +1186,26 @@ impl LiveSession {
         questions.reopened();
         *approvals = Approvals::default();
         Arc::make_mut(reading).approvals.clear();
-        // Its devices wait for that engine, which lets them in.
+        // Only the old engine can admit these devices.
         *devices = Devices::default();
         Arc::make_mut(reading).devices.clear();
         pending.clear();
         stops.clear();
-        // What that engine asked about quitting, and what the user agreed
-        // to stop, name its jobs and workers.
+        // Both the quit prompt and the user's agreement to stop work refer to
+        // jobs and workers from the old engine.
         *quit_ask = None;
         *quit_agreed = None;
-        // A refresh's turn is that engine's.
+        // A cache refresh turn belongs to the engine that started it.
         *refresh_coming = false;
         *refresh_running = false;
         *refreshed_last = false;
         self.follow_requests();
     }
 
-    /// Switches the session between Chat and Agent (between turns): the
-    /// engine closes it and it opens again in `to`, the conversation going
-    /// on in place. An agent works in `folder` (none: where it worked
-    /// before). The task says why not, if not.
+    /// Switches the session to Chat or Agent between turns. The engine
+    /// closes the session and Studio reopens it in mode `to` with the same
+    /// conversation. Agent mode uses `folder` or the previous workspace if
+    /// `folder` is `None`. The task explains any failure to switch.
     pub fn switch_mode(
         &mut self,
         to: Mode,
@@ -1226,8 +1242,9 @@ impl LiveSession {
         })
     }
 
-    /// What switching to `to` costs (the conversation re-read without its
-    /// cache), worked out off the UI thread, `None` when not known.
+    /// Calculates the cost of rereading the conversation without its cache
+    /// when switching to `to`. The calculation runs off the UI thread. The
+    /// task returns `None` if the cost is unknown.
     pub fn switch_cost(&self, to: Mode, cx: &App) -> Task<Option<arko::details::SwitchCost>> {
         let Some(details) = self.link.as_ref().map(|link| link.details.clone()) else {
             return Task::ready(None);
@@ -1235,10 +1252,11 @@ impl LiveSession {
         cx.background_spawn(async move { details.switch_cost(to.into()) })
     }
 
-    /// Keeps the main agent's prompt cache warm (between turns): out of
-    /// band where the provider allows, else with a short message whose
-    /// reply the transcript shows as "Cache refreshed". The task says how,
-    /// or why not.
+    /// Refreshes the main agent's prompt cache between turns. If the
+    /// provider supports an out-of-band refresh, the engine uses it.
+    /// Otherwise it sends a short message and the transcript shows the
+    /// reply as "Cache refreshed". The task returns the method used or the
+    /// reason the refresh failed.
     pub fn refresh_cache(
         &mut self,
         cx: &mut Context<Self>,
@@ -1248,7 +1266,7 @@ impl LiveSession {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             if answer == Ok(arko::Refreshed::Message) {
-                // The engine that took it runs its turn, not a later one.
+                // Only the engine that accepted the refresh runs its turn.
                 this.update(cx, |this, _| {
                     if this.attempt == attempt {
                         this.refresh_coming = true;
@@ -1284,19 +1302,19 @@ impl LiveSession {
         })
     }
 
-    /// Whether the last turn to end was the message that kept the cache
-    /// warm (no news for the user).
+    /// Returns whether the last completed turn was a cache refresh message.
+    /// That turn needs no notification.
     pub fn turn_was_refresh(&self) -> bool {
         self.refreshed_last
     }
 
-    /// When the user last sent it something or looked at it (Unix
-    /// milliseconds).
+    /// Returns the last time the user viewed the session or sent input, in
+    /// Unix milliseconds.
     pub fn touched_at(&self) -> i64 {
         self.touched_at
     }
 
-    /// A session that hasn't opened, with the id `id` (tests).
+    /// Creates an unopened test session with ID `id`.
     #[cfg(test)]
     pub fn for_tests(id: &str, cx: &mut App) -> Self {
         let mut this = Self::blank(cx);
@@ -1304,20 +1322,20 @@ impl LiveSession {
         this
     }
 
-    /// Works in `workspace`, as an agent session does (tests).
+    /// Sets the workspace for an agent session in tests.
     #[cfg(test)]
     pub fn set_workspace(&mut self, workspace: PathBuf) {
         self.workspace = Some(workspace);
     }
 
-    /// Is a chat or an agent session (tests).
+    /// Sets the test session's mode to Chat or Agent.
     #[cfg(test)]
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
     }
 
-    /// Takes `reading` and `activity` as if the engine had sent them
-    /// (tests).
+    /// Applies `reading` and `activity` in a test as if the engine had sent
+    /// them.
     #[cfg(test)]
     pub fn set_status(&mut self, reading: Reading, activity: Activity, cx: &mut Context<Self>) {
         self.apply(
@@ -1330,8 +1348,8 @@ impl LiveSession {
         );
     }
 
-    /// Takes `workers` as if the feed had sent their summaries, then the
-    /// end of those in `ended` (tests).
+    /// Simulates worker summaries from the feed followed by the end of each
+    /// worker listed in `ended`.
     #[cfg(test)]
     pub fn set_workers(
         &mut self,
@@ -1349,8 +1367,8 @@ impl LiveSession {
         );
     }
 
-    /// Follows `feed` as if the engine had opened with it, and takes it as
-    /// its own (tests).
+    /// Uses `feed` as the test session's own feed and follows it as if the
+    /// engine had just opened the session.
     #[cfg(test)]
     pub fn follow_feed(&mut self, feed: Feed, cx: &mut Context<Self>) {
         let (_, status) = tokio::sync::watch::channel(self.reading.clone());
@@ -1359,19 +1377,19 @@ impl LiveSession {
         self.drain(feed, status, quit_asks, cx);
     }
 
-    /// A new session that hasn't opened, so it has no id yet (tests).
+    /// Creates a new test session that hasn't opened yet and has no ID.
     #[cfg(test)]
     pub fn new_for_tests(cx: &mut App) -> Self {
         Self::blank(cx)
     }
 
-    /// Takes the requests waiting for the engine (tests).
+    /// Takes the requests queued for the engine in a test.
     #[cfg(test)]
     pub fn take_requests(&mut self) -> Vec<arko::Request> {
         std::mem::take(self.queued_requests.get_mut())
     }
 
-    /// What was sent and is kept until it opens (tests).
+    /// Returns the input queued until the test session opens.
     #[cfg(test)]
     pub fn queued(&self) -> Vec<arko::Input> {
         self.queued_requests
@@ -1384,8 +1402,8 @@ impl LiveSession {
             .collect()
     }
 
-    /// Takes the sends kept until it opens, with where each one's verdict
-    /// goes, as the engine would read them (tests).
+    /// Takes queued input as the engine would in a test. Each input comes
+    /// with a sender for the verdict.
     #[cfg(test)]
     pub fn read_sends(&mut self) -> Vec<(arko::Input, oneshot::Sender<arko::Verdict>)> {
         let (sends, others) = std::mem::take(self.queued_requests.get_mut())
@@ -1401,8 +1419,8 @@ impl LiveSession {
             .collect()
     }
 
-    /// Takes the sends as [`read_sends`](Self::read_sends) does, and answers
-    /// each with `verdict` (tests). Gives back what was sent.
+    /// Takes the queued input with [`read_sends`](Self::read_sends) and
+    /// replies to each send with `verdict`. Returns the input for the test.
     #[cfg(test)]
     pub fn answer_sends(
         &mut self,
@@ -1417,28 +1435,28 @@ impl LiveSession {
             .collect()
     }
 
-    /// Makes it as if it opened again, as after a switch between Chat and
-    /// Agent, without opening (tests).
+    /// Simulates reopening after a switch between Chat and Agent without
+    /// starting the engine.
     #[cfg(test)]
     pub fn reopen_for_tests(&mut self) {
         self.depart();
         self.attempt += 1;
     }
 
-    /// Makes it as if its attempt to open failed (tests).
+    /// Simulates a failed attempt to open the session.
     #[cfg(test)]
     pub fn fail_for_tests(&mut self, cx: &mut Context<Self>) {
         self.failed("It didn’t open.".into(), cx);
     }
 
-    /// Makes it as if the user last touched it at `at` (tests).
+    /// Sets the time of the user's last interaction to `at` for tests.
     #[cfg(test)]
     pub fn set_touched_at(&mut self, at: i64) {
         self.touched_at = at;
     }
 
-    /// Answers each refresh of its cache with `answer`, as the engine would
-    /// (tests).
+    /// Uses `answer` as the engine's response to each cache refresh in a
+    /// test.
     #[cfg(test)]
     pub fn answer_refresh_with(&mut self, answer: Result<arko::Refreshed, String>) {
         self.refresh_answer = Some(answer);
@@ -1456,8 +1474,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Its engine stopped without saying how, so it has ended, and the
-    /// window says so.
+    /// Ends the session and notifies the window when the engine stops
+    /// without reporting why.
     fn stopped(&mut self, cx: &mut Context<Self>) {
         cx.emit(LiveEvent::Refused(STOPPED.to_string()));
         self.ended(cx);
@@ -1483,7 +1501,7 @@ impl LiveSession {
         self.workspace.as_ref()
     }
 
-    /// The main agent's model, as people say it.
+    /// Returns the display name of the main agent's model.
     pub fn model(&self) -> &SharedString {
         &self.model
     }
@@ -1492,25 +1510,28 @@ impl LiveSession {
         &self.phase
     }
 
-    /// Whether it runs, or is about to: input reaches it.
+    /// Returns whether the session is opening, open, or closing. The session
+    /// can accept input during these phases.
     pub fn is_running(&self) -> bool {
         matches!(self.phase, Phase::Opening | Phase::Open | Phase::Closing)
     }
 
-    /// Which opening of the session its feed is: it changes when the session
-    /// opens again (after switching between Chat and Agent).
+    /// Returns the opening number for the current feed. It changes each
+    /// time the session reopens, including after a switch between Chat and
+    /// Agent.
     pub fn opening(&self) -> u64 {
         self.opened
     }
 
-    /// The attempt to open it that takes what is sent now, while one runs
-    /// (it opens, is open or closes).
+    /// Returns the attempt number for input sent while the session is
+    /// opening, open, or closing. Returns `None` otherwise.
     pub fn attempt(&self) -> Option<u64> {
         matches!(self.phase, Phase::Opening | Phase::Open | Phase::Closing).then_some(self.attempt)
     }
 
-    /// Whether the attempt `attempt` failed to open it, so nothing sent to
-    /// it went.
+    /// Returns whether `attempt` is the current attempt and failed to open
+    /// the session. In that case none of its queued input reached the
+    /// engine.
     pub fn never_opened(&self, attempt: u64) -> bool {
         matches!(self.phase, Phase::Failed(_)) && attempt == self.attempt
     }
@@ -1526,7 +1547,7 @@ impl LiveSession {
         feed
     }
 
-    /// Its latest status.
+    /// Returns the latest session status.
     pub fn reading(&self) -> &Arc<Reading> {
         &self.reading
     }
@@ -1539,21 +1560,21 @@ impl LiveSession {
         self.activity.working
     }
 
-    /// The old model writes its report for a switch of the main agent's
-    /// model (it works too). Arko refuses messages to the main agent
-    /// meanwhile.
+    /// Returns whether the previous model is writing its report for a
+    /// change of the main agent's model. This counts as work. Arko refuses
+    /// messages to the main agent until the report is ready.
     pub fn is_reporting(&self) -> bool {
         self.activity.reporting
     }
 
-    /// The question card the agent waits on, while it waits for the
-    /// user's answer (a question asked with `wait`, or Arko's own).
+    /// Returns the question card while the agent waits for the user to
+    /// answer. The question may come from Arko or from `wait`.
     pub fn question(&self) -> Option<&Question> {
         self.activity.question.as_ref()
     }
 
-    /// The agent's open questions, in the order asked, without those the
-    /// user answered, dismissed or replied to here.
+    /// Lists the agent's open questions in the order asked. Omits questions
+    /// the user answered, dismissed, or replied to in Studio.
     pub fn open_questions(&self) -> Vec<&AgentQuestion> {
         self.reading
             .questions
@@ -1562,8 +1583,8 @@ impl LiveSession {
             .collect()
     }
 
-    /// Whether the question `id` was answered, dismissed or replied to
-    /// here, taken or not yet.
+    /// Returns whether the user answered, dismissed, or replied to question
+    /// `id` in Studio, even if the verdict is still pending.
     fn settled_question(&self, id: &str) -> bool {
         self.questions.settled.contains(id)
             || self
@@ -1572,20 +1593,21 @@ impl LiveSession {
                 .any(|pending| pending.questions.iter().any(|settled| settled == id))
     }
 
-    /// The attempt whose engine the requests belong to. Each engine numbers
-    /// its own from a1, so a request is known by its ID within one.
+    /// Returns the attempt number for the engine that issued the requests.
+    /// Each engine numbers requests starting at `a1`, so IDs are unique
+    /// only within an attempt.
     pub fn engine_attempt(&self) -> u64 {
         self.attempt
     }
 
-    /// Include message for the session's approval tray.
+    /// Returns the state of Include message in the session's approval tray.
     pub fn message_switch(&self) -> &MessageSwitch {
         &self.message
     }
 
-    /// Include message follows the requests the status lists now. One it
-    /// hasn't seen is new, so the draft that was there doesn't go with its
-    /// answer unless the user says so.
+    /// Updates Include message from the requests in the latest status. When
+    /// a new request arrives, the reply excludes the existing draft unless
+    /// the user chooses to include it.
     fn follow_requests(&mut self) {
         let ids = self
             .reading
@@ -1597,8 +1619,8 @@ impl LiveSession {
         self.message.requests(ids, has_text);
     }
 
-    /// The session's message box has text, or not, as the window showing
-    /// it says.
+    /// Records whether the message box in the window displaying this
+    /// session contains text.
     pub fn message_edited(&mut self, has_text: bool, cx: &mut Context<Self>) {
         let before = self.message.clone();
         self.message.edited(has_text);
@@ -1607,15 +1629,16 @@ impl LiveSession {
         }
     }
 
-    /// Turns Include message over.
+    /// Toggles Include message.
     pub fn flip_message(&mut self, cx: &mut Context<Self>) {
         self.message.flip();
         cx.notify();
     }
 
-    /// Words a send took came back to the message box, which has text or
-    /// not (`has_text`). Include message is as it was for them, `previous`
-    /// as the send took them, unless a request came since.
+    /// Restores Include message when a draft returns to the message box.
+    /// `has_text` indicates whether the box now contains text. The switch
+    /// returns to its state at send time (`previous`) unless a new request
+    /// has arrived since then.
     pub fn message_restored(
         &mut self,
         previous: &MessageSwitch,
@@ -1626,7 +1649,7 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Forgets the answers to requests that no longer wait.
+    /// Forgets answers to device requests that are no longer pending.
     fn devices_read(&mut self) {
         let waiting: Vec<u64> = self
             .reading
@@ -1637,8 +1660,8 @@ impl LiveSession {
         self.devices.answered.retain(|id| waiting.contains(id));
     }
 
-    /// The devices that wait to be let in to the session's web page, oldest
-    /// first, without those the user answered here.
+    /// Lists devices waiting to access the session's web page, oldest
+    /// first. Omits requests already answered in Studio.
     pub fn devices(&self) -> Vec<&DeviceRequest> {
         self.reading
             .devices
@@ -1647,9 +1670,9 @@ impl LiveSession {
             .collect()
     }
 
-    /// Lets in the device of request `id` when `allow`, else turns it away.
-    /// The card that asks takes the click only once the user could read the
-    /// request ([`crate::devices`]).
+    /// Grants the device in request `id` access if `allow` is true and
+    /// denies it otherwise. The card accepts clicks only after the user has
+    /// had time to read the request (see [`crate::devices`]).
     pub fn answer_device(&mut self, id: u64, allow: bool, cx: &mut Context<Self>) {
         if self.devices.answered.contains(&id) {
             return;
@@ -1661,15 +1684,15 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Lets in the devices with `pairing`, as an engine's seam gives it
-    /// (tests).
+    /// Sets the pairing service for a test so devices can connect as they
+    /// would with a running engine.
     #[cfg(test)]
     pub fn set_pairing(&mut self, pairing: Arc<arko::remote::Pairing>) {
         self.devices.pairing = Some(pairing);
     }
 
-    /// The requests waiting in the approval tray, in the order they came,
-    /// without those the user answered here.
+    /// Lists pending requests in the approval tray in arrival order. Omits
+    /// requests already answered in Studio.
     pub fn approvals(&self) -> Vec<&ApprovalRequest> {
         self.reading
             .approvals
@@ -1684,8 +1707,8 @@ impl LiveSession {
             .collect()
     }
 
-    /// Shows `requests` as the devices that wait to be let in to the web
-    /// page (previews and screenshots, where no session runs).
+    /// Shows `requests` as devices waiting for web page access in previews
+    /// and screenshots without a running session.
     #[doc(hidden)]
     pub fn show_devices(&mut self, requests: Vec<DeviceRequest>, cx: &mut Context<Self>) {
         Arc::make_mut(&mut self.reading).devices = requests;
@@ -1693,8 +1716,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Shows `requests` in the approval tray (previews and screenshots,
-    /// where no session runs).
+    /// Shows `requests` in the approval tray for previews and screenshots
+    /// without a running session.
     #[doc(hidden)]
     pub fn show_approvals(&mut self, requests: Vec<ApprovalRequest>, cx: &mut Context<Self>) {
         Arc::make_mut(&mut self.reading).approvals = requests;
@@ -1704,8 +1727,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// The open questions attached to the message box, which the next
-    /// message answers.
+    /// Returns the IDs of open questions attached to the message box. The
+    /// next message answers them.
     pub fn attached_questions(&self) -> Vec<String> {
         self.questions
             .attached
@@ -1715,7 +1738,7 @@ impl LiveSession {
             .collect()
     }
 
-    /// Attaches the open questions to the message box: the next message
+    /// Attaches the open questions to the message box so the next message
     /// answers them.
     pub fn attach_questions(&mut self, cx: &mut Context<Self>) {
         let open: Vec<String> = self
@@ -1729,7 +1752,7 @@ impl LiveSession {
         }
     }
 
-    /// Takes the questions off the message box again.
+    /// Detaches the questions from the message box.
     pub fn detach_questions(&mut self, cx: &mut Context<Self>) {
         if !self.questions.attached.is_empty() {
             self.questions.attached.clear();
@@ -1737,8 +1760,8 @@ impl LiveSession {
         }
     }
 
-    /// A message that answered the questions `ids` comes back to the message
-    /// box, refused, so those still open are attached to it again.
+    /// Reattaches any questions in `ids` that are still open when a refused
+    /// reply returns to the message box.
     pub fn reattach_questions(&mut self, ids: &[String], cx: &mut Context<Self>) {
         if ids.is_empty() {
             return;
@@ -1754,7 +1777,7 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// The open questions the answer panel hasn't shown yet.
+    /// Returns the IDs of open questions the answer panel hasn't shown yet.
     pub fn unseen_questions(&self) -> Vec<String> {
         self.open_questions()
             .iter()
@@ -1763,7 +1786,7 @@ impl LiveSession {
             .collect()
     }
 
-    /// The answer panel shows the open questions.
+    /// Marks the open questions as seen in the answer panel.
     pub fn see_questions(&mut self) {
         let open: Vec<String> = self
             .open_questions()
@@ -1773,8 +1796,8 @@ impl LiveSession {
         self.questions.seen.extend(open);
     }
 
-    /// Shows `activity` as the session's (previews and screenshots, where no
-    /// session runs).
+    /// Sets the session activity for previews and screenshots without a
+    /// running session.
     #[doc(hidden)]
     pub fn show_activity(&mut self, activity: Activity, cx: &mut Context<Self>) {
         self.activity = activity;
@@ -1782,8 +1805,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Shows `models` as the session's (previews and screenshots, where no
-    /// session runs).
+    /// Sets the session models for previews and screenshots without a
+    /// running session.
     #[doc(hidden)]
     pub fn show_models(&mut self, models: arko::remote::Models, cx: &mut Context<Self>) {
         Arc::make_mut(&mut self.reading).models = models;
@@ -1791,8 +1814,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Shows `questions` as the agent's open questions (previews and
-    /// screenshots, where no session runs).
+    /// Sets the agent's open questions for previews and screenshots without
+    /// a running session.
     #[doc(hidden)]
     pub fn show_questions(&mut self, questions: Vec<AgentQuestion>, cx: &mut Context<Self>) {
         Arc::make_mut(&mut self.reading).questions = questions;
@@ -1805,20 +1828,22 @@ impl LiveSession {
         &self.workers
     }
 
-    /// Whether the conversation has started. From then on, another model
-    /// for the main agent starts a new conversation that carries this one
-    /// over.
+    /// Returns whether the conversation has started. After that, changing
+    /// the main agent's model starts a new conversation that carries over
+    /// the current one.
     pub fn has_started(&self) -> bool {
-        // A new session is created by its first message, and a sample
-        // session is an old one.
+        // The first message creates a new session. Treat sample sessions as
+        // existing conversations.
         self.reading.models.started || self.id.is_none() || self.phase == Phase::Sample
     }
 
-    /// A window shows it (`true`) or stopped showing it.
+    /// Records when a window starts (`true`) or stops (`false`) displaying
+    /// the session.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if shown {
             self.shown += 1;
-            // What happened in it out of sight is seen now.
+            // Mark notifications that arrived while the session was hidden as
+            // read.
             if let Some(id) = &self.id {
                 crate::notifications::mark_session_read(id, cx);
             }
@@ -1830,11 +1855,12 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Sends `input` to the engine, or keeps it until the session opens.
-    /// What it settles here (questions answered or dismissed, requests in
-    /// the approval tray answered) is hidden until its verdict comes, and
-    /// comes back should the engine refuse it. `Err` says why the session
-    /// can't take it.
+    /// Sends `input` to the engine or queues it until the session opens.
+    /// Returns an error if the session can't accept the input.
+    ///
+    /// While waiting for the verdict, Studio hides any questions the
+    /// input answers or dismisses and any approval requests it answers.
+    /// They reappear if the engine refuses the input.
     pub fn send(&mut self, input: arko::Input, cx: &mut Context<Self>) -> Result<Sent, String> {
         match (&self.phase, &self.link) {
             (Phase::Open | Phase::Closing, Some(_)) | (Phase::Opening, _) => {}
@@ -1891,8 +1917,9 @@ impl LiveSession {
         })
     }
 
-    /// Takes the workers `ids` for ones the user stops now, to close the
-    /// session when `closing`. A worker taken already keeps when it was.
+    /// Records the user's request to stop workers `ids`. `closing` marks
+    /// stops requested to close the session. A repeated request keeps the
+    /// original time.
     fn stopping(&mut self, ids: &[String], closing: bool) {
         let at = crate::figures::now_ms();
         for id in ids {
@@ -1906,9 +1933,9 @@ impl LiveSession {
         }
     }
 
-    /// The workers running that `input` stops, when it is the terminal's
-    /// `/stop-workers`. Alone it stops them all, and with an ID that worker
-    /// and those under it.
+    /// Returns the IDs of running workers stopped by `/stop-workers` in
+    /// `input`. The command alone stops all workers. With an ID, it stops
+    /// that worker and all its descendants.
     fn stopped_by(&self, input: &arko::Input) -> Vec<String> {
         let text = match input {
             arko::Input::Message(message) => message.text.as_str(),
@@ -1922,7 +1949,7 @@ impl LiveSession {
         let named = words.next();
         let under = |worker: &WorkerSummary, named: &str| {
             let mut at = Some(worker);
-            // (A worker has no more leads than there are workers.)
+            // The chain of leads can't be longer than the list of workers.
             for _ in 0..=self.workers.len() {
                 let Some(worker) = at else {
                     return false;
@@ -1945,11 +1972,13 @@ impl LiveSession {
             .collect()
     }
 
-    /// Takes what became of the send `id` (`None` when the engine stopped
-    /// before it said): what it settled here is settled once it's
-    /// accepted, and open again once it's refused. Without a verdict, it
-    /// may have gone, so the feed says which of them are still open. A send
-    /// of an attempt that gave way to another settles nothing.
+    /// Applies the engine's verdict for send `id`. Acceptance settles the
+    /// affected questions and approvals. Refusal reopens them. Sends from
+    /// an earlier attempt have no effect.
+    ///
+    /// `None` means the engine stopped before replying. The input may have
+    /// reached it, so the session checks the feed if available to see which
+    /// questions and approvals are still open.
     fn settle(&mut self, id: u64, verdict: Option<&arko::Verdict>, cx: &mut Context<Self>) {
         let Some(at) = self.pending.iter().position(|pending| pending.id == id) else {
             return;
@@ -1996,8 +2025,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// Refuses what was kept for the session to open, which it never
-    /// reads now.
+    /// Drops requests queued for startup and refuses the sends because the
+    /// session won't read them.
     fn drop_queued(&mut self) {
         for request in self.queued_requests.get_mut().drain(..) {
             if let arko::Request::Send { reply, .. } = request {
@@ -2006,8 +2035,8 @@ impl LiveSession {
         }
     }
 
-    /// Asks the engine to rename the session (empty: back to its
-    /// conversation's name).
+    /// Asks the engine to rename the session. An empty title restores the
+    /// conversation's name.
     pub fn rename(&mut self, title: String, cx: &mut Context<Self>) {
         let Some(link) = &self.link else {
             return;
@@ -2039,8 +2068,8 @@ impl LiveSession {
         self.sharing_epoch.get()
     }
 
-    /// Asks the engine `request`, made with its reply's sender. The task
-    /// gives the answer, or why there is none.
+    /// Builds `request` with a reply sender and submits it to the engine.
+    /// The task returns the reply or explains why none arrived.
     pub(crate) fn request<T: Send + 'static>(
         &self,
         request: impl FnOnce(oneshot::Sender<Result<T, String>>) -> arko::Request,
@@ -2071,17 +2100,16 @@ impl LiveSession {
         })
     }
 
-    /// Moves the running call `item`, one that [`Reading::movable`] lists, to
-    /// the background. The agent goes on, and the call's result reaches it
-    /// when its job ends. Why it can't move is told as
-    /// [`LiveEvent::Refused`].
+    /// Moves a running call from [`Reading::movable`] to the background.
+    /// The agent continues working and receives the result when the job
+    /// ends. A failure triggers [`LiveEvent::Refused`] with the reason.
     pub fn move_call(&self, item: u64, cx: &mut Context<Self>) {
         let answer = self.request(|reply| arko::Request::MoveCall { item, reply }, cx);
         Self::refuse_on_error(answer, cx);
     }
 
-    /// Stops the background job `job` (as its summary names it) for the
-    /// user. Why it can't stop is told as [`LiveEvent::Refused`].
+    /// Stops the background job identified by `job` in the job summary. If
+    /// the engine refuses, [`LiveEvent::Refused`] reports why.
     pub fn stop_job(&self, job: &str, cx: &mut Context<Self>) {
         let Ok(job) = job.parse::<uuid::Uuid>() else {
             return;
@@ -2090,7 +2118,7 @@ impl LiveSession {
         Self::refuse_on_error(answer, cx);
     }
 
-    /// Tells why `answer` failed, if it does, as [`LiveEvent::Refused`].
+    /// Emits [`LiveEvent::Refused`] with the reason if `answer` fails.
     fn refuse_on_error(answer: Task<Result<(), String>>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Err(why) = answer.await {
@@ -2101,8 +2129,9 @@ impl LiveSession {
         .detach();
     }
 
-    /// Cuts the conversation back to just before the user's message `item`
-    /// and sends `message` in its place (between turns, no worker running).
+    /// Rewinds the conversation to just before the user's message `item`
+    /// and sends `message` in its place. Call this between turns when no
+    /// workers are running.
     pub fn edit(&self, item: u64, message: arko::Message, cx: &App) -> Task<Result<(), String>> {
         self.changes();
         self.request(
@@ -2115,27 +2144,27 @@ impl LiveSession {
         )
     }
 
-    /// Sends the user's latest message again, for a new reply.
+    /// Resends the user's latest message to get a new reply.
     pub fn regenerate(&self, cx: &App) -> Task<Result<(), String>> {
         self.changes();
         self.request(|reply| arko::Request::Regenerate { reply }, cx)
     }
 
-    /// Notes that the app sent something that changes the conversation.
+    /// Records that Studio sent a request that changes the conversation.
     fn changes(&self) {
         self.input_epoch.set(self.input_epoch.get() + 1);
     }
 
-    /// How many times the app sent something that changes the conversation.
-    /// A read of the conversation made before the latest is out of date.
+    /// Counts requests from Studio that change the conversation. Any read
+    /// that predates the latest such request is out of date.
     pub fn input_epoch(&self) -> u64 {
         self.input_epoch.get()
     }
 
-    /// The current conversation as the session saved it, for an export.
-    /// A running session's engine answers once nothing can still add to
-    /// it, and says when to export otherwise. One that ended, or didn't
-    /// open, is read from what it saved, off the UI thread.
+    /// Returns the current saved conversation for export. If a running
+    /// session could still add to it, the engine explains when to export
+    /// instead. If the session ended or failed to open, Studio reads the
+    /// saved conversation off the UI thread.
     pub fn saved_conversation(
         &self,
         root: PathBuf,
@@ -2155,15 +2184,17 @@ impl LiveSession {
         }
     }
 
-    /// Copies the conversation up to the user's message `before` (left
-    /// out), or all of it, into a new session: the task gives its id.
+    /// Copies the conversation into a new session up to but excluding the
+    /// user's message `before`. `None` copies the whole conversation. The
+    /// task returns the new session ID.
     pub fn branch(&self, before: Option<u64>, cx: &App) -> Task<Result<SessionId, String>> {
         let branching = self.request(|reply| arko::Request::Branch { before, reply }, cx);
         cx.background_spawn(async move { branching.await.map(SessionId) })
     }
 
-    /// The entry a branch of this session lists with until the list is read
-    /// again: the same mode, folder and model, as the engine copies them.
+    /// Returns the entry to display for a branch until the session list
+    /// refreshes. The engine copies the mode, folder, and model from this
+    /// session.
     pub fn branch_entry(&self, id: SessionId) -> SessionEntry {
         SessionEntry {
             id,
@@ -2180,13 +2211,14 @@ impl LiveSession {
         }
     }
 
-    /// How many tasks drain its feeds (tests): one feed's worth.
+    /// Counts the background tasks draining the test session's feed. Only
+    /// one feed's tasks should remain.
     #[cfg(test)]
     pub(crate) fn feed_tasks(&self) -> usize {
         self._feed.len()
     }
 
-    /// Asks the user as the engine's prompter does (tests).
+    /// Prompts the user in a test as the engine would.
     #[cfg(test)]
     pub fn ask(
         &mut self,
@@ -2198,8 +2230,8 @@ impl LiveSession {
         answer
     }
 
-    /// The engine asks the user `prompt` as it opens. One the user is
-    /// closing doesn't open, so the answer is Cancel, with no dialog.
+    /// Handles a startup prompt. If the user is already closing the
+    /// session, Studio replies with Cancel instead of showing a dialog.
     fn prompted(&mut self, prompt: Prompt, cx: &mut Context<Self>) {
         if self.phase == Phase::Closing {
             let _ = prompt.reply.send(PromptAnswer::Cancel);
@@ -2211,17 +2243,18 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// The prompt waiting for the user, if any.
+    /// Returns the kind of prompt awaiting the user's answer, if any.
     pub fn prompt(&self) -> Option<&PromptKind> {
         self.prompt.as_ref().map(|(_, prompt)| &prompt.kind)
     }
 
-    /// Which prompt waits for the user, if any.
+    /// Returns the ID of the prompt awaiting the user's answer, if any.
     pub fn prompt_id(&self) -> Option<PromptId> {
         self.prompt.as_ref().map(|(id, _)| *id)
     }
 
-    /// Answers the prompt `id`, if it still waits. Returns whether it did.
+    /// Answers prompt `id` if it's still pending and returns whether it was
+    /// answered.
     pub fn answer_prompt(
         &mut self,
         id: PromptId,
@@ -2238,7 +2271,8 @@ impl LiveSession {
         true
     }
 
-    /// What closing it would stop, as its status says now.
+    /// Lists the jobs and workers that closing the session would stop
+    /// according to the current status.
     pub fn running_work(&self) -> arko::QuitAsk {
         arko::QuitAsk {
             jobs: self.reading.jobs.clone(),
@@ -2246,14 +2280,15 @@ impl LiveSession {
         }
     }
 
-    /// The engine asks before quitting: the jobs and workers it would stop.
+    /// Returns the jobs and workers the engine is asking to stop before
+    /// quitting.
     pub fn quit_ask(&self) -> Option<&arko::QuitAsk> {
         self.quit_ask.as_ref()
     }
 
-    /// Closes it, stopping the jobs and workers in `agreed` (what the user
-    /// agreed to stop). Should the engine find more running, it asks
-    /// ([`LiveEvent::QuitAsked`]).
+    /// Closes the session. `agreed` lists the jobs and workers the user
+    /// agreed to stop. If the engine finds more work running, it asks
+    /// again through [`LiveEvent::QuitAsked`].
     pub fn close(&mut self, agreed: arko::QuitAsk, cx: &mut Context<Self>) {
         self.sharing_epoch
             .set(self.sharing_epoch.get().wrapping_add(1));
@@ -2263,10 +2298,10 @@ impl LiveSession {
         }
         match &self.phase {
             Phase::Opening => {
-                // It hasn't opened: it closes as soon as it does, without
-                // sending what waited for it (a new session's first message
-                // would still go to the model). A question it asks before it
-                // opens is answered: don't open.
+                // Close as soon as the session opens. Discard queued input
+                // first or a new session's first message would still reach
+                // the model. Cancel any prompt that appears before startup
+                // finishes.
                 self.drop_queued();
                 self.queued_requests
                     .get_mut()
@@ -2296,7 +2331,7 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// The user doesn't want to close it after all.
+    /// Cancels the user's request to close the session.
     pub fn cancel_close(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Closing {
             self.phase = Phase::Open;
@@ -2307,7 +2342,8 @@ impl LiveSession {
         cx.notify();
     }
 
-    /// The user agrees to stop what the engine asked about.
+    /// Confirms the user's agreement to stop the jobs and workers the
+    /// engine asked about.
     pub fn agree_to_quit(&mut self, cx: &mut Context<Self>) {
         if let Some(ask) = self.quit_ask.take() {
             self.close(ask, cx);
@@ -2325,7 +2361,7 @@ impl LiveSession {
                     .all(|worker| agreed.workers.contains(worker))
         });
         if covered {
-            // What it found running is what the user agreed to stop.
+            // The user already agreed to stop all this work.
             self.close(ask, cx);
         } else {
             self.quit_ask = Some(ask);
@@ -2334,24 +2370,24 @@ impl LiveSession {
     }
 }
 
-/// What the window says when Arko stopped before it said what became of a
-/// send, which may have gone.
+/// The message shown if Arko stops before returning a verdict. The input
+/// may still have reached the engine.
 pub const NO_VERDICT: &str =
     "Arko stopped before saying whether it went. Check the transcript before you send it again.";
 
-/// What the window says when Arko stopped without saying how, which ended
-/// the session.
+/// The message shown when the engine stops without reporting why and the
+/// session ends.
 const STOPPED: &str = "Arko stopped unexpectedly. Open the session to go on.";
 
-/// Sends `input`, a quit, in order with what was sent before it. Nothing
-/// waits for its verdict.
+/// Wraps a quit request in a send to preserve input order. Nothing waits
+/// for its verdict.
 fn quit(input: arko::Input) -> arko::Request {
     let (reply, _) = oneshot::channel();
     arko::Request::Send { input, reply }
 }
 
-/// The first words of `text`, cut as arko cuts a session's name, as a new
-/// session's title until the engine names it.
+/// Shortens the first words of `text` using Arko's session naming rules.
+/// The result serves as a new session's title until the engine names it.
 fn first_line(text: &str) -> SharedString {
     let line = text
         .lines()
@@ -2365,11 +2401,10 @@ fn first_line(text: &str) -> SharedString {
     }
 }
 
-/// The model of the conversation the next message goes to, as `/model`
-/// takes it, and its effort when arko says it. They differ from those new
-/// conversations start on after `/resume` went back to a conversation on
-/// another model or effort. (An Arko that doesn't say the conversation's
-/// model gives the new conversations'.)
+/// Returns the model for the next message in `/model` format and the effort
+/// level if Arko reports it. After `/resume`, either can differ from the
+/// defaults for new conversations. If Arko omits the current conversation's
+/// model, this returns the defaults instead.
 pub fn conversation_model(models: &arko::remote::Models) -> (&str, Option<&str>) {
     let (model, effort) = if models.conversation.is_empty() {
         (&models.main, &models.main_effort)
@@ -2382,7 +2417,7 @@ pub fn conversation_model(models: &arko::remote::Models) -> (&str, Option<&str>)
     )
 }
 
-/// Why a session didn't open, for the user.
+/// Explains to the user why the session couldn't open.
 fn open_error(error: &arko::OpenError) -> String {
     match error {
         arko::OpenError::Locked {
@@ -2411,8 +2446,9 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
     use std::sync::Arc;
 
-    /// A session the backend refuses (open in a terminal) says why, and
-    /// isn't counted among those running.
+    /// When a session is open in the terminal, Studio reports why the
+    /// backend refused to start it and excludes it from the running
+    /// sessions.
     #[gpui_kit::test]
     fn a_session_the_backend_refuses_isnt_kept_running(cx: &mut TestAppContext) {
         let backend = crate::backend::FakeBackend::sample("/arko", std::time::SystemTime::now());
@@ -2432,9 +2468,9 @@ mod tests {
         });
     }
 
-    /// The session tells of the turns that end and of the questions that
-    /// come, each once. The questions answered here leave its open
-    /// questions at once.
+    /// The session reports each completed turn and each new question once.
+    /// Questions answered in Studio disappear from the open list
+    /// immediately.
     #[gpui_kit::test]
     fn turns_and_questions_are_told_as_they_change(cx: &mut TestAppContext) {
         use crate::questions::question;
@@ -2498,17 +2534,16 @@ mod tests {
             })
             .unwrap();
         assert!(cx.read(|cx| session.read(cx).open_questions().is_empty()));
-        // Until the status says so, and after.
+        // The question stays hidden before and after the status catches up.
         apply(cx, false, &["q2"]);
         assert!(cx.read(|cx| session.read(cx).open_questions().is_empty()));
         apply(cx, false, &[]);
         assert!(!indicator(cx).question);
     }
 
-    /// Include message describes the draft, which a reopen (a switch
-    /// between Chat and Agent) keeps. A request from the new engine is new
-    /// to it, so the switch shows, off, and the draft stays out of the
-    /// answer.
+    /// The draft survives a switch between Chat and Agent. Include message
+    /// tracks the draft, but a request from the new engine makes the switch
+    /// visible and off. The answer excludes the draft.
     #[gpui_kit::test]
     fn a_reopen_keeps_the_drafts_include_message(cx: &mut TestAppContext) {
         cx.update(super::init);
@@ -2526,15 +2561,14 @@ mod tests {
             };
             session.set_status(reading, Activity::default(), cx);
             let shown = session.message_switch().has_text();
-            // Answering reads the box again.
+            // Answering checks the message box again.
             session.message_edited(true, cx);
             assert_eq!((shown, session.message_switch().includes()), (true, false));
         });
     }
 
-    /// Arko numbers each engine's requests from a1, so the next engine's a1
-    /// is another request. It starts a manual choice over, as a new request
-    /// does.
+    /// Each engine numbers requests from `a1`. A new engine's `a1` is a
+    /// different request and resets the manual choice.
     #[gpui_kit::test]
     fn a_new_engines_request_is_new_whatever_its_id(cx: &mut TestAppContext) {
         cx.update(super::init);
@@ -2559,8 +2593,8 @@ mod tests {
         });
     }
 
-    /// A message the user starts after the new engine's request goes with
-    /// its answer, as it would with the same engine.
+    /// A message started after a request from the new engine goes with the
+    /// answer, just as it would without a change of engine.
     #[gpui_kit::test]
     fn a_message_started_after_a_reopens_request_goes_with_it(cx: &mut TestAppContext) {
         cx.update(super::init);
@@ -2583,9 +2617,9 @@ mod tests {
         });
     }
 
-    /// The session tells of each request that comes to the approval tray
-    /// once. Those answered here leave its tray at once, and those whose
-    /// answer can't go, or the engine refuses, stay or come back.
+    /// Each new request in the approval tray triggers one notification.
+    /// Answering removes it immediately. It stays if the answer can't be
+    /// sent and reappears if the engine refuses the answer.
     #[gpui_kit::test]
     fn requests_for_approval_are_told_once(cx: &mut TestAppContext) {
         cx.update(super::init);
@@ -2652,7 +2686,7 @@ mod tests {
                 words: None,
             })
         };
-        // A session that failed keeps them.
+        // Requests stay in the tray if the session failed to open.
         session.update(cx, |session, _| {
             session.phase = Phase::Failed("It didn’t open.".into())
         });
@@ -2683,16 +2717,16 @@ mod tests {
             .update(cx, |session, cx| session.send(answer("a2"), cx))
             .unwrap();
         assert!(waiting(cx).is_empty());
-        // Until the status says so, and after.
+        // The request stays hidden before and after the status catches up.
         apply(cx, &["a2"]);
         assert!(waiting(cx).is_empty());
         apply(cx, &[]);
         assert_eq!(heard.borrow().len(), 2);
     }
 
-    /// What the engine says in a burst (here 4,000 changes of the turn's
-    /// state and 50 statuses, sent from another thread) reaches the
-    /// interface in a change or two, at most one a frame, whatever its size.
+    /// The UI applies a burst of updates in one or two batches, at most one
+    /// per frame regardless of the burst size. Here another thread sends
+    /// 4,000 changes in turn state and 50 status updates.
     #[gpui_kit::test]
     fn a_burst_from_the_engine_is_applied_at_most_once_a_frame(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -2712,7 +2746,8 @@ mod tests {
             cx.executor().advance_clock(super::FRAME);
             applied
         };
-        // It has subscribed (in the background) and taken the feed as it was.
+        // The background subscription has received the initial feed
+        // snapshot.
         frame(cx);
         let before = frame(cx);
         std::thread::spawn({
@@ -2749,9 +2784,9 @@ mod tests {
         assert!(!cx.read(|cx| session.read(cx).is_working()));
     }
 
-    /// The feed tells of a worker's end once, when it happens, with the
-    /// worker's whole error. A worker that had ended when the session opened
-    /// is no news.
+    /// The feed reports each worker's end once with the full error if it
+    /// failed. Workers that ended before the session opened need no
+    /// notification.
     #[gpui_kit::test]
     fn a_workers_end_is_told_once_with_its_whole_error(cx: &mut TestAppContext) {
         use arko::remote::WorkerChange;
@@ -2800,10 +2835,10 @@ mod tests {
         );
     }
 
-    /// A worker that stops with a reason, such as an error a message may get
-    /// past, is told of once with its whole reason, also when a message sets
-    /// it going again before the app draws its next frame. A stop without a
-    /// reason is told of by nothing.
+    /// A stop with a reason triggers one notification with the full reason.
+    /// This includes errors a new message can resolve, even if the worker
+    /// resumes before the next frame. A stop without a reason triggers
+    /// none.
     #[gpui_kit::test]
     fn a_stop_is_told_with_the_summary_it_ended_with(cx: &mut TestAppContext) {
         use arko::remote::WorkerChange;
@@ -2861,11 +2896,13 @@ mod tests {
         assert_eq!(running, Some(arko::remote::WorkerState::Running));
     }
 
-    /// A stop the user asks for in the app, of a worker and the workers
-    /// under it, or of them all, is no news, nor is one of closing the
-    /// session. Another stop with a reason is, and so is the next stop of a
-    /// worker the user stopped before, one a refused send named, and one
-    /// that came before the user asked.
+    /// Studio suppresses notifications for stops the user requested here,
+    /// including a worker and its descendants, all workers, or workers
+    /// stopped on close.
+    ///
+    /// Other stops with a reason still trigger notifications. This includes
+    /// a later stop of the same worker, a stop named in a refused send, and
+    /// a stop that preceded the user's request.
     #[gpui_kit::test]
     fn a_stop_the_user_asked_for_here_is_no_news(cx: &mut TestAppContext) {
         use arko::remote::{WorkerState, WorkerSummary};
@@ -2921,7 +2958,7 @@ mod tests {
             ],
             &[],
         );
-        // r1 and the worker under it.
+        // Stopping r1 also stops its child.
         send(cx, "/stop-workers r1");
         workers(
             cx,
@@ -2933,11 +2970,10 @@ mod tests {
             &["r1", "r2", "r3"],
         );
         assert_eq!(*heard.borrow(), ["r3"]);
-        // r1 goes on with a message, and stops at an error.
+        // A message restarts r1. An error then stops it.
         workers(cx, vec![running("r1", None)], &[]);
         workers(cx, vec![stopped("r1", None, ERROR)], &["r1"]);
         assert_eq!(*heard.borrow(), ["r3", "r1"]);
-        // All of them.
         workers(cx, vec![running("r1", None), running("r4", None)], &[]);
         send(cx, "/stop-workers");
         workers(
@@ -2949,15 +2985,15 @@ mod tests {
             &["r1", "r4"],
         );
         assert_eq!(*heard.borrow(), ["r3", "r1"]);
-        // A send the session refused stopped nothing.
+        // A refused send stops no workers.
         workers(cx, vec![running("r5", None)], &[]);
         send(cx, "/stop-workers r5");
         session.update(cx, |session, _| session.drop_queued());
         cx.run_until_parked();
         workers(cx, vec![stopped("r5", None, ERROR)], &["r5"]);
         assert_eq!(*heard.borrow(), ["r3", "r1", "r5"]);
-        // A stop that came before the user asked, which the app hadn't
-        // drawn yet, is the engine's own.
+        // The engine stopped the worker before the user asked, but Studio
+        // hadn't displayed the stop yet.
         let before = |mut summary: WorkerSummary| {
             summary.ended_at = summary.ended_at.map(|ended| ended - 1_000);
             summary
@@ -2966,8 +3002,8 @@ mod tests {
         send(cx, "/stop-workers r7");
         workers(cx, vec![before(stopped("r7", None, ERROR))], &["r7"]);
         assert_eq!(*heard.borrow(), ["r3", "r1", "r5", "r7"]);
-        // Closing the session stops the workers running, and one that
-        // stopped before says so.
+        // Closing stops running workers. An earlier stop still triggers a
+        // notification.
         workers(cx, vec![running("r6", None), running("r8", None)], &[]);
         session.update(cx, |session, cx| {
             let agreed = arko::QuitAsk {
@@ -2985,8 +3021,8 @@ mod tests {
             &["r6", "r8"],
         );
         assert_eq!(*heard.borrow(), ["r3", "r1", "r5", "r7", "r8"]);
-        // A worker the agreement didn't name, which Arko asks about, isn't
-        // the user's to stop until they agree.
+        // Arko asks about a worker outside the original agreement. Until
+        // the user agrees, a stop isn't user-requested.
         workers(cx, vec![running("r9", None)], &[]);
         session.update(cx, |session, cx| {
             let ask = arko::QuitAsk {

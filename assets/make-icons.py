@@ -52,12 +52,12 @@ HICOLOR = os.path.join(ROOT, "packaging", "linux", "icons", "hicolor")
 FULL = os.path.join(ASSETS, "icon.svg")
 TILE = os.path.join(ASSETS, "icon-tile.svg")
 
-# The drawing used at each size below 48 px. To switch a size, change its letter
-# and run the script again. 22 px is only used for Linux, 20 and 40 px only for Windows.
+# To switch the drawing for a size below 48 px, change its letter and rerun the script.
+# Only Linux uses 22 px. Only Windows uses 20 and 40 px.
 CHOICE = {16: "d", 20: "d", 22: "d", 24: "d", 32: "d", 40: "d"}
 
-# Windows sizes. The 64 px entry and the larger ones are stored as PNG, the
-# smaller ones as the classic bitmap that every Windows version reads.
+# Store Windows icons at 64 px and above as PNGs. Smaller icons use the classic bitmap
+# format that every version of Windows can read.
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 ICO_PNG_FROM = 64
 LINUX_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512]
@@ -170,9 +170,9 @@ def write_png(path, width, height, rows):
 
 # ---- the full mark at small sizes ---------------------------------------------------
 
-# Where things are in icon.svg, in its own units. Grid fitting aligns these to whole
-# pixels, so they have to match the drawing. MARK is the left, top, right and bottom of
-# the whole mark, THIN the width of the shapes that are thinner than the arch.
+# Keep these coordinates in sync with icon.svg. Grid fitting aligns them to whole pixels.
+# MARK gives the left, top, right, and bottom edges of the mark in SVG units. THIN gives
+# the widths of shapes thinner than the arch.
 MARK = (123.0, 153.5, 901.25, 869.0)
 STEM = (681.3, 761.8)
 STEM_BOTTOM = 861.4
@@ -181,9 +181,9 @@ SHAFT_MID = (505.3 + 544.6) / 2
 THIN = {"link": 34.0, "shaft": 39.3, "ring": 32.3}
 HINT_NUMBERS = ("681.3", "761.8", "861.4", "505.3", "544.6", "123", "901.1", "597.6")
 
-# What each size gets, in px. margin is the empty border around the mark. grow is the weight
-# added around every shape (e and f). least is the thinnest the links, the shaft and the ring
-# wall may get, and node how much the nodes grow (g).
+# All values are in pixels. margin sets the empty border around the mark. grow adds
+# weight to every shape (e and f). In g, least sets the minimum thickness of links and
+# ring walls. The shaft rounds to at least one pixel. node sets how much the nodes grow.
 LOOK = {
     16: dict(margin=0, grow=0.5, least=1.3, node=0.25),
     20: dict(margin=0, grow=0.5, least=1.3, node=0.25),
@@ -193,8 +193,8 @@ LOOK = {
     40: dict(margin=0, grow=0.15, least=1.0, node=0.1),
 }
 SUPERSAMPLE = 8
-# Grid fitting costs. SHRINK is for making the mark smaller than the canvas allows and
-# CENTRED for unequal margins. Both are in px squared per pixel of size.
+# SHRINK penalizes a mark smaller than the canvas allows. CENTRED penalizes unequal
+# margins. Both grid fitting costs are in px squared per pixel of size.
 SHRINK = 60.0
 CENTRED = 0.15
 

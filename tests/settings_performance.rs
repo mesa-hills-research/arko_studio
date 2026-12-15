@@ -1,14 +1,13 @@
-//! What opening Settings costs on the UI thread, the first time and the
-//! times after, measured on GPUI's headless platform with the text system
-//! the app has on Linux, the system's fonts included. A frame's time here
-//! is `Window::draw`: layout, prepaint and paint, glyphs rasterized as they
-//! first show, without the GPU's work.
+//! Measures UI thread time for the first and subsequent openings of
+//! Settings. GPUI's headless platform uses the app's Linux text system and
+//! system fonts. Each frame measures `Window::draw` including layout,
+//! prepaint, paint, and rasterization of new glyphs. GPU time is excluded.
 //!
-//! The headless platform runs background tasks on the UI thread when a
-//! test waits for them, so the reading done in the background (the font
-//! catalog, the accounts) is timed apart.
+//! The headless platform runs background tasks on the UI thread while tests
+//! wait for them. Reads of the font catalog and accounts are timed
+//! separately.
 //!
-//! The tests are ignored by default. Run them in release:
+//! The tests are ignored by default. Run them in release mode:
 //!
 //! ```sh
 //! cargo test --release --test settings_performance -- --ignored --nocapture --test-threads 1
@@ -28,8 +27,8 @@ use gpui_kit::{
 };
 use gpui_wgpu::{CosmicTextSystem, WgpuHeadlessRenderer};
 
-/// An app as on Linux, with the system's fonts and the bundled ones, and
-/// its window.
+/// Opens the app window with the Linux text system and both system and
+/// bundled fonts.
 fn app() -> (
     HeadlessAppContext,
     AnyWindowHandle,
@@ -67,7 +66,7 @@ fn app() -> (
         })
         .unwrap();
     let workspace = opened.take().unwrap();
-    // The app starts: its first frames, and what it reads in the background.
+    // Allow time for the first frames and background reads during startup.
     frame(&mut cx, window);
     cx.run_until_parked();
     frame(&mut cx, window);
@@ -99,9 +98,9 @@ fn frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Duration {
     .unwrap()
 }
 
-/// Opens Settings, and returns how long the UI thread took to its first
-/// frame: the action, then the window drawn in the same update, and the
-/// frame after.
+/// Opens Settings and returns the UI thread time through the first frame.
+/// Includes the action, the window draw in the same update, and the next
+/// frame.
 fn open_settings(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Duration {
     let (_, opened) = timed(|| {
         cx.update_window(window, |_, window, cx| {
@@ -162,8 +161,8 @@ fn opening_settings_the_first_time_and_after() {
     }
 }
 
-/// Settings' first opening with and without the app's warm-up, each run in
-/// an app of its own, and a second opening for comparison: medians.
+/// Compares median times to open Settings with and without warm-up. Each run
+/// uses a fresh app and times a second opening for comparison.
 #[test]
 #[ignore = "a measurement: run it in release"]
 fn warming_up_before_settings_opens() {

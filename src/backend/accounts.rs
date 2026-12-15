@@ -1,5 +1,5 @@
-//! The API keys, the ChatGPT logins and Claude Code, as Settings › Models &
-//! accounts shows them, read without a session.
+//! Reads API keys, ChatGPT logins, and Claude Code status for Settings ›
+//! Models & accounts without opening a session.
 
 use std::path::{Path, PathBuf};
 
@@ -8,33 +8,37 @@ pub use arko::accounts::{
     LoginState, Problem, Ready, keys_in, outdated_text,
 };
 
-/// The variable that turns the long prompt cache on for the sessions arko
-/// starts (an hour on Claude, 12 hours on OpenAI with an API key).
+/// The environment variable that enables longer prompt caching for Arko
+/// sessions. The cache lasts an hour on Claude and 12 hours on OpenAI
+/// GPT-5.6 and later with an API key.
 pub const CACHE_1H_VARIABLE: &str = "ARKO_CACHE_1H";
 
-/// What can reach the models, as it is now.
+/// The current credentials and sign-in status for model providers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Accounts {
-    /// Every API key arko takes, in its keys menu's order: Anthropic,
-    /// OpenAI, Gemini, OpenRouter, Voyage.
+    /// All supported API keys in the order they appear in Arko's keys menu
+    /// (Anthropic, OpenAI, Gemini, OpenRouter, and Voyage).
     pub keys: Vec<KeyState>,
-    /// Why keys can't be saved in the keyring or read from it, when they
-    /// can't (none is reachable, or it stayed locked).
+    /// Why Arko can't read or save keys if the keyring is unavailable or
+    /// stays locked.
     pub keyring: Option<KeyringNote>,
-    /// The ChatGPT logins in the order Arko uses them, which is one, Codex's
-    /// own, while none is set.
+    /// ChatGPT logins in the order Arko uses them. If none are configured,
+    /// Arko uses only Codex's own login.
     pub chatgpt: Vec<ChatGptLogin>,
     pub claude_code: ClaudeCodeStatus,
-    /// The long cache as `ARKO_CACHE_1H` sets it, in the environment or
-    /// a `.env` file. `None` where it isn't set.
+    /// The long cache setting from `ARKO_CACHE_1H` in the environment or a
+    /// `.env` file. `None` if unset.
     pub cache_1h: Option<bool>,
 }
 
 impl Accounts {
-    /// As arko finds them now: the keys in the keyring for Arko's folder
-    /// `root` and in the app's environment, from one read of the keyring
-    /// (so a locked one asks once), the ChatGPT login, Claude Code. It runs
-    /// `claude` and may wait for the keyring: call it off the UI thread.
+    /// Reads the current API keys, ChatGPT logins, and Claude Code status.
+    /// Arko looks for keys in the keyring for `root` and in the app's
+    /// environment. It reads the keyring once so a locked keyring prompts
+    /// only once.
+    ///
+    /// Call this off the UI thread. It runs `claude` and may wait for the
+    /// keyring.
     pub fn read(root: &Path) -> Self {
         let keys = keys_in(root);
         Self {
@@ -48,15 +52,18 @@ impl Accounts {
         }
     }
 
-    /// The key of `provider` (as `/keys add` names it: `anthropic`).
+    /// Returns the key state for a provider named as in `/keys add` (for
+    /// example, `anthropic`).
     pub fn key(&self, provider: &str) -> Option<&KeyState> {
         self.keys.iter().find(|state| state.key.id == provider)
     }
 
-    /// A set-up for tests and screenshots, in `home` with Arko's folder
-    /// `arko`: an Anthropic key saved in the keyring, an OpenAI key and a
-    /// Gemini key (under its older name) from the environment, no ChatGPT
-    /// login, and Claude Code signed in to a Claude plan.
+    /// Returns sample accounts for tests and screenshots. The sample uses
+    /// paths under `home` and ignores the Arko folder `_arko`.
+    ///
+    /// The Anthropic key is in the keyring. The OpenAI and Gemini keys come
+    /// from the environment. Gemini uses its old variable name. Claude Code
+    /// is signed in to a Claude plan. There's no ChatGPT login.
     pub fn sample(home: &Path, _arko: &Path) -> Self {
         let state = |id: &str, masked: Option<&str>, source: Option<KeySource>| {
             let key = key_named(id).expect("arko takes this key");
@@ -101,15 +108,15 @@ impl Accounts {
     }
 }
 
-/// The key arko takes for `provider`, as `/keys add` names it.
+/// Returns Arko's key definition for the provider named in `/keys add`.
 pub fn key_named(provider: &str) -> Option<&'static arko::accounts::Key> {
     arko::accounts::KEYS
         .into_iter()
         .find(|key| key.id == provider)
 }
 
-/// A yes-or-no setting as arko reads it: `1`, `true`, `yes`, `on`, or `0`,
-/// `false`, `no`, `off`.
+/// Parses a boolean setting as Arko does. `1`, `true`, `yes`, and `on`
+/// enable it. `0`, `false`, `no`, and `off` disable it.
 pub fn switch_value(text: &str) -> Option<bool> {
     match text.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
@@ -118,8 +125,9 @@ pub fn switch_value(text: &str) -> Option<bool> {
     }
 }
 
-/// `value` as arko shows a key: its provider's prefix and its last 4
-/// characters.
+/// Masks a key as Arko does. The provider's prefix stays visible if
+/// present. If the key has at least 12 characters excluding any prefix,
+/// the last 4 characters stay visible too.
 pub fn masked(value: &str, prefix: &str) -> String {
     let start = if value.starts_with(prefix) {
         prefix
@@ -135,7 +143,8 @@ pub fn masked(value: &str, prefix: &str) -> String {
     }
 }
 
-/// Where a key comes from, in a few words: the keyring or the environment.
+/// Returns a short description of the key's source (keyring or
+/// environment).
 pub fn source_words(source: &KeySource, _home: Option<&Path>) -> String {
     match source {
         KeySource::Keyring => format!("saved in {KEYRING}"),
@@ -143,8 +152,8 @@ pub fn source_words(source: &KeySource, _home: Option<&Path>) -> String {
     }
 }
 
-/// `path` with `~` for `home`, as macOS and Linux write it (Windows shows
-/// it whole).
+/// Formats `path` with `~` in place of `home` on macOS and Linux. On
+/// Windows it shows the full path.
 pub fn tilde(path: &Path, home: Option<&Path>) -> String {
     let home = home.filter(|_| !cfg!(windows));
     match home.and_then(|home| path.strip_prefix(home).ok()) {
@@ -154,15 +163,15 @@ pub fn tilde(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// The variable that names the Codex auth file of the ChatGPT login.
+/// The environment variable that specifies the Codex auth file for ChatGPT.
 pub const CODEX_AUTH_VARIABLE: &str = "ARKO_CODEX_AUTH";
 
-/// Where [`CODEX_AUTH_VARIABLE`] is set ahead of Arko's folder's `.env`,
-/// in words ("from the environment"), if it is: a login chosen in the app
-/// is saved in Arko's folder, so that one comes first again in later runs.
+/// Returns where [`CODEX_AUTH_VARIABLE`] is set if the value takes
+/// precedence over the `.env` file in Arko's folder. The result is "from the
+/// environment", "from the .env beside Arko Studio", or `None`. Studio saves
+/// login choices in Arko's folder, so either setting takes precedence again
+/// on the next launch.
 pub fn login_set_first() -> Option<String> {
-    // Without Arko's folder: the environment and the `.env` beside the
-    // program, what arko reads before it.
     arko::Env::for_folder_in(None, true, None).var(CODEX_AUTH_VARIABLE)?;
     let from_environment =
         std::env::var(CODEX_AUTH_VARIABLE).is_ok_and(|value| !value.trim().is_empty());
@@ -173,8 +182,9 @@ pub fn login_set_first() -> Option<String> {
     })
 }
 
-/// What changing the ChatGPT logins did, when `first` (from
-/// [`login_set_first`]) sets a list ahead of Arko's folder in later runs.
+/// Describes how long the new ChatGPT login order applies. If `first`
+/// from [`login_set_first`] is set, the order holds until Studio quits.
+/// On the next launch `ARKO_CODEX_AUTH` takes precedence again.
 pub fn login_chosen_words(first: Option<&str>) -> String {
     match first {
         None => {
@@ -187,8 +197,8 @@ pub fn login_chosen_words(first: Option<&str>) -> String {
     }
 }
 
-/// What removing a login did, from the logins left, which go back to
-/// Codex's own when the last chosen one is gone.
+/// Describes the effect of removing a login based on the logins `left`.
+/// Arko uses Codex's own login after the last selected login is removed.
 pub fn login_removed_words(left: &[ChatGptLogin], first: Option<&str>) -> String {
     if left
         .first()
@@ -200,7 +210,7 @@ pub fn login_removed_words(left: &[ChatGptLogin], first: Option<&str>) -> String
     }
 }
 
-/// The ChatGPT login after `path` was chosen, as arko keeps it.
+/// Returns the ChatGPT login Arko records when the user selects `path`.
 pub fn chosen_login(path: PathBuf) -> ChatGptLogin {
     ChatGptLogin {
         path: Some(path),
@@ -244,8 +254,9 @@ mod tests {
         assert_eq!(tilde(Path::new("/srv/x"), Some(home)), "/srv/x");
     }
 
-    /// A key saved after the app read its keys (by arko in the terminal,
-    /// say) shows on its row, and one in Arko's `.env` doesn't.
+    /// A key saved after Studio last read the keyring appears on its row,
+    /// even if the terminal app saved it. A key in Arko's `.env` stays
+    /// hidden.
     #[test]
     fn key_rows_read_the_keyring_as_it_is_now() {
         if std::env::var_os("OPENROUTER_API_KEY").is_some() {
@@ -278,8 +289,8 @@ mod tests {
         assert!(set(root.path()));
     }
 
-    /// A ChatGPT login chosen in the app is saved in Arko's folder, so one
-    /// set ahead of it wins again in later runs, and the app says so.
+    /// Studio saves ChatGPT logins in Arko's folder and tells the user when
+    /// another setting will take precedence again on the next launch.
     #[test]
     fn a_chosen_login_says_for_how_long() {
         assert!(login_chosen_words(None).contains("from now on"));
@@ -291,8 +302,8 @@ mod tests {
         );
     }
 
-    /// Removing the last chosen login goes back to Codex's own, and a list
-    /// that remains says it is used in order.
+    /// Removing the last selected login restores Codex's own login. If other
+    /// logins remain, the message explains that Arko uses them in order.
     #[test]
     fn a_removed_login_says_what_is_used_now() {
         let login = |source| ChatGptLogin {

@@ -1,8 +1,7 @@
-//! What the status bar's parts say, worked out from a session's status and
-//! the time: counts, clocks and money as people read them, the turn's
-//! state, the plans' usage and the cost, each with the sentences of its
-//! tooltip. Pure functions, so the bar and its popovers say the same, and
-//! tests check it without a window.
+//! Pure functions format the status bar and its tooltips from session
+//! status and time. They cover counts, times, money, turn state, plan
+//! usage, and cost. The bar and its popovers use the same functions so the
+//! figures agree and tests can check them without a window.
 
 use arko::remote::{Activity, CostPart, ExtraUsage, PlanStatus, PlanWindow, Reading};
 use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeDelta, TimeZone as _};
@@ -10,14 +9,15 @@ use gpui_kit::App;
 
 use crate::prefs::{self, HourCycle};
 
-/// The time now, in Unix milliseconds: what every figure is worked out at.
+/// Returns the current time in Unix milliseconds for all figures.
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// A token count, short: "820", "8.2k", "142k", "1.02M", "1M".
+/// Formats a short token count ("820", "8.2k", "142k", "1.02M" or "1M").
 pub fn tokens(count: usize) -> String {
-    /// `value` with at most `decimals` decimals, trailing zeros dropped.
+    /// Formats `value` with up to `decimals` decimal places and drops
+    /// trailing zeros.
     fn trimmed(value: f64, decimals: usize) -> String {
         let text = format!("{value:.decimals$}");
         if text.contains('.') {
@@ -42,7 +42,7 @@ pub fn tokens(count: usize) -> String {
     format!("{}M", trimmed(count / 1_000_000., 2))
 }
 
-/// A count in full, with thousands separators: "142,318".
+/// Formats the full count with thousands separators ("142,318").
 pub fn exact(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -55,7 +55,7 @@ pub fn exact(count: usize) -> String {
     out
 }
 
-/// `count` and its noun, such as "0 calls", "1 call" and "3 calls".
+/// Formats `count` with its noun ("0 calls", "1 call", or "3 calls").
 pub fn plural<N>(count: N, one: &str, many: &str) -> String
 where
     N: Copy + std::fmt::Display + PartialEq + From<u8>,
@@ -63,8 +63,8 @@ where
     format!("{count} {}", noun(count, one, many))
 }
 
-/// The noun that goes with `count`, which is `one` for 1 and `many` for any
-/// other count, for a count shown apart from it.
+/// Returns the noun when the count appears separately. Uses `one` for 1
+/// and `many` for every other count.
 pub fn noun<'a, N>(count: N, one: &'a str, many: &'a str) -> &'a str
 where
     N: PartialEq + From<u8>,
@@ -72,7 +72,7 @@ where
     if count == N::from(1) { one } else { many }
 }
 
-/// A length of time on a clock: "0:05", "1:23", "12:00", "1:02:03".
+/// Formats a duration as a clock ("0:05", "1:23", "12:00", or "1:02:03").
 pub fn clock(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -83,7 +83,8 @@ pub fn clock(ms: i64) -> String {
     }
 }
 
-/// Dollars, to the cent: "$1.20", and "< $0.01" for less than a cent.
+/// Formats dollars to the nearest cent ("$1.20" or "< $0.01" for less
+/// than a cent).
 pub fn dollars(amount: f64) -> String {
     if amount > 0. && amount < 0.005 {
         "< $0.01".to_string()
@@ -92,7 +93,7 @@ pub fn dollars(amount: f64) -> String {
     }
 }
 
-/// A percentage, whole: "14%".
+/// Formats a whole percentage ("14%").
 pub fn percent(value: f64) -> String {
     format!("{}%", value.round() as i64)
 }
@@ -100,23 +101,25 @@ pub fn percent(value: f64) -> String {
 /// The user's time zone.
 #[derive(Debug, Clone)]
 pub enum Zone {
-    /// A zone of the time zone database, which names its times ("MDT").
+    /// A time zone from the time zone database with abbreviations like
+    /// "MDT".
     Named(jiff::tz::TimeZone),
-    /// The system's zone as chrono reads it, for a system whose zone the
-    /// database doesn't have. Its times go without a name.
+    /// The system time zone from chrono when the database lacks an entry.
+    /// Omit the zone name in this case.
     Unnamed,
 }
 
 impl Zone {
-    /// The system's zone now. It is looked up again every few minutes, so a
-    /// computer that moves to another zone shows its times.
+    /// Returns the system time zone. Checks again every few minutes so
+    /// local times follow changes to the computer's zone.
     pub fn system() -> Self {
         jiff::tz::TimeZone::try_system().map_or(Zone::Unnamed, Zone::Named)
     }
 
-    /// The time on a wall clock at `ms` (Unix milliseconds), and the zone's
-    /// abbreviation then ("MDT" in summer, "MST" in winter). Zones whose
-    /// abbreviation is a number ("+04") go without one.
+    /// Returns local time and the time zone abbreviation at `ms` (Unix
+    /// milliseconds). The abbreviation can change with the season ("MDT"
+    /// in summer and "MST" in winter). Omit numeric abbreviations like
+    /// "+04".
     fn at(&self, ms: i64) -> Option<(NaiveDateTime, Option<String>)> {
         match self {
             Zone::Named(zone) => {
@@ -133,8 +136,7 @@ impl Zone {
     }
 }
 
-/// How times of day read: on the clock Settings › Appearance chooses, in the
-/// user's zone.
+/// The user's time zone and clock format from Settings › Appearance.
 #[derive(Debug, Clone)]
 pub struct Times {
     pub hour_cycle: HourCycle,
@@ -142,7 +144,7 @@ pub struct Times {
 }
 
 impl Times {
-    /// As the preferences say, in the system's zone.
+    /// Uses the preferred clock format and the system time zone.
     pub fn of(cx: &App) -> Self {
         Self {
             hour_cycle: prefs::get(cx).appearance.hour_cycle,
@@ -150,7 +152,7 @@ impl Times {
         }
     }
 
-    /// A time of day: "8:00PM", or "20:00" on a 24-hour clock.
+    /// Formats the time of day as "8:00PM" or "20:00" on a 24-hour clock.
     fn time_of_day(&self, at: NaiveDateTime) -> String {
         match self.hour_cycle {
             HourCycle::Twelve => at.format("%-I:%M%p").to_string(),
@@ -159,18 +161,18 @@ impl Times {
     }
 }
 
-/// A time ahead, said by how far off its day is.
+/// A future timestamp formatted according to how many days away it is.
 enum Ahead {
-    /// Its time of day and zone: "8:00PM MDT".
+    /// Time of day and zone ("8:00PM MDT").
     Today(String),
-    /// Its weekday, time of day and zone: "Mon 9:00AM MDT".
+    /// Weekday, time of day, and zone ("Mon 9:00AM MDT").
     ThisWeek(String),
-    /// Its date alone: "Oct 20", "Jan 4, 2027".
+    /// Date only ("Oct 20" or "Jan 4, 2027").
     Later(String),
 }
 
-/// `unix_seconds`, a time ahead of `now_ms`, as [`Ahead`] says it. Times
-/// ahead name their zone, and times past don't.
+/// Formats `unix_seconds` after `now_ms` as [`Ahead`]. Future times of
+/// day include the zone when known. Past times omit it.
 fn ahead(unix_seconds: i64, now_ms: i64, times: &Times) -> Option<Ahead> {
     let (then, zone) = times.zone.at(unix_seconds.checked_mul(1000)?)?;
     let (now, _) = times.zone.at(now_ms)?;
@@ -190,8 +192,9 @@ fn ahead(unix_seconds: i64, now_ms: i64, times: &Times) -> Option<Ahead> {
     })
 }
 
-/// A local time ahead, for a Unix time in seconds: "8:00PM MDT" today, "Mon
-/// 9:00AM MDT" within a week, else "Oct 20".
+/// Formats a future Unix timestamp in seconds as local time. Shows
+/// "8:00PM MDT" for today, "Mon 9:00AM MDT" within a week, or a date like
+/// "Oct 20" for later times.
 pub fn when(unix_seconds: i64, now_ms: i64, times: &Times) -> String {
     match ahead(unix_seconds, now_ms, times) {
         Some(Ahead::Today(text) | Ahead::ThisWeek(text) | Ahead::Later(text)) => text,
@@ -199,8 +202,8 @@ pub fn when(unix_seconds: i64, now_ms: i64, times: &Times) -> String {
     }
 }
 
-/// When a plan's window resets, after "Resets": "at 8:00PM MDT", "Mon
-/// 9:00AM MDT", "on Oct 20".
+/// Formats the reset time for a plan's usage window after "Resets" ("at
+/// 8:00PM MDT", "Mon 9:00AM MDT", or "on Oct 20").
 pub fn resets(unix_seconds: i64, now_ms: i64, times: &Times) -> String {
     match ahead(unix_seconds, now_ms, times) {
         Some(Ahead::Today(time)) => format!("at {time}"),
@@ -210,10 +213,11 @@ pub fn resets(unix_seconds: i64, now_ms: i64, times: &Times) -> String {
     }
 }
 
-/// How long ago `then_ms` was at `now_ms` (Unix milliseconds) for a list of
-/// what happened: "Just now", "5 min ago", then once it is more than an
-/// hour back the time of day, with the date when it isn't today ("2:05PM",
-/// "Oct 15 2:05PM"). A time past goes without its zone.
+/// Formats `then_ms` relative to `now_ms` for an event list. Both times
+/// are in Unix milliseconds. Events less than an hour old show "Just now"
+/// or "5 min ago", for example. Older events show the time without the
+/// zone ("2:05PM") and include the date if it isn't today ("Oct 15
+/// 2:05PM").
 pub fn ago(then_ms: i64, now_ms: i64, times: &Times) -> String {
     let minutes = (now_ms - then_ms).max(0) / 60_000;
     match minutes {
@@ -236,9 +240,8 @@ pub fn ago(then_ms: i64, now_ms: i64, times: &Times) -> String {
     }
 }
 
-/// The date and time of day at `ms` (Unix milliseconds), for a record such
-/// as an export: "2026-10-17 9:30AM", or "2026-10-17 09:30" on a 24-hour
-/// clock.
+/// Formats `ms` (Unix milliseconds) for records such as exports. Examples
+/// are "2026-10-17 9:30AM" and "2026-10-17 09:30" on a 24-hour clock.
 pub fn date_and_time(ms: i64, times: &Times) -> String {
     times
         .zone
@@ -247,7 +250,8 @@ pub fn date_and_time(ms: i64, times: &Times) -> String {
         .unwrap_or_default()
 }
 
-/// What the agent does: shown at the bar's left, nothing when idle.
+/// The agent's activity at the left of the status bar. Nothing appears
+/// when idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
     /// A turn runs, since this Unix time in milliseconds (when known).
@@ -269,7 +273,8 @@ impl Turn {
         }
     }
 
-    /// "Working 1:23", "Waiting for your answer".
+    /// Formats the turn status ("Working 1:23" or "Waiting for your
+    /// answer").
     pub fn label(self, now: i64) -> String {
         match self {
             Turn::Working { since: Some(since) } => format!("Working {}", clock(now - since)),
@@ -279,7 +284,7 @@ impl Turn {
     }
 }
 
-/// The plan's window to warn of: the fullest one at 80% or more.
+/// Returns the fullest plan window at or above the 80% warning threshold.
 pub fn plan_alert(plans: &[PlanStatus]) -> Option<(&PlanStatus, &PlanWindow)> {
     plans
         .iter()
@@ -288,13 +293,13 @@ pub fn plan_alert(plans: &[PlanStatus]) -> Option<(&PlanStatus, &PlanWindow)> {
         .max_by(|a, b| a.1.used_percent.total_cmp(&b.1.used_percent))
 }
 
-/// "5 h limit 84%".
+/// Formats the plan label ("5 h limit 84%").
 pub fn plan_label(window: &PlanWindow) -> String {
     format!("{} limit {}", window.label, percent(window.used_percent))
 }
 
-/// One window of a plan, for a tooltip or a popover: "5 h limit · 84% used,
-/// resets at 8:00PM MDT".
+/// Formats a single usage window for a tooltip or popover ("5 h limit ·
+/// 84% used, resets at 8:00PM MDT").
 pub fn plan_window_line(window: &PlanWindow, now: i64, times: &Times) -> String {
     let mut text = format!(
         "{} limit · {} used",
@@ -307,11 +312,12 @@ pub fn plan_window_line(window: &PlanWindow, now: i64, times: &Times) -> String 
     text
 }
 
-/// What a plan has besides its windows, in words: a ChatGPT plan's credits
-/// ("credits left 12.50", "has credits", "unlimited credits") and how many
-/// of its logins are set aside, a Claude plan's extra usage ("extra usage
-/// $271.40 of $500.00"). `None` when it has none. Arko gives credits and
-/// extra usage only when they are on.
+/// Formats details beyond the plan's usage windows. For ChatGPT this
+/// includes credits ("credits left 12.50", "has credits", or "unlimited
+/// credits") and the number of logins set aside. For Claude it includes
+/// extra usage ("extra usage $271.40 of $500.00"). Arko reports credits
+/// and extra usage only when enabled. Returns `None` if there are no
+/// details.
 pub fn plan_extras(plan: &PlanStatus) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if let Some(credits) = &plan.credits {
@@ -330,10 +336,10 @@ pub fn plan_extras(plan: &PlanStatus) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
-/// A Claude account's extra usage as Arko's lines say it: "extra usage
-/// $271.40 of $500.00" with its amounts, "extra usage $271.40 used" without
-/// a limit, "extra usage in use" or "extra usage on" when they aren't known.
-/// The amounts are in minor units of the currency (cents for USD).
+/// Formats Claude extra usage as Arko does. Amounts are in minor currency
+/// units (cents for USD). With a limit the result looks like "extra usage
+/// $271.40 of $500.00". Without one it's "extra usage $271.40 used". If
+/// usage is unknown, returns "extra usage in use" or "extra usage on".
 fn extra_usage_words(extra: &ExtraUsage) -> String {
     let places = extra.decimal_places.unwrap_or(2) as usize;
     let (before, after) = match extra.currency.as_deref() {
@@ -351,9 +357,10 @@ fn extra_usage_words(extra: &ExtraUsage) -> String {
     }
 }
 
-/// The plans' windows, a plan a line: "Claude plan · 5 h limit · 84% used,
-/// resets at 8:00PM MDT · 7 d limit · 40% used", and what the plan has
-/// besides (see [`plan_extras`]), "· credits left 12.50, 1 set aside".
+/// Formats one line per plan with its usage windows ("Claude plan · 5 h
+/// limit · 84% used, resets at 8:00PM MDT · 7 d limit · 40% used").
+/// Appends any [`plan_extras`], for example "· credits left 12.50, 1 set
+/// aside".
 pub fn plans_tooltip(plans: &[PlanStatus], now: i64, times: &Times) -> String {
     plans
         .iter()
@@ -370,14 +377,15 @@ pub fn plans_tooltip(plans: &[PlanStatus], now: i64, times: &Times) -> String {
         .join("\n")
 }
 
-/// A part of the cost ran on a plan: its list price is more than it billed.
+/// Checks whether a plan covered part of the cost by comparing the list
+/// price with the amount billed.
 fn on_plan(part: &CostPart) -> bool {
     part.list_price > part.billed + 1e-9
 }
 
-/// The cost the bar shows: what was billed, else (all of it on a plan)
-/// what it would cost at API prices, "≈ $3.40". Nothing before anything
-/// cost.
+/// Formats the billed cost for the status bar. If a plan covered all
+/// calls, shows an estimate at API prices ("≈ $3.40"). Returns `None`
+/// until there's a cost to show.
 pub fn cost_label(reading: &Reading) -> Option<String> {
     if reading.cost >= 0.005 {
         Some(dollars(reading.cost))
@@ -389,8 +397,8 @@ pub fn cost_label(reading: &Reading) -> Option<String> {
     }
 }
 
-/// The cost's tooltip: billed against API prices, the main agent's part
-/// and the workers'.
+/// Builds the tooltip comparing billed cost with API prices and breaking
+/// down costs for the main agent and workers.
 pub fn cost_tooltip(reading: &Reading) -> String {
     let costs = &reading.costs;
     let part = |name: &str, part: &CostPart| {
@@ -460,7 +468,7 @@ mod tests {
         assert_eq!(percent(14.4), "14%");
     }
 
-    /// Times in `zone`, a zone of the time zone database, on `hour_cycle`.
+    /// Uses `hour_cycle` with a named `zone` from the time zone database.
     fn times_in(zone: &str, hour_cycle: HourCycle) -> Times {
         Times {
             hour_cycle,
@@ -468,7 +476,7 @@ mod tests {
         }
     }
 
-    /// Times in Denver, which keeps daylight time from March to November.
+    /// Uses Denver time. Daylight saving runs from March to November.
     fn denver(hour_cycle: HourCycle) -> Times {
         times_in("America/Denver", hour_cycle)
     }
@@ -508,7 +516,7 @@ mod tests {
     #[test]
     fn times_ahead_name_standard_or_daylight_time_as_it_is_then() {
         let times = denver(HourCycle::Twelve);
-        // Mid-winter and mid-summer, a reset at 8:00PM.
+        // Compare an 8:00PM reset in midwinter and midsummer.
         let winter_noon = utc(2026, 1, 15, 19, 0);
         assert_eq!(
             resets(utc(2026, 1, 16, 3, 0) / 1000, winter_noon, &times),
@@ -519,7 +527,7 @@ mod tests {
             resets(utc(2026, 7, 16, 2, 0) / 1000, summer_noon, &times),
             "at 8:00PM MDT"
         );
-        // Mar 8, 2026: the clocks go from 2:00AM MST to 3:00AM MDT.
+        // On Mar 8, 2026 the clock jumps from 2:00AM MST to 3:00AM MDT.
         let spring = utc(2026, 3, 8, 8, 0);
         assert_eq!(
             resets(utc(2026, 3, 8, 8, 30) / 1000, spring, &times),
@@ -529,7 +537,8 @@ mod tests {
             resets(utc(2026, 3, 9, 2, 0) / 1000, spring, &times),
             "at 8:00PM MDT"
         );
-        // Nov 1, 2026: 1:30AM comes twice, first in daylight time.
+        // On Nov 1, 2026 the clock reaches 1:30AM twice. The first
+        // occurrence is in daylight time.
         let fall = utc(2026, 11, 1, 6, 30);
         assert_eq!(
             resets(utc(2026, 11, 1, 7, 30) / 1000, fall, &times),
@@ -590,8 +599,8 @@ mod tests {
         assert_eq!(date_and_time(now, &twenty_four), "2026-10-16 14:30");
     }
 
-    /// Without the time zone database's zone, times are the system's and go
-    /// unnamed, and so do those of a zone whose abbreviation is a number.
+    /// Omit the zone name for system times without a matching database
+    /// entry and for numeric abbreviations.
     #[test]
     fn a_zone_without_a_lettered_name_goes_unnamed() {
         let unnamed = Times {
@@ -634,7 +643,7 @@ mod tests {
         );
     }
 
-    /// A plan with no credits, no extra usage and no login set aside.
+    /// A plan with no credits, no extra usage, and no login set aside.
     fn plan(name: &str, windows: Vec<(f64, &str)>) -> PlanStatus {
         PlanStatus {
             plan: name.into(),
@@ -666,8 +675,9 @@ mod tests {
         );
     }
 
-    /// A ChatGPT plan's credits and the logins set aside, and a Claude
-    /// plan's extra usage, show with the plan's windows in Arko's words.
+    /// Show ChatGPT credits and logins set aside alongside the plan's
+    /// usage windows. Show extra usage for Claude plans. Match Arko's
+    /// wording.
     #[test]
     fn what_a_plan_has_besides_its_windows_is_said() {
         use arko::remote::PlanCredits;

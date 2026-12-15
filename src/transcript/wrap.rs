@@ -1,20 +1,18 @@
-//! Where the long lines of monospaced text break, as Arko breaks them in its
-//! terminal: at a space where there is one, else in a word too long for a
-//! row, each row after a line's first going on under the line's own indent
-//! (a hanging indent), and a file's lines under their code, past their
-//! numbers.
+//! Wraps monospaced text as Arko does in the terminal. Lines break at spaces
+//! when possible and within words too long for a row. A hanging indent
+//! aligns continuation rows with the line's indentation. In a file they
+//! align with the code past the line numbers.
 //!
-//! GPUI's text has no hanging indent, so a [`Plan`] puts the breaks into
-//! the text it draws, each a line break and the indent, and the text draws
-//! without wrapping of its own. The rows drawn are then the plan's, and the
-//! height estimated from the plan is the height drawn. The plan maps the
-//! drawn text back to the source, so Find's marks and the code's colours
-//! land where they belong, and a copy of the text holds the source as it
-//! is, without the breaks.
+//! GPUI text doesn't support hanging indents. A [`Plan`] inserts line breaks
+//! and indentation into the displayed text and disables further wrapping.
+//! The plan determines the actual rows, so the estimated height matches the
+//! drawn height. Its mapping between displayed text and source keeps Find
+//! marks and syntax colours in place. Copying returns the original source
+//! without the inserted breaks.
 //!
-//! The widths are the code font's own advances, measured once a character
-//! with the text system, so a character drawn from a fallback font is as
-//! wide in the plan as on screen.
+//! The text system measures the code font's advances once per character.
+//! Even a character drawn in a fallback font has the same width in the plan
+//! and on screen.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -32,9 +30,9 @@ use unicode_segmentation::UnicodeSegmentation as _;
 /// Room past the edge a row may take, for the sums of fractional widths.
 const SLACK: f32 = 0.01;
 
-/// The widths of the code font's characters at its size, and of the
-/// clusters of characters drawn as one (an emoji of several, a flag), each
-/// measured the first time it's needed.
+/// Character widths at the current code font size. Each character or cluster
+/// drawn as a single glyph (a multi-character emoji or flag) is measured on
+/// first use.
 pub(super) struct Widths {
     font: FontId,
     size: Pixels,
@@ -44,8 +42,7 @@ pub(super) struct Widths {
     clusters: HashMap<String, f32>,
     lines: WindowTextSystem,
     spec: Font,
-    /// What they were measured for: the font's family, its features and its
-    /// size.
+    /// The font family, features, and size used for measurement.
     key: (SharedString, FontFeatures, Pixels),
 }
 
@@ -70,7 +67,7 @@ impl Widths {
         }
     }
 
-    /// Whether these are the widths of the code font `family` with
+    /// Returns whether these widths match the code font `family` with
     /// `features` at `size`.
     pub fn are_for(&self, family: &SharedString, features: &FontFeatures, size: Pixels) -> bool {
         self.key.0 == *family && self.key.1 == *features && self.key.2 == size
@@ -120,9 +117,9 @@ impl Widths {
     }
 }
 
-/// Whether `c` takes no room of its own: a mark that combines with the
-/// character before it, a joiner or a variation selector (measured on its
-/// own, a mark may come out as wide as the dotted circle it would sit on).
+/// Returns whether `c` takes no width of its own. Combining marks, joiners,
+/// and variation selectors fall into this group. Measuring a mark in
+/// isolation may include the width of the dotted circle under it.
 fn zero_width(c: char) -> bool {
     matches!(
         c,
@@ -136,9 +133,9 @@ fn zero_width(c: char) -> bool {
     )
 }
 
-/// A soft break in the drawn text: where in the source the row after it
-/// starts, where that is in the drawn text, and the bytes put in before it
-/// (the line break and the indent).
+/// A soft break records where the next row starts in the source and
+/// displayed text. It also records how many bytes the line break and
+/// indentation added before that row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Break {
     source: usize,
@@ -146,24 +143,24 @@ struct Break {
     inserted: usize,
 }
 
-/// A text's lines broken to a width, as it draws.
+/// The line breaks for text drawn at a given width.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Plan {
     /// The text as it draws, with its breaks.
     pub drawn: SharedString,
     breaks: Vec<Break>,
-    /// The rows it draws.
     pub rows: usize,
-    /// Whether it was broken to a width, so the text draws without wrapping
-    /// of its own.
+    /// Whether the plan already wraps the text to a fixed width. If so, the
+    /// renderer disables its own wrapping.
     pub fixed: bool,
-    /// Its parts as a [`SoftText`] lays them out, made once.
+    /// The chunks used for [`SoftText`] layout. They're computed once.
     chunks: std::cell::OnceCell<Vec<(usize, SharedString, usize)>>,
 }
 
 impl Plan {
-    /// `text` broken to `width` pixels in the code font of `widths`, its
-    /// lines numbered in a gutter `numbers` wide where it's a file's.
+    /// Breaks `text` at `width` pixels using the code font measurements from
+    /// `widths`. File lines have a line number gutter `numbers` columns
+    /// wide.
     pub fn new(
         text: &str,
         width: f32,
@@ -206,8 +203,8 @@ impl Plan {
         }
     }
 
-    /// Where byte `at` of the source is in the drawn text. A break's
-    /// insertion comes before the byte it breaks at.
+    /// Maps source byte `at` to the displayed text. Inserted breaks precede
+    /// the byte at the break.
     pub fn drawn_at(&self, at: usize) -> usize {
         let n = self.breaks.partition_point(|b| b.source <= at);
         match n {
@@ -216,8 +213,8 @@ impl Plan {
         }
     }
 
-    /// Where the drawn text's byte `at` is in the source. A byte a break
-    /// put in is where the break is.
+    /// Maps byte `at` in the displayed text to the source. Inserted bytes
+    /// map to the break position.
     pub fn source_at(&self, at: usize) -> usize {
         let n = self.breaks.partition_point(|b| b.drawn - b.inserted <= at);
         match n {
@@ -234,8 +231,8 @@ impl Plan {
         self.source_at(range.start)..self.source_at(range.end)
     }
 
-    /// The source's `range` in the drawn text, in pieces that leave out
-    /// what the breaks put in.
+    /// Maps the source `range` to ranges in the displayed text, excluding
+    /// bytes inserted at breaks.
     pub fn drawn_ranges(&self, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
         let first = self.breaks.partition_point(|b| b.source <= range.start);
         let inside = self.breaks[first..]
@@ -281,8 +278,8 @@ impl Plan {
     }
 }
 
-/// The rows `text` takes broken to `width` ([`Plan::new`]), without the
-/// text drawn.
+/// Counts the rows needed to wrap `text` at `width` ([`Plan::new`]) without
+/// building the displayed text.
 pub(super) fn rows(
     text: &str,
     width: f32,
@@ -292,8 +289,9 @@ pub(super) fn rows(
     each_break(text, width, numbers, widths, |_, _| {})
 }
 
-/// The length of the gutter `line` starts with, a file's line's number
-/// `numbers` wide and the two characters after it, if it has one.
+/// Returns the gutter length if `line` starts with a line number field
+/// `numbers` columns wide followed by two spaces. Includes both spaces in
+/// the length. Returns zero otherwise.
 fn gutter(line: &str, numbers: usize) -> usize {
     if numbers == 0 {
         return 0;
@@ -308,10 +306,10 @@ fn gutter(line: &str, numbers: usize) -> usize {
     if numbered { numbers + 2 } else { 0 }
 }
 
-/// Breaks each line of `text` to `width`, calling `on_break` with where
-/// in the text each row after a line's first starts and the spaces it's
-/// indented by. Returns the rows. A row breaks between grapheme clusters,
-/// so an emoji of several characters or a flag stays whole.
+/// Wraps each line of `text` to `width` and returns the row count. Calls
+/// `on_break` with each continuation row's starting offset and indentation
+/// in spaces. Breaks occur between grapheme clusters to keep flags and other
+/// multi-character emoji intact.
 fn each_break(
     text: &str,
     width: f32,
@@ -362,8 +360,8 @@ fn each_break(
         let mut x0 = lead_width;
         loop {
             let mut x = x0;
-            // After the last space that follows the row's first word: where
-            // the row may break.
+            // A possible break follows the last space after the row's first
+            // word.
             let mut candidate = None;
             let mut started = false;
             let mut k = start;
@@ -396,17 +394,17 @@ fn each_break(
     rows
 }
 
-/// What a copy of a text drawn with breaks takes, the part of its source
-/// the selection holds, as last drawn, kept while its row isn't drawn.
+/// The source text to copy from the last selection in wrapped text. It
+/// remains available while the row is off screen.
 #[derive(Default)]
 pub(super) struct Copied {
     source: SharedString,
     selected: Option<String>,
 }
 
-/// Makes the copies of the text `handle` keeps in the selection take its
-/// source as [`Copied`] says, and returns what they take and what keeps
-/// it current.
+/// Configures `handle` to copy source text from [`Copied`] instead of
+/// displayed text. Returns the copy state and the subscription that keeps it
+/// current.
 pub(super) fn copy_source(
     handle: &TextSelectionHandle,
     cx: &mut App,
@@ -438,13 +436,13 @@ pub(super) fn copy_source(
     (copied, subscription)
 }
 
-/// The drawn lines of each part of a [`SoftText`], which lays out and
-/// paints only the parts near the screen, so a long text unfolded costs a
-/// frame what the lines in sight cost.
+/// The number of displayed lines per chunk of [`SoftText`]. Only chunks near
+/// the screen need layout and paint, so the cost per frame for a long
+/// expanded text depends on the visible lines.
 const CHUNK_LINES: usize = 64;
 
-/// The parts of `drawn`, [`CHUNK_LINES`] lines each: where each starts, its
-/// text (without the line break that ends it) and its lines.
+/// Splits `drawn` into chunks of [`CHUNK_LINES`] lines. Each chunk records
+/// its starting offset, text without the final line break, and line count.
 fn chunks(drawn: &SharedString) -> Vec<(usize, SharedString, usize)> {
     let mut chunks = Vec::new();
     let mut start = 0;
@@ -467,8 +465,8 @@ fn chunks(drawn: &SharedString) -> Vec<(usize, SharedString, usize)> {
     chunks
 }
 
-/// A part of a [`SoftText`]: where it starts in the drawn text, its text,
-/// its lines, and how it lays out, its text shaped only near the screen.
+/// A chunk of [`SoftText`] with its offset in the displayed text, contents,
+/// line count, and layout. Only text near the screen needs shaping.
 struct Chunk {
     start: usize,
     text: SharedString,
@@ -479,18 +477,18 @@ struct Chunk {
     bounds: Option<Bounds<Pixels>>,
 }
 
-/// A [`SoftText`]'s own handle where it has no other, where it was in the
-/// last frame and the window's part of it in sight then, by which it knows
-/// which parts to shape.
+/// The fallback selection handle for [`SoftText`] and the bounds of the text
+/// and visible area in the last frame. These bounds determine which chunks
+/// to shape.
 #[derive(Default)]
 struct Seen {
     handle: Option<TextSelectionHandle>,
     last: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
 }
 
-/// Text drawn as its [`Plan`] breaks it, in the window's selection, whose
-/// copies take its source. It lays out and takes part in the selection
-/// whole, and paints only its parts in sight.
+/// Text displayed with the breaks in its [`Plan`]. The whole text
+/// participates in layout and window selection. Only visible chunks are
+/// painted and copying uses the source.
 pub(super) struct SoftText {
     id: ElementId,
     handle: Option<TextSelectionHandle>,
@@ -506,9 +504,10 @@ pub(super) struct SoftText {
 }
 
 impl SoftText {
-    /// `source` drawn as `plan` breaks it with `highlights` (in the drawn
-    /// text), in the selection with `handle` (or its own) at `position` of
-    /// its document, its copies taking what `copied` says.
+    /// Displays `source` with breaks from `plan`. The ranges in `highlights`
+    /// refer to the displayed text. Selection uses `handle` or an internal
+    /// handle at document `position` and copies the text specified by
+    /// `copied`.
     pub fn new(
         id: impl Into<ElementId>,
         handle: Option<TextSelectionHandle>,
@@ -570,15 +569,15 @@ impl SoftText {
         }
     }
 
-    /// Shapes the part that holds byte `offset` of the drawn text wherever
-    /// it is.
+    /// Shapes the chunk containing byte `offset` in the displayed text even
+    /// if it's off screen.
     pub fn keeping(mut self, offset: usize) -> Self {
         self.keep = Some(offset);
         self
     }
 
-    /// Where byte `offset` of the drawn text is laid out, as wide as a
-    /// caret, once the text is laid out.
+    /// Returns caret-width bounds for byte `offset` in the displayed text
+    /// after layout.
     pub fn line(&self, offset: usize) -> Option<Bounds<Pixels>> {
         let chunk = self
             .chunks
@@ -632,9 +631,9 @@ impl Element for SoftText {
                 .get_or_insert_with(|| TextSelectionHandle::new(self.source.to_string(), cx))
                 .clone()
         });
-        // Where the screen was in the text as last drawn, a screen's height
-        // more each way for scrolling, unless all of it is shaped: while the
-        // selection holds any of it, or before its rows are its plan's.
+        // Shape the area visible in the last frame plus one screen above and
+        // below for scrolling. Shape the whole text if any of it is selected
+        // or if the row count doesn't follow the plan yet.
         let line = window.line_height();
         let selected = handle.snapshot(cx).is_some() || handle.has_local_selection(cx);
         let sight = seen
@@ -740,8 +739,7 @@ impl Element for SoftText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // The parts shaped, in order: all of them while the selection holds
-        // any of the text.
+        // Shaped chunks in order. Selecting any text shapes all chunks.
         let shaped: Vec<usize> = (0..self.chunks.len())
             .filter(|n| self.chunks[*n].shaped)
             .collect();

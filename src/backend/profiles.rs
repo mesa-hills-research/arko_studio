@@ -1,27 +1,29 @@
-//! Worker profiles as Settings lists and changes them: the user's, in Arko's
-//! folder, and each recent project's and repository's, read only, with the
-//! choices about where profiles are kept. The files are Arko's
-//! (`arko::profiles` reads, checks and writes them), so the terminal app and
-//! the sessions see what Settings saves.
+//! Worker profiles in Settings. Users can edit their profiles in Arko's
+//! folder and choose where to store profiles. Settings also lists read-only
+//! profiles from recent projects and repositories.
+//!
+//! Studio uses `arko::profiles` to read, validate, and write the files. The
+//! terminal app and sessions use the same files, so they see changes saved
+//! in Settings.
 
 use std::path::{Path, PathBuf};
 
 use arko::profiles::{self, Author, Place, Profile, Roots};
 
-/// A profile that was read, with the file it came from.
+/// A loaded profile and its source file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub profile: Profile,
     pub file: PathBuf,
-    /// Why a worker can't start with it as it is (a model Arko doesn't
-    /// know, or an effort the model doesn't take).
+    /// Why the worker can't start with this profile. Arko may not recognize
+    /// the model, or the model may not support the requested effort.
     pub note: Option<String>,
-    /// It is in a project's older `.agents/profiles`, which Arko still reads
-    /// but no longer saves in.
+    /// Whether the profile came from the project's old `.agents/profiles`
+    /// folder. Arko still reads that folder but no longer writes to it.
     pub older: bool,
 }
 
-/// The folder in a project that earlier versions saved profiles in.
+/// The project folder where earlier versions saved worker profiles.
 pub const OLDER_FOLDER: &str = ".agents/profiles";
 
 /// A profile file that couldn't be read.
@@ -43,38 +45,38 @@ impl List {
         self.entries.is_empty() && self.unreadable.is_empty()
     }
 
-    /// The profile called `name`.
+    /// Returns the profile called `name`.
     pub fn get(&self, name: &str) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.profile.name == name)
     }
 }
 
-/// A project's own profiles, or those in a repository's root.
+/// Profiles from a project folder or repository root.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     pub folder: PathBuf,
     pub list: List,
-    /// It has the older `.agents/profiles` folder.
+    /// Whether the old `.agents/profiles` folder exists.
     pub older_folder: bool,
 }
 
 /// The profiles Settings shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Profiles {
-    /// The user's, in `profiles` in Arko's folder.
+    /// The user's profiles from the `profiles` subfolder of Arko's folder.
     pub user: List,
-    /// The projects that have some.
+    /// Projects with profiles.
     pub projects: Vec<Project>,
-    /// The roots of the git repositories that hold some, which the projects
-    /// in their subfolders read after their own. Each shows once. None while
-    /// Arko is told not to read them.
+    /// Git repository roots with profiles. Projects in subfolders read
+    /// these profiles after their own. Each root appears once. The list is
+    /// empty if Arko is set to skip repository profiles.
     pub repositories: Vec<Project>,
-    /// Where profiles are kept, as the user chose for every project.
+    /// The user's storage preferences for profiles across all projects.
     pub preferences: profiles::Preferences,
 }
 
-/// Reads the user's profiles and those of the projects in `folders`, without
-/// a session. It reads files: call it off the UI thread.
+/// Reads the user's profiles and those of the projects in `folders` without
+/// opening a session. Call this off the UI thread because it reads files.
 pub fn read(root: &Path, folders: &[PathBuf]) -> Profiles {
     let user = list_of(&profiles::list(&Roots::new(root)), Place::User);
     let mut projects: Vec<Project> = Vec::new();
@@ -93,7 +95,7 @@ pub fn read(root: &Path, folders: &[PathBuf]) -> Profiles {
                 list,
             });
         }
-        // The repository's root, two folders above its `.arko/profiles`.
+        // The repository root is two levels above `.arko/profiles`.
         let repository = roots
             .folder(Place::Repository)
             .and_then(|profiles| profiles.ancestors().nth(2).map(Path::to_path_buf));
@@ -118,11 +120,13 @@ pub fn read(root: &Path, folders: &[PathBuf]) -> Profiles {
     }
 }
 
-/// Saves where worker profiles are kept, for every project. Arko reads the
-/// choice each time, so the next worker started follows it. A change to
-/// keeping agents' files out of git also adds or removes Arko's
-/// `.gitignore` in the `.arko` folder of the project `workspace`, as the
-/// command does in a session there.
+/// Saves the storage preferences for worker profiles across all projects.
+/// Arko reads them each time it starts a worker, so changes apply to the
+/// next worker.
+///
+/// Changing whether to keep agent files out of Git also adds or removes
+/// Arko's `.gitignore` in the `.arko` folder of `workspace`. The session
+/// command does the same for that project.
 pub fn set_preferences(
     root: &Path,
     workspace: Option<&Path>,
@@ -134,8 +138,9 @@ pub fn set_preferences(
     }
 }
 
-/// What `listed` has from `place`. (A project's profile always wins over the
-/// user's of the same name, so it is never among the hidden.)
+/// Returns the profiles in `listed` from `place`. A project profile takes
+/// precedence over a user profile with the same name, so the user profile
+/// can't hide it.
 fn list_of(listed: &profiles::Profiles, place: Place) -> List {
     List {
         entries: listed
@@ -161,10 +166,10 @@ fn list_of(listed: &profiles::Profiles, place: Place) -> List {
     }
 }
 
-/// Why `profile` can't be saved as `replacing` (the name it had, for an
-/// edit, `None` for a new one), or nothing. A profile can be saved when
-/// Arko accepts it and no other profile is called the same, which `taken`
-/// says of a name.
+/// Checks whether Arko accepts `profile` and returns an error if its name
+/// conflicts with another profile. Pass the original name in `replacing`
+/// for an edit or `None` for a new profile. Only new or changed names need
+/// a `taken` check.
 pub fn check(
     profile: &Profile,
     replacing: Option<&str>,
@@ -180,13 +185,14 @@ pub fn check(
     Ok(())
 }
 
-/// Saves `profile` for every project, the user's own. An edit that changed
-/// the name (`replacing` is the old one) takes the old file away once the
-/// new one is written. Returns the file written. It reads and writes files:
-/// call it off the UI thread.
+/// Saves a user profile for all projects and returns the path to the file.
+/// When renaming a profile, pass the old name in `replacing`. The old file
+/// is removed only after the new one is written.
+///
+/// Call this off the UI thread because it reads and writes files.
 pub fn save(root: &Path, profile: &Profile, replacing: Option<&str>) -> Result<PathBuf, String> {
     let roots = Roots::new(root);
-    // A file that can't be read keeps its name too.
+    // Reserve names even for unreadable files.
     let current = list_of(&profiles::list(&roots), Place::User);
     let taken = |name: &str| {
         current.get(name).is_some()
@@ -198,8 +204,8 @@ pub fn save(root: &Path, profile: &Profile, replacing: Option<&str>) -> Result<P
     check(profile, replacing, taken)?;
     let saved = profiles::save(&roots, Place::User, profile, Author::User)?;
     if let Some(old) = replacing.filter(|old| *old != profile.name) {
-        // The new file is there: a failure to remove the old one is
-        // reported, and the profile saved stays.
+        // Report any failure to remove the old file but keep the newly
+        // saved profile.
         profiles::delete(&roots, Place::User, old).map_err(|why| {
             format!(
                 "Saved {}, but couldn’t remove the profile {old}. {why}",
@@ -210,13 +216,15 @@ pub fn save(root: &Path, profile: &Profile, replacing: Option<&str>) -> Result<P
     Ok(saved.file)
 }
 
-/// Deletes the user's profile `name`. Returns the file removed.
+/// Deletes the user's profile `name` and returns the path to the deleted
+/// file.
 pub fn delete(root: &Path, name: &str) -> Result<PathBuf, String> {
     profiles::delete(&Roots::new(root), Place::User, name)
 }
 
-/// A name for a copy of the profile `name` that none of `taken` has: `name-copy`,
-/// then `name-copy-2` and on, cut to fit a profile name.
+/// Finds a name for a copy of `name`. Tries `name-copy` first, then
+/// `name-copy-2`, `name-copy-3`, and so on until `taken` returns false.
+/// Shortens the base name as needed to fit the profile name limit.
 pub fn copy_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     let fit = |base: &str, suffix: &str| {
         let room = profiles::MAX_NAME.saturating_sub(suffix.chars().count());
@@ -235,7 +243,7 @@ pub fn copy_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
 
 /// Profiles for tests and screenshots.
 impl Profiles {
-    /// A user's three profiles and none in the projects.
+    /// Returns three user profiles and no project profiles.
     pub fn sample(arko: &Path) -> Self {
         let folder = arko.join("profiles");
         let entry = |name: &str,
@@ -304,9 +312,8 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    /// A profile saved in Settings is a file Arko's own reader finds, with
-    /// every field, and the user's list and a project's list are each
-    /// read from their own folder.
+    /// Arko's reader finds every field in a profile saved through Settings.
+    /// User and project profiles come from separate folders.
     #[test]
     fn a_saved_profile_is_the_file_arko_reads() {
         let temp = tempfile::tempdir().unwrap();
@@ -324,7 +331,7 @@ mod tests {
         assert_eq!(entry.file, file);
         assert_eq!(entry.note, None);
         assert!(listed.projects.is_empty());
-        // A project's profiles list apart, and none of them is the user's.
+        // Project profiles appear separately from the user's profiles.
         write(
             &project.join(".agents/profiles/lint.md"),
             "---\ndescription: Runs the linter\nmodel: haiku\n---\nRun it.",
@@ -343,8 +350,8 @@ mod tests {
         assert!(theirs.list.unreadable[0].file.ends_with("broken.md"));
     }
 
-    /// A project's profiles are read from .arko/profiles and the older
-    /// .agents/profiles, and those of the older folder say so.
+    /// Arko reads project profiles from `.arko/profiles` and the older
+    /// `.agents/profiles`. Profiles from the older folder are marked.
     #[test]
     fn a_projects_older_profiles_folder_is_read_and_named() {
         let temp = tempfile::tempdir().unwrap();
@@ -372,9 +379,9 @@ mod tests {
         assert_eq!(entries, [("docs", false), ("lint", true)]);
     }
 
-    /// The profiles in a repository's root list once, however many of its
-    /// folders are recent projects, and not while Arko is told not to read
-    /// them. The choices read back as saved.
+    /// Profiles from a repository root appear once even if several recent
+    /// projects share that root. Disabling repository profiles hides them.
+    /// The saved preferences survive a reload.
     #[test]
     fn a_repositorys_profiles_list_once_and_follow_the_choice() {
         let temp = tempfile::tempdir().unwrap();
@@ -420,8 +427,8 @@ mod tests {
         assert!(!root.join("profiles").exists(), "nothing was written");
     }
 
-    /// A new profile never takes the place of one with its name, and an edit
-    /// that renames one moves its file.
+    /// A new profile can't overwrite an existing profile. Renaming a profile
+    /// moves its file.
     #[test]
     fn names_are_kept_apart_and_a_rename_moves_the_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -430,9 +437,10 @@ mod tests {
         save(root, &profile("two", "Second"), None).unwrap();
         let why = save(root, &profile("one", "Again"), None).unwrap_err();
         assert!(why.contains("already a profile called one"), "{why}");
-        // Editing one keeps its name.
+        // An edit can keep the original name.
         save(root, &profile("one", "First, edited"), Some("one")).unwrap();
-        // A rename onto another's name is refused, and onto a free one moves.
+        // Renaming fails if the new name is taken. Otherwise it moves the
+        // file.
         let why = save(root, &profile("two", "Renamed"), Some("one")).unwrap_err();
         assert!(why.contains("already a profile called two"), "{why}");
         save(root, &profile("three", "First, renamed"), Some("one")).unwrap();
@@ -445,7 +453,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["three", "two"]);
         assert!(!root.join("profiles/one.md").exists());
-        // A file that can't be read keeps its name too.
+        // Unreadable files also reserve their names.
         write(&root.join("profiles/torn.md"), "no front matter");
         let why = save(root, &profile("torn", "Mine"), None).unwrap_err();
         assert!(why.contains("already a profile called torn"), "{why}");
@@ -455,8 +463,8 @@ mod tests {
         );
     }
 
-    /// Saving as the user takes the agent's mark off, and keeps a key this
-    /// version doesn't know.
+    /// Saving a profile as the user removes the agent attribution and
+    /// preserves keys this version doesn't recognize.
     #[test]
     fn editing_a_profile_keeps_what_the_form_doesnt_show() {
         let temp = tempfile::tempdir().unwrap();

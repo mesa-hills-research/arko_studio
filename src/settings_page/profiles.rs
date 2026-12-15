@@ -1,9 +1,10 @@
-//! Settings › Worker profiles: the setups the main agent starts workers
-//! with, a model, an effort and instructions each. The user's own are
-//! edited here (Arko's folder holds them as files, so the terminal app sees
-//! the same ones), and each recent project's and repository's are listed read
-//! only. Where profiles are kept is chosen here too. Files are read and
-//! written through `arko::profiles`, on a background thread.
+//! Settings › Worker profiles lets you edit your profiles and choose where
+//! to keep them. Each profile specifies the model, effort, and instructions
+//! the main agent uses to start a worker. Profiles from recent projects and
+//! repositories are read-only here.
+//!
+//! Studio and the terminal share the profile files in Arko's folder. Studio
+//! reads and writes them through `arko::profiles` on a background thread.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -32,13 +33,13 @@ use crate::prefs;
 use crate::session_view::{HomeFolder, recent_folders};
 use crate::workers::curly;
 
-/// The page's state: the profiles and the models as last read.
+/// The most recent profiles and models for the page.
 pub struct ProfilesPage {
     profiles: Option<Profiles>,
     models: Option<ModelChoices>,
     home: Option<PathBuf>,
-    /// How many times what the page shows changed: its groups draw again
-    /// only then.
+    /// The number of changes to the displayed data. Groups redraw only when
+    /// this count changes.
     revision: u64,
     /// The editor, while one is open.
     editor: Option<WeakEntity<ProfileForm>>,
@@ -49,15 +50,15 @@ pub struct ProfilesPage {
 impl ProfilesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
-            // Coming back to the window shows what was edited elsewhere (the
-            // terminal app, an editor, the agent saving a profile).
+            // On activation, pick up edits from the terminal, a text editor,
+            // or an agent saving a profile.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh(cx);
                 }
             }),
-            // A key, a login or Claude Code changed: which models need
-            // something changed.
+            // Changes to a key, login, or Claude Code can affect which models
+            // have unmet requirements.
             cx.observe_global::<crate::backend::AccountsSeen>(|this, cx| this.refresh(cx)),
         ];
         let mut this = Self {
@@ -73,25 +74,24 @@ impl ProfilesPage {
         this
     }
 
-    /// The profiles as last read.
+    /// Returns the last set of profiles read.
     pub fn profiles(&self) -> Option<&Profiles> {
         self.profiles.as_ref()
     }
 
-    /// What the row of `entry` says (tests).
+    /// Returns the row text for `entry` (tests).
     #[cfg(test)]
     pub fn row_words(&self, entry: &Entry) -> String {
         entry_words(entry, self.models.as_ref())
     }
 
-    /// The editor that is open, if one is.
+    /// Returns the open editor, if any.
     pub fn editor(&self) -> Option<Entity<ProfileForm>> {
         self.editor.as_ref().and_then(WeakEntity::upgrade)
     }
 
-    /// Reads the profiles and the models again, in the background, for the
-    /// folders of the sessions in Arko's folder. The page draws again only
-    /// when something it shows changed.
+    /// Reloads profiles and models in the background for the session folders
+    /// listed in Arko's folder. Redraws only if the displayed data changes.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let backend = cx.global::<SharedBackend>().clone();
         let reading = cx.background_spawn(async move {
@@ -120,7 +120,7 @@ impl ProfilesPage {
         }));
     }
 
-    /// Opens the editor on a new profile, or on `profile` read from `file`.
+    /// Opens the editor for a new profile or for a `profile` read from its file.
     fn edit(this: &Entity<Self>, profile: Option<Entry>, window: &mut Window, cx: &mut App) {
         let page = this.read(cx);
         let names: Vec<String> = page
@@ -141,7 +141,7 @@ impl ProfilesPage {
         this.update(cx, |page, _| page.editor = Some(form.downgrade()));
     }
 
-    /// Asks before deleting the user's profile `name`, then deletes it.
+    /// Asks for confirmation, then deletes the user's profile by name.
     fn confirm_delete(this: &Entity<Self>, entry: &Entry, window: &mut Window, cx: &mut App) {
         let (name, file) = (
             entry.profile.name.clone(),
@@ -165,7 +165,7 @@ impl ProfilesPage {
         });
     }
 
-    /// The page, as last read.
+    /// Builds the page from the most recent data.
     pub fn page(&self, this: &Entity<Self>) -> SettingPage {
         let home = self.home.as_deref();
         let (user, projects, repositories) = match &self.profiles {
@@ -178,8 +178,8 @@ impl ProfilesPage {
                 Vec::new(),
             ),
             Some(profiles) => {
-                // (A group's rows have ids of their own, so the repositories'
-                // number on from the projects'.)
+                // Row IDs must be unique across groups, so repository rows
+                // follow project rows in the numbering.
                 let shown = |from: usize, folders: &[store::Project]| -> Vec<_> {
                     folders
                         .iter()
@@ -243,8 +243,8 @@ impl ProfilesPage {
             .groups(groups)
     }
 
-    /// The choices about where profiles are kept, which Arko keeps for every
-    /// project and reads each time a worker starts.
+    /// Builds the controls for profile storage. Arko saves these choices for
+    /// all projects and reads them each time a worker starts.
     fn kept_group(&self, this: &Entity<Self>, preferences: Preferences) -> SettingGroup {
         let switch = |id: &'static str,
                       title: String,
@@ -291,10 +291,9 @@ impl ProfilesPage {
             ])
     }
 
-    /// Turns "Keep agents' project files out of git" on or off: the page
-    /// shows it at once, and it is set as `/extensions` sets it, in the
-    /// sessions open here when there are any, so their web pages show it
-    /// too.
+    /// Updates "Keep agents' project files out of git" immediately on the
+    /// page. Applies the change as `/extensions` does in any sessions open
+    /// here so their web pages reflect it too.
     fn keep_out_of_git(this: &Entity<Self>, on: bool, window: &mut Window, cx: &mut App) {
         this.update(cx, |page, cx| {
             if let Some(profiles) = page.profiles.as_mut() {
@@ -310,8 +309,8 @@ impl ProfilesPage {
         });
     }
 
-    /// Changes where profiles are kept: the page shows it at once, the file
-    /// is written off the UI thread, and the page reads again.
+    /// Changes where profiles are stored. Updates the page immediately,
+    /// writes the file off the UI thread, and reloads the page.
     fn choose(
         this: &Entity<Self>,
         change: impl FnOnce(&mut Preferences),
@@ -345,7 +344,8 @@ impl ProfilesPage {
             .detach();
     }
 
-    /// The user's profiles as rows with Edit, then the row that adds one.
+    /// Builds rows with Edit for the user's profiles followed by a row to
+    /// add one.
     fn user_items(&self, this: &Entity<Self>, list: &List) -> Vec<SettingItem> {
         let home = self.home.as_deref();
         let mut items: Vec<SettingItem> = list
@@ -397,8 +397,8 @@ impl ProfilesPage {
     }
 }
 
-/// A profile as a row says it: what it is for, what it runs on and what is
-/// set besides, then what is wrong with its model.
+/// Describes the profile's purpose, model, and other settings, then reports
+/// any problem with the model.
 fn entry_words(entry: &Entry, models: Option<&ModelChoices>) -> String {
     let profile = &entry.profile;
     let mut words = vec![with_stop(&profile.description)];
@@ -437,8 +437,8 @@ fn entry_words(entry: &Entry, models: Option<&ModelChoices>) -> String {
     words.join(" ")
 }
 
-/// The folders a project's profiles are in: `.arko/profiles`, and the
-/// older `.agents/profiles` when it has one.
+/// Lists the project's profile folders. Includes the older
+/// `.agents/profiles` alongside `.arko/profiles` if present.
 fn folders_words(older: bool) -> String {
     if older {
         format!(".arko/profiles and {}", store::OLDER_FOLDER)
@@ -447,7 +447,7 @@ fn folders_words(older: bool) -> String {
     }
 }
 
-/// What a profile is found by.
+/// Returns search terms for a profile.
 fn entry_keywords(entry: &Entry, name: &str) -> Vec<SharedString> {
     let mut keywords: Vec<SharedString> =
         vec!["worker".into(), "profile".into(), name.to_string().into()];
@@ -462,7 +462,7 @@ fn entry_keywords(entry: &Entry, name: &str) -> Vec<SharedString> {
     keywords
 }
 
-/// `text` with a full stop, as it is when it has one.
+/// Appends a full stop to `text` if it lacks one.
 fn with_stop(text: &str) -> String {
     let text = text.trim();
     if text.ends_with(['.', '!', '?']) {
@@ -472,8 +472,8 @@ fn with_stop(text: &str) -> String {
     }
 }
 
-/// What the model `chosen` (as `/model` takes it, a name or an alias) needs
-/// that isn't there, from the group of models that has it.
+/// Looks up unmet requirements in the model group for `chosen`. Accepts a
+/// model name or alias as in `/model`.
 pub fn needs_of(models: &ModelChoices, chosen: &str) -> Option<String> {
     models
         .groups
@@ -488,8 +488,8 @@ pub fn needs_of(models: &ModelChoices, chosen: &str) -> Option<String> {
         .clone()
 }
 
-/// A project's profiles as read-only rows, each with a button that shows
-/// its file.
+/// Builds read-only rows for a project's profiles. Each has a button to
+/// reveal the file.
 fn project_items(
     group: usize,
     list: &List,
@@ -518,7 +518,7 @@ fn project_items(
     items
 }
 
-/// A profile file that can't be read, as a row with its reason.
+/// Builds a row explaining why a profile file can't be read.
 fn unreadable_item(ix: usize, problem: &store::Unreadable, home: Option<&Path>) -> SettingItem {
     let file = problem.file.clone();
     SettingItem::new(
@@ -537,7 +537,7 @@ fn unreadable_item(ix: usize, problem: &store::Unreadable, home: Option<&Path>) 
     .keywords(["worker", "profile", "unreadable"])
 }
 
-/// A button that shows `file` in the file manager.
+/// Builds a button that reveals `file` in the file manager.
 fn reveal_button(id: (&'static str, usize), file: &Path) -> Button {
     let file = file.to_path_buf();
     Button::new(id)
@@ -549,8 +549,7 @@ fn reveal_button(id: (&'static str, usize), file: &Path) -> Button {
         .on_click(move |_, _, cx| cx.reveal_path(&file))
 }
 
-/// Deletes the user's profile `name`, off the UI thread, and says how it
-/// went.
+/// Deletes the user profile `name` off the UI thread and reports the result.
 fn delete(page: Entity<ProfilesPage>, name: String, window: &mut Window, cx: &mut App) {
     let backend = cx.global::<SharedBackend>().clone();
     let deleting = {
@@ -572,7 +571,7 @@ fn delete(page: Entity<ProfilesPage>, name: String, window: &mut Window, cx: &mu
         .detach();
 }
 
-/// `number` with commas between the thousands.
+/// Formats `number` with commas between thousands.
 fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let mut out = String::new();
@@ -585,32 +584,31 @@ fn grouped(number: usize) -> String {
     out
 }
 
-/// The editor's form, in a dialog: what a profile is, a few fields, and
-/// Save, Duplicate and Delete.
+/// The profile editor dialog. It explains profiles and provides editable
+/// fields and Save, Duplicate, and Delete buttons.
 pub struct ProfileForm {
     page: Entity<ProfilesPage>,
-    /// The profile as it was opened (a new one has no file), so what the
-    /// form doesn't show is kept and a changed name moves the file.
+    /// The original profile. Keep it to preserve fields outside the form and
+    /// move the file on rename. A new profile has no file.
     original: Option<Entry>,
     /// The fields the inputs don't hold.
     profile: Profile,
     name: Entity<InputState>,
     description: Entity<InputState>,
     instructions: Entity<TextareaState>,
-    /// The names the user's other profiles have.
+    /// Names of the user's other profiles.
     taken: Vec<String>,
     models: Option<ModelChoices>,
-    /// The Model field.
     model_select: Entity<ModelSelect>,
     home: Option<PathBuf>,
-    /// Why what was typed isn't a profile, from Save.
+    /// The validation error from Save.
     error: Option<SharedString>,
     busy: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ProfileForm {
-    /// Opens the editor in a dialog, on `entry` or on a new profile.
+    /// Opens the editor dialog for `entry` or a new profile.
     #[allow(clippy::too_many_arguments)]
     fn open(
         page: Entity<ProfilesPage>,
@@ -747,7 +745,7 @@ impl ProfileForm {
         }
     }
 
-    /// The fields typed into: name, description and instructions (tests).
+    /// Returns the name, description, and instructions fields (tests).
     #[cfg(test)]
     pub fn inputs(
         &self,
@@ -763,7 +761,7 @@ impl ProfileForm {
         )
     }
 
-    /// The profile as the form shows it now.
+    /// Returns the profile currently shown in the form.
     pub fn draft(&self, cx: &App) -> Profile {
         let mut profile = self.profile.clone();
         profile.name = self.name.read(cx).value().trim().to_string();
@@ -772,15 +770,14 @@ impl ProfileForm {
         profile
     }
 
-    /// The name the profile had when the editor opened, `None` for a new
-    /// one.
+    /// Returns the original profile name or `None` for a new profile.
     fn replacing(&self) -> Option<&str> {
         self.original
             .as_ref()
             .map(|entry| entry.profile.name.as_str())
     }
 
-    /// Why what is typed as the name can't be one, if it can't.
+    /// Returns any validation error for the name entered.
     pub fn name_problem(&self, cx: &App) -> Option<String> {
         let name = self.name.read(cx).value().trim().to_string();
         if name.is_empty() {
@@ -793,8 +790,8 @@ impl ProfileForm {
             .then(|| format!("There is already a profile called {name}. Choose another name."))
     }
 
-    /// Saves the profile, off the UI thread, and closes the editor when it
-    /// is saved. Arko's reason shows when it isn't.
+    /// Saves the profile off the UI thread. Closes the editor on success or
+    /// displays Arko's error on failure.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Saving already (Enter pressed again).
         if self.busy {
@@ -838,8 +835,8 @@ impl ProfileForm {
         .detach();
     }
 
-    /// Closes the editor and opens another on a copy of the profile as
-    /// shown, with a name no profile has.
+    /// Reopens the editor on a copy of the current form with an unused
+    /// profile name.
     fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut copy = self.draft(cx);
         let taken = self.taken.clone();
@@ -853,7 +850,7 @@ impl ProfileForm {
         };
         let page = self.page.clone();
         window.close_dialog(cx);
-        // A new profile that starts as the copy: no file, no old name.
+        // The copy starts with neither a file nor a previous name.
         let (names, models, home) = (self.taken.clone(), self.models.clone(), self.home.clone());
         let form = ProfileForm::open_copy(page.clone(), entry, names, models, home, window, cx);
         page.update(cx, |page, _| page.editor = Some(form.downgrade()));
@@ -898,8 +895,8 @@ impl ProfileForm {
         ProfilesPage::confirm_delete(&page, &entry, window, cx);
     }
 
-    /// A dropdown over `options` (value, label), showing the label of
-    /// `current`, that calls `pick` with the value chosen.
+    /// Builds a dropdown from `options` (value, label). It shows the label
+    /// for `current` and calls `pick` with the selected value.
     fn dropdown(
         id: &'static str,
         what: &'static str,
@@ -933,9 +930,9 @@ impl ProfileForm {
             })
     }
 
-    /// The model the profile names, as the list names it: a model written
-    /// as its alias (`sol`) is the list's `gpt-6.2-sol`. A model the list
-    /// doesn't have stays as written.
+    /// Resolves a profile's model name or alias to its name in the list. For
+    /// example, `sol` becomes `gpt-6.2-sol`. Unlisted models keep their
+    /// original spelling.
     fn model_value(&self, model: Option<&str>) -> SharedString {
         let Some(model) = model else {
             return SharedString::default();
@@ -950,7 +947,6 @@ impl ProfileForm {
     }
 }
 
-/// A field's caption.
 fn caption(text: &'static str, cx: &App) -> Div {
     div()
         .text_xs()
@@ -959,7 +955,7 @@ fn caption(text: &'static str, cx: &App) -> Div {
         .child(text)
 }
 
-/// A line of muted help or a problem under a field.
+/// Builds a line of muted help text or an error below a field.
 fn note(id: &'static str, text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
     div()
         .id(id)
@@ -969,7 +965,7 @@ fn note(id: &'static str, text: impl Into<SharedString>, color: Hsla) -> impl In
         .child(text.into())
 }
 
-/// What the editor says under its fields.
+/// Help text below the editor fields.
 const FAST_ABOUT: &str = "For models that have it. On a model other than the session’s worker model, a worker is fast only when this is on.";
 const CACHE_ABOUT: &str = "Long keeps it an hour on Claude models and 12 hours on OpenAI models with an API key, instead of 5 or 30 minutes. Other models keep their own.";
 const NESTED_ABOUT: &str = "Down to the session’s worker depth.";
@@ -977,7 +973,7 @@ const INSTRUCTIONS_ABOUT: &str =
     "Every worker started with this profile gets these, after the project’s instructions.";
 
 impl ProfileForm {
-    /// A dropdown over a prompt cache lifetime.
+    /// Builds the prompt cache lifetime dropdown.
     fn cache_dropdown(&self, cache: Option<Cache>, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         Self::dropdown(
@@ -1000,7 +996,7 @@ impl ProfileForm {
         )
     }
 
-    /// The effort's dropdown, over the efforts the model takes.
+    /// Builds a dropdown of effort levels the model supports.
     fn effort_dropdown(&self, draft: &Profile, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let chosen = draft.effort.map(|effort| effort.to_string());
@@ -1024,7 +1020,7 @@ impl ProfileForm {
         )
     }
 
-    /// A switch for a flag of the profile.
+    /// Builds a switch for a profile flag.
     fn flag(
         &self,
         id: &'static str,
@@ -1048,7 +1044,8 @@ impl ProfileForm {
             })
     }
 
-    /// What the model chosen needs that isn't there, as the editor says it.
+    /// Describes any unmet requirements for the selected model in the
+    /// editor.
     fn needs_words(&self, model: Option<&str>) -> Option<String> {
         let model = model?;
         let needs = needs_of(self.models.as_ref()?, model)?;
@@ -1057,7 +1054,7 @@ impl ProfileForm {
         Some(format!("{name} needs {needs}. Add it under {page}."))
     }
 
-    /// The fields, which scroll when the window is too short for them.
+    /// Builds the fields in a scrollable area for short windows.
     fn fields(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
@@ -1233,8 +1230,6 @@ impl Render for ProfileForm {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{grouped, with_stop};
 
     #[test]

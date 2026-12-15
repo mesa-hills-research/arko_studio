@@ -1,11 +1,11 @@
-//! Shortcuts with Shift on a key that carries a symbol, such as Ctrl+Shift+\,
-//! against the keystrokes the platforms send for them.
+//! Tests shortcuts that combine Shift with a symbol key. On Windows, Linux
+//! (X11 and Wayland), and macOS, the platform reports the shifted symbol
+//! without the Shift modifier. On a US keyboard, `Ctrl+Shift+\` produces
+//! `ctrl-|`.
 //!
-//! Windows, Linux (X11 and Wayland) and macOS all report Shift and such a key
-//! as the shifted symbol alone, without the Shift modifier. Ctrl+Shift+\ on a
-//! US keyboard arrives as `ctrl-|`. GPUI's Windows keyboard code does it in
-//! `get_keystroke_key`, Linux's in `keystroke_from_xkb` and macOS's in
-//! `parse_keystroke`. These tests send that keystroke to a window.
+//! GPUI handles these keys in `get_keystroke_key` on Windows,
+//! `keystroke_from_xkb` on Linux, and `parse_keystroke` on macOS. The tests
+//! send the resulting keystroke to a window.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -29,7 +29,7 @@ fn start(cx: &mut TestAppContext) {
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
 }
 
-/// The modifier of the app's own shortcuts on this platform.
+/// Returns the modifier Studio uses for shortcuts on this platform.
 fn secondary() -> Modifiers {
     if cfg!(target_os = "macos") {
         Modifiers::command()
@@ -38,7 +38,8 @@ fn secondary() -> Modifiers {
     }
 }
 
-/// What the platform's window sends for Mod+Shift+\ on a US keyboard.
+/// Returns the keystroke the platform sends for `Mod+Shift+\` on a US
+/// keyboard.
 fn sent_for_mod_shift_backslash() -> Keystroke {
     Keystroke {
         modifiers: secondary(),
@@ -64,8 +65,8 @@ fn mod_shift_backslash_as_the_platforms_send_it_toggles_the_workers_panel(cx: &m
     assert!(!workers_open(&workspace, cx));
     send(cx, window, sent_for_mod_shift_backslash());
     assert!(workers_open(&workspace, cx));
-    // One press runs the command once. If both of its bindings ran, the panel
-    // would be closed again.
+    // Each press runs the command once. If both bindings ran, the panel
+    // would close again.
     send(cx, window, sent_for_mod_shift_backslash());
     assert!(!workers_open(&workspace, cx));
 }
@@ -91,8 +92,8 @@ fn the_workers_panel_shortcut_reads_as_ctrl_shift_backslash(cx: &mut TestAppCont
     start(cx);
     let (window, _) = open(cx, 1300.);
     let spelled = Keystroke::parse("secondary-shift-\\").unwrap();
-    // The kit's menus and the command palette show the highest precedence
-    // binding, which is the last one.
+    // The last binding has the highest precedence, so the kit's menus and
+    // the command palette show it.
     let shown = cx
         .update_window(window, |_, window, _| {
             let binding = window
@@ -117,7 +118,7 @@ fn the_workers_panel_shortcut_reads_as_ctrl_shift_backslash(cx: &mut TestAppCont
             .map(|binding| binding.keystrokes()[0].inner().clone())
     });
     assert_eq!(first, Some(spelled.clone()));
-    // The sheet lists the chord once, as it reads.
+    // The shortcuts sheet lists the chord once and shows the Shift modifier.
     let sheet = crate::shortcuts::shortcuts();
     let row = sheet
         .iter()
@@ -126,7 +127,7 @@ fn the_workers_panel_shortcut_reads_as_ctrl_shift_backslash(cx: &mut TestAppCont
     assert_eq!(row.keys, [spelled]);
 }
 
-/// What the platform's window sends for Mod and `key`, with no Shift held.
+/// Returns the keystroke the platform sends for Mod and `key` without Shift.
 fn sent_for_mod(key: &str) -> Keystroke {
     Keystroke {
         modifiers: secondary(),
@@ -135,8 +136,8 @@ fn sent_for_mod(key: &str) -> Keystroke {
     }
 }
 
-/// Zoom in has a binding for `=` and one for `+`, the symbol Ctrl+Shift+= (and
-/// the numpad's plus key) arrives as.
+/// Checks that Zoom in works with both `=` and `+`. The platform sends `+`
+/// for both `Ctrl+Shift+=` and the plus key on the numeric keypad.
 #[gpui_kit::test]
 fn zoom_follows_the_keystrokes_the_platforms_send_for_plus_and_minus(cx: &mut TestAppContext) {
     let zoom = |cx: &mut TestAppContext| cx.read(|cx| crate::prefs::get(cx).appearance.zoom);
@@ -155,8 +156,8 @@ fn zoom_follows_the_keystrokes_the_platforms_send_for_plus_and_minus(cx: &mut Te
     assert_eq!(zoom(cx), before);
 }
 
-/// The keystrokes of every binding in the keymap, as the platform builds them
-/// for this window, with the action and the context each runs in.
+/// Returns the first keystroke, action, and context of each binding in the
+/// window's platform keymap.
 fn bindings(cx: &mut TestAppContext) -> Vec<(Keystroke, &'static str, String)> {
     let keymap = cx.read(|cx| cx.key_bindings());
     let keymap = keymap.borrow();
@@ -196,10 +197,10 @@ fn the_delivered_forms_collide_with_no_other_binding(cx: &mut TestAppContext) {
     assert!(checked > 0);
 }
 
-/// A binding that spells Shift with a key that carries a symbol never matches
-/// a real keystroke, so each needs its delivered form bound to the same action
-/// in the same context. This runs over the app's bindings and the text input's
-/// tables of every platform.
+/// Finds shortcuts that specify Shift and a symbol key but lack a matching
+/// binding for the keystroke the platform actually sends. Both forms must
+/// have the same action and context. The tests check Studio's bindings and
+/// the text input keymaps for every platform.
 fn unreachable_spellings(bindings: &[(Keystroke, &'static str, String)]) -> Vec<String> {
     bindings
         .iter()

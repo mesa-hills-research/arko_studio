@@ -1,6 +1,5 @@
-//! Font files added in Settings › Appearance (Add font file…), on the real
-//! text system of the screenshot harness, which the test platform's
-//! doesn't have.
+//! Tests Add font file… in Settings › Appearance. The screenshot harness
+//! provides a real text system unlike the standard test platform.
 #![cfg(target_os = "linux")]
 
 use std::cell::RefCell;
@@ -14,8 +13,8 @@ use gpui_kit::component::font_picker::FontCatalog;
 use gpui_kit::{px, size};
 use gpui_screenshot::ScreenshotApp;
 
-/// A font file added while Settings still reads the installed fonts is
-/// registered at once, and both font lists have it once they're read.
+/// Checks that a font added while Settings loads installed fonts registers
+/// immediately and appears in both lists when loading finishes.
 #[test]
 fn a_font_added_while_the_fonts_are_read_is_drawn_and_listed() {
     let temp = tempfile::tempdir().unwrap();

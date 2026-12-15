@@ -1,5 +1,5 @@
-//! The transcript's scrollbar while the reader scrolls and drags it, over
-//! rows of very different heights that the list hasn't all drawn yet.
+//! Tests scrolling and dragging the scrollbar in a transcript with widely
+//! varying row heights before the list has drawn all the rows.
 
 use arko::remote::{Delivery, Feed, Kind, Level, Source};
 use gpui_kit::test::TestWindowExt as _;
@@ -50,9 +50,9 @@ fn thumb(cx: &mut TestAppContext, view: &Entity<TranscriptView>) -> Thumb {
     })
 }
 
-/// A user's question, a few reads, a long shell output every third turn,
-/// and a reply that is one line, prose, a list, or a code block of 30 or
-/// 120 lines (shown capped at 40).
+/// Builds turns with a user question, a few reads, and a reply. Every third
+/// turn adds long shell output. Replies include single lines, prose, lists,
+/// and code blocks of 30 or 120 lines. Code blocks are capped at 40 lines.
 fn mixed_turns(feed: &Feed, count: usize) {
     let prose = "The list measures a row when it draws it, and estimates the rest. ".repeat(8);
     for turn in 0..count {
@@ -244,7 +244,7 @@ impl Rng {
     }
 }
 
-/// The words of the transcript's prose, inline code and emphasis among them.
+/// Vocabulary for generating prose with inline code and emphasis.
 const WORDS: &str = "the list measures a row when it draws and estimates rest from its text parser keeps \
     block open while streams in `Parser::feed` returns blocks completed finished is never \
     parsed again so long answer costs what last configuration file `src/transcript/row.rs` \
@@ -275,10 +275,10 @@ fn paragraph(rng: &mut Rng, sentences: std::ops::RangeInclusive<usize>) -> Strin
         .join(" ")
 }
 
-/// A long conversation as agents have them, the same for a seed:
-/// questions of a line, a paragraph or a few lines, reads and commands
-/// (some opened), notices now and then, and replies of prose, headings,
-/// lists, quotes, tables and code of many lengths.
+/// Builds a long conversation reproducibly from a seed. Questions range from
+/// a single line to a paragraph or several lines. Some reads and commands
+/// are expanded. Occasional notices appear among replies with prose,
+/// headings, lists, quotes, tables, and code of varying lengths.
 fn realistic_turns(feed: &Feed, turns: usize, seed: u64) {
     let mut rng = Rng(seed);
     for turn in 0..turns {
@@ -343,11 +343,10 @@ fn realistic_turns(feed: &Feed, turns: usize, seed: u64) {
     }
 }
 
-/// How evenly the thumb moved over a leg, as GPUI's scroll harness measures
-/// it. Of the thumb's travel per wheel step, it takes the coefficient of
-/// variation (the standard deviation over the mean) and the largest step
-/// over the median step. The last step stops at the end of the track, short
-/// of a full step, and doesn't count.
+/// Two measures of thumb travel per wheel step over one leg of a scroll.
+/// GPUI's scroll harness uses the coefficient of variation (standard
+/// deviation divided by the mean) and the largest step divided by the median
+/// step. Both exclude the partial final step at the end of the track.
 #[derive(Debug, Clone, Copy)]
 struct Evenness {
     cv: f32,

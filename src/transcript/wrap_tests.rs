@@ -1,5 +1,5 @@
-//! Long lines of a call's output, a file's lines and a code run's code, as
-//! they break at their own indent in the window.
+//! Tests hanging indents for long lines in call output, file contents, and
+//! scripts displayed in the window.
 
 use arko::remote::{Delivery, Feed, Kind, Source};
 use gpui_kit::test::TestWindowExt as _;
@@ -18,10 +18,10 @@ fn calls(feed: &Feed) -> Vec<u64> {
         .collect()
 }
 
-/// A command's output with a long line indented by four spaces, open in
-/// the window: its rows after the first go on under its indent, its card
-/// is as tall as the rows, and a copy of it all takes the line as the
-/// command wrote it.
+/// Checks a long line of command output indented by four spaces.
+/// Continuation rows align with the indent and the card height matches the
+/// rows. Copying the entire output preserves the line as the command wrote
+/// it.
 #[gpui_kit::test]
 fn a_long_output_line_hangs_at_its_indent_and_copies_whole(cx: &mut TestAppContext) {
     start(cx);
@@ -115,7 +115,8 @@ fn a_files_long_lines_hang_under_their_code(cx: &mut TestAppContext) {
     });
     let rows: Vec<&str> = drawn.lines().collect();
     assert!(rows.len() > 3, "{rows:?}");
-    // "2  " and four spaces of its own: seven columns.
+    // The line number and two spaces ("2  ") plus four spaces of indentation
+    // take seven columns.
     assert!(rows[1].starts_with("2      call("), "{rows:?}");
     for row in &rows[2..rows.len() - 1] {
         assert!(row.starts_with("       a"), "{row:?}");

@@ -1,15 +1,14 @@
-//! Find in the transcript (Mod+F): where the reader's words are in what the
-//! rows show, collapsed rows included, highlighted, and moving between
-//! them. Landing on a match opens what hides it (a thought, a call's
-//! details, a Quiet row, a long code block), and closes it again when the
-//! find moves on.
+//! Find (Mod+F) highlights matches in the transcript, including text in
+//! collapsed rows. Moving to a match opens anything that hides it, such as a
+//! thought, call details, a Quiet row, or a long code block. Moving on closes
+//! it again.
 //!
-//! The find ignores case and how accents are written ([`super::fold`]). It
-//! keeps each entry's matches apart, and each entry's texts folded for as
-//! long as it goes on. A change of the transcript searches only the entries
-//! it changed, as it comes, and words that grow search only the entries
-//! that matched the shorter ones. The texts of a long transcript are folded
-//! off the UI thread the first time.
+//! Find ignores case and differences in how accents are encoded
+//! ([`super::fold`]). It tracks matches separately for each entry and caches
+//! folded text for the duration of the search. Transcript updates trigger a
+//! new search of just the changed entries. Extending the query narrows the
+//! search to entries that matched the shorter query. For long transcripts
+//! the initial folding runs off the UI thread.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -33,13 +32,13 @@ const FOLD_IN_BACKGROUND: usize = 256 * 1024;
 /// A stretch of text and how a match paints it.
 pub(super) type Mark = (Range<usize>, HighlightStyle);
 
-/// Where in an entry a match is, in the order the entry shows them.
+/// Match locations within an entry in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Place {
     /// The words of the Quiet row a call starts, as the row says them.
     Row,
-    /// The entry's plain text: a message of the user's, a notice, an
-    /// output, a call's line, a turn's footer, a worker card's title.
+    /// Plain text in a user message, notice, output, call line, turn footer,
+    /// or worker card title.
     Text,
     /// Why a call failed, beside its line.
     Outcome,
@@ -56,17 +55,17 @@ pub(crate) enum Place {
     Calls,
     /// A call's output, as its details show them (all of it).
     Output,
-    /// An entry's Markdown before its rows are ready: its source.
+    /// Markdown source for an entry whose rows aren't ready yet.
     Unready,
-    /// Question `n` of a card of the agent's questions: its words, or what
-    /// became of it under them in the record.
+    /// The text of question `n` on a question card or the outcome recorded
+    /// below it.
     Question(usize, QuestionPart),
     /// The answer to question `n` of a card, given in the answer panel, in
     /// the bubble under the card.
     Answer(usize),
 }
 
-/// A part of a question in the record of a card, in reading order.
+/// A part of a recorded question in reading order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum QuestionPart {
     Words,
@@ -74,7 +73,6 @@ pub(crate) enum QuestionPart {
     Outcome,
 }
 
-/// One match.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Match {
     pub entry: u64,
@@ -85,22 +83,23 @@ pub(crate) struct Match {
     pub ordinal: usize,
 }
 
-/// What the find bar shows: the match the transcript is on, of how many.
+/// The current match number and total match count shown in the Find bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FindStatus {
-    /// The match shown, from 0.
+    /// Zero-based index of the current match.
     pub current: Option<usize>,
     pub total: usize,
-    /// The texts are being made ready to search: the count comes then.
+    /// Whether Find is still preparing the text. The count appears once it's
+    /// ready.
     pub searching: bool,
-    /// The match shown is past what its row shows, in an output too long
-    /// to unfold in place, which a window opens whole.
+    /// Whether the current match lies beyond the visible part of an output
+    /// too long to expand in place. A separate window shows the full output.
     pub in_full_output: bool,
 }
 
-/// An entry's texts, as gathered on the UI thread. A Markdown entry's
-/// rendered blocks are read out of its rendered text later, off the UI
-/// thread for a long transcript's first search.
+/// Text collected on the UI thread for one entry. Markdown blocks are
+/// extracted from the rendered text later. On the first search of a long
+/// transcript, extraction runs off the UI thread.
 enum Gathered {
     Texts(Vec<(Place, String)>),
     Rendered {
@@ -137,15 +136,15 @@ impl Gathered {
     }
 }
 
-/// Every place `needle` is in `haystack`, ignoring case and how accents
-/// are written, as byte ranges of `haystack`, one after another.
+/// Returns successive matches of `needle` as byte ranges in `haystack`.
+/// Ignores case and differences in how accents are encoded.
 #[cfg(test)]
 pub(crate) fn find_all(haystack: &str, needle: &str) -> Vec<Range<usize>> {
     Folded::new(haystack).find(&fold(needle))
 }
 
-/// The bytes at the start of a call's text that its details show as they
-/// are: their first lines, up to the first one cut short.
+/// Counts the initial bytes of a call's text displayed verbatim in its
+/// details. Stops before the first truncated line.
 pub(crate) fn shown_prefix(text: &str) -> usize {
     let mut end = 0;
     let mut lines = text.split_inclusive('\n').enumerate().peekable();
@@ -167,11 +166,12 @@ pub(crate) fn shown_prefix(text: &str) -> usize {
     end.min(text.len())
 }
 
-/// The bytes of the code of each fenced code block in `source` (a block of
-/// Markdown, which a list item or a quote may indent), without its fences.
+/// Returns the byte ranges of code inside fenced blocks in Markdown
+/// `source`, excluding the fences. A list item or quote may indent a block.
 fn code_regions(source: &str) -> Vec<Range<usize>> {
     let mut regions = Vec::new();
-    // The open fence: its character, its length, and where the code starts.
+    // The opening fence determines the character, fence length, and starting
+    // offset of the code.
     let mut open: Option<(char, usize, usize)> = None;
     let mut at = 0;
     for line in source.split_inclusive('\n') {
@@ -203,7 +203,7 @@ fn code_regions(source: &str) -> Vec<Range<usize>> {
     regions
 }
 
-/// A match, by its place and its order there.
+/// A match identified by location and position within it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key {
     entry: u64,
@@ -211,7 +211,7 @@ struct Key {
     ordinal: usize,
 }
 
-/// An entry's matches: each place's, in order.
+/// Matches in one entry grouped by location in display order.
 #[derive(Default)]
 struct Found {
     places: Vec<(Place, Vec<Range<usize>>)>,
@@ -227,7 +227,8 @@ enum Opening {
     Group(u64),
     /// A long code block, whole.
     Code(u64, usize),
-    /// A call's text unfolded in place, by its entry and its place.
+    /// Call text expanded in place. The entry and location identify the
+    /// text.
     Fold(u64, Place),
 }
 
@@ -238,27 +239,27 @@ struct Opened {
     before: Option<bool>,
 }
 
-/// A find going on.
+/// State of an active transcript search.
 #[derive(Default)]
 pub(crate) struct Find {
     pub query: String,
     /// Identifies the scope snapshot sent to the background task.
     generation: u64,
-    /// The words folded.
+    /// The search term after case folding.
     needle: String,
     /// The entries with matches, in the transcript's order (their ids).
     found: BTreeMap<u64, Found>,
     total: usize,
-    /// Each entry's texts, folded: kept while the find goes on, and
-    /// made again when the entry changes.
+    /// Cached folded text for each entry during a search. Changing an entry
+    /// invalidates its text.
     texts: HashMap<u64, Vec<(Place, Folded)>>,
     current: Option<Key>,
     /// The Markdown blocks whose views show highlights now.
     pub highlighted: HashSet<(u64, usize)>,
     /// Entries whose matches changed since the views were painted.
     touched: HashSet<u64>,
-    /// The block whose view shows the current match when it draws next:
-    /// set as the find lands, never as it searches again.
+    /// The block to reveal on its next draw. Find sets this when it moves to
+    /// a match, not when it repeats a search.
     reveal: Option<(u64, usize)>,
     /// The plain-text match to reveal when its actual line is laid out.
     plain_reveal: std::rc::Rc<plain::Reveal>,
@@ -270,12 +271,12 @@ pub(crate) struct Find {
     /// Folds the texts off the UI thread (a long transcript's first
     /// search).
     folding: Option<Task<()>>,
-    /// Entries that changed while their texts were folded off the UI
-    /// thread: theirs are made again.
+    /// Entries changed during background folding. Their text must be folded
+    /// again.
     changed_meanwhile: HashSet<u64>,
-    /// The parts of each highlighted block's Markdown that look their own
-    /// way, kept while the view's text and the entry's link definitions
-    /// stay the same, and while the view does.
+    /// Styled Markdown spans for each highlighted block. A cached entry
+    /// lasts as long as the view, its text, and the entry's link definitions
+    /// stay the same.
     parts: HashMap<(u64, usize), BlockParts>,
     /// The labels of the link definitions of each entry with highlighted
     /// blocks, kept while its text stays the same, as written for parsing
@@ -299,8 +300,8 @@ struct BlockParts {
 }
 
 impl Find {
-    /// Lets go of what it kept of the view of block `block` of the entry
-    /// `entry`, which went.
+    /// Releases the saved state for the view of `block` in `entry` when the
+    /// view goes away.
     pub(super) fn view_released(&mut self, entry: u64, block: usize) {
         self.parts.remove(&(entry, block));
         #[cfg(test)]
@@ -313,7 +314,6 @@ impl Find {
         self.parts.keys().copied().collect()
     }
 
-    /// Drops the entry's matches.
     fn forget(&mut self, entry: u64) {
         if let Some(found) = self.found.remove(&entry) {
             self.total -= found.count;
@@ -416,7 +416,8 @@ impl Find {
             + key.ordinal
     }
 
-    /// The first match at `at` (an entry, a place, a byte) or after it.
+    /// Returns the first match at or after `at` (entry, location, and byte
+    /// offset).
     fn first_from(&self, at: (u64, Place, usize)) -> Option<Key> {
         let (entry, place, start) = at;
         for (id, found) in self.found.range(entry..) {
@@ -444,7 +445,7 @@ impl Find {
         self.total.checked_sub(1).and_then(|n| self.nth(n))
     }
 
-    /// The current match after a search again: the same, or the next one.
+    /// Keeps the same match after a new search or selects the next one.
     fn settle_current(&mut self, anchor: Option<(u64, Place, usize)>) {
         let old = self.current;
         self.current = anchor.and_then(|anchor| self.first_from(anchor));
@@ -455,7 +456,7 @@ impl Find {
         }
     }
 
-    /// Where the current match is: its entry, place and first byte.
+    /// Returns the entry, location, and first byte of the current match.
     fn current_at(&self) -> Option<(u64, Place, usize)> {
         let key = self.current?;
         Some((key.entry, key.place, self.range(key)?.start))
@@ -463,9 +464,9 @@ impl Find {
 }
 
 impl TranscriptView {
-    /// Finds `query` (ignoring case) in what the transcript shows, and goes
-    /// to a match: the one it was on while the words grow, else the latest
-    /// one. Empty words end the find.
+    /// Searches the displayed transcript for `query` without regard to case.
+    /// Keeps the current match as the query grows or selects the latest
+    /// match otherwise. An empty query ends the search.
     pub fn find(&mut self, query: &str, cx: &mut Context<Self>) -> FindStatus {
         if query.trim().is_empty() {
             self.clear_find(cx);
@@ -500,8 +501,8 @@ impl TranscriptView {
         self.find_status()
     }
 
-    /// Goes to the next match (`forward`, down the transcript) or the
-    /// previous one, around at the ends.
+    /// Moves to the next match down the transcript if `forward` is set or to
+    /// the previous match otherwise. Wraps at either end.
     pub fn find_next(&mut self, forward: bool, cx: &mut Context<Self>) -> FindStatus {
         let Some(find) = self.find.as_mut() else {
             return FindStatus::default();
@@ -528,7 +529,9 @@ impl TranscriptView {
         self.find_status()
     }
 
-    /// Where the find is.
+    /// Returns the current match index and total count. The status also
+    /// indicates whether Find is preparing text and whether the current
+    /// match requires opening the full output.
     pub fn find_status(&self) -> FindStatus {
         let Some(find) = &self.find else {
             return FindStatus::default();
@@ -541,8 +544,8 @@ impl TranscriptView {
         }
     }
 
-    /// Ends the find: the highlights go. What landing opened for the match
-    /// on show stays open, for the reader is at it.
+    /// Ends the search and clears highlights. Anything opened to reveal the
+    /// current match stays open so the reader can continue there.
     pub fn clear_find(&mut self, cx: &mut Context<Self>) {
         let Some(find) = self.find.take() else {
             return;
@@ -561,8 +564,8 @@ impl TranscriptView {
         find.matched(find.current?)
     }
 
-    /// The entries `changed` changed (new ones too) and `removed` went,
-    /// while a find goes on: it searches them again now, keeping its place.
+    /// Updates an active search for new and modified entries in `changed`
+    /// and discards matches for `removed`. Preserves the current position.
     pub(super) fn find_changed(
         &mut self,
         removed: &[u64],
@@ -600,8 +603,9 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Everything the find covers changed (the view, Markdown on or off, a
-    /// new history): it searches all again, keeping its place.
+    /// Searches the whole transcript again without losing the current
+    /// position after a view change, a switch to or from Markdown, or a new
+    /// history.
     pub(super) fn find_changed_all(&mut self, cx: &mut Context<Self>) {
         let Some(mut find) = self.find.take() else {
             return;
@@ -638,7 +642,8 @@ impl TranscriptView {
             .extend(find.highlighted.iter().map(|(entry, _)| *entry));
     }
 
-    /// Searches the entry `id`: its texts kept, else made now.
+    /// Searches entry `id` using cached text if available. Otherwise
+    /// prepares the text first.
     fn search_entry(&self, find: &mut Find, id: u64, cx: &App) {
         if !self
             .model
@@ -657,8 +662,8 @@ impl TranscriptView {
         find.search_kept(id);
     }
 
-    /// Whether the find covers `entry`: what the view shows of it, in
-    /// Messages also under a count the reader opened.
+    /// Returns whether Find searches `entry` in the current view. Messages
+    /// includes entries under a turn count the reader opened.
     fn finds_in(&self, entry: &Entry) -> bool {
         let filter = self.model.filter();
         let view = if self.seen_quiet.contains(&entry.item.id) {
@@ -669,15 +674,15 @@ impl TranscriptView {
         model::show(filter, view, &entry.item) == Show::Item && !model::is_refresh(&entry.item)
     }
 
-    /// Whether the line drawn for the call `id` says its outcome: a Full
-    /// line does, and a Quiet row of one call doesn't.
+    /// Returns whether the line for call `id` shows the outcome. Full lines
+    /// do and single-call Quiet rows don't.
     fn says_outcome(&self, id: u64) -> bool {
         self.quiet.get(&id).is_none_or(|row| row.merged)
     }
 
-    /// Starts folding the texts of the entries not searched yet off the
-    /// UI thread, when there are many: the find searches once they're
-    /// ready. Returns whether it started.
+    /// Starts folding text off the UI thread if many entries remain
+    /// unsearched. Find searches them once the text is ready. Returns
+    /// whether background folding started.
     fn fold_in_background(&self, find: &mut Find, cx: &mut Context<Self>) -> bool {
         let mut texts: Vec<(u64, Gathered)> = Vec::new();
         let mut bytes = 0;
@@ -714,7 +719,7 @@ impl TranscriptView {
         true
     }
 
-    /// The texts folded off the UI thread are ready: the find searches.
+    /// Runs the search once the background task finishes folding the text.
     fn folded(
         &mut self,
         generation: u64,
@@ -754,7 +759,8 @@ impl TranscriptView {
                 vec![(Place::Text, item.text.clone())]
             }
             Kind::WorkerLine => {
-                // The card's title: the worker's task, as its summary says.
+                // The worker summary supplies the task shown as the card
+                // title.
                 let title = item
                     .worker
                     .as_deref()
@@ -796,7 +802,8 @@ impl TranscriptView {
                     .and_then(|ui| ui.doc.as_ref())
                     .filter(|doc| !doc.blocks.is_empty());
                 let Some(doc) = doc else {
-                    // Not ready to show yet: its source stands for it.
+                    // The source stands in for an entry that isn't ready to
+                    // display.
                     return Gathered::Texts(if item.text.trim().is_empty() {
                         Vec::new()
                     } else {
@@ -825,10 +832,9 @@ impl TranscriptView {
                     .collect()
             }
             Kind::Call => {
-                // What the rows draw of it. A Quiet row says its words on the
-                // line of its first call, and a row of one call draws no Full
-                // line for it, nor its outcome, so it shows why it failed in
-                // its details.
+                // A Quiet row uses the first call's line for the group
+                // summary. A single-call row omits the Full line and its
+                // outcome, so failure details must include the error.
                 let mut texts = Vec::new();
                 if let Some(row) = self.quiet.get(&item.id) {
                     texts.push((Place::Row, row.words.text.clone()));
@@ -847,7 +853,6 @@ impl TranscriptView {
                 }
                 if let Some(code) = super::code_run::code(entry) {
                     texts.push((Place::Code, code.to_string()));
-                    // As Quiet or Full shows them, whichever the row is.
                     let full = !self.quiet.contains_key(&item.id);
                     if let Some(calls) = super::code_run::calls(item)
                         .filter(|calls| super::code_run::calls_show(calls, full))
@@ -875,8 +880,8 @@ impl TranscriptView {
             .is_some_and(|text| found.range.end > shown_prefix(&text) && !row::unfolds(&text))
     }
 
-    /// Whether `found` is past the first lines of its call's text, which
-    /// unfolds in place to show it.
+    /// Returns whether `found` lies past the first lines of call text that
+    /// can expand in place.
     fn hides_in_fold(&self, found: &Match) -> bool {
         self.full_text(found)
             .is_some_and(|text| found.range.end > shown_prefix(&text) && row::unfolds(&text))
@@ -893,8 +898,8 @@ impl TranscriptView {
         }
     }
 
-    /// Opens the whole output (or parameters) at the current match, when
-    /// its row's first lines don't show it.
+    /// Opens the full output or parameters at the current match if the first
+    /// lines in the row hide it.
     pub fn show_match_in_full(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(found) = self.current_match() else {
             return;
@@ -959,14 +964,14 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Scrolls to `found`, by as little as it takes, and has its block's
-    /// view show its line when it draws.
+    /// Scrolls just enough to reveal `found`. The block view shows the line
+    /// when it draws.
     fn go_to(&mut self, found: &Match, cx: &mut Context<Self>) {
         if let Some(find) = self.find.as_mut() {
             find.plain_reveal.set(None);
         }
-        // An older entry not ready to show: it is made ready, and the find
-        // lands once its rows are.
+        // If an older entry needs loading, Find moves to the match once the
+        // rows are ready.
         if self.loaded_from.is_some_and(|from| found.entry < from) {
             self.load_from(found.entry, cx);
         }
@@ -1011,8 +1016,8 @@ impl TranscriptView {
         }
     }
 
-    /// The entry the find waits for is ready: it lands there. Returns
-    /// whether it did.
+    /// Moves to the pending match once its entry is ready. Returns whether
+    /// the move occurred.
     fn land_pending(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(find) = self.find.as_mut() else {
             return false;
@@ -1056,8 +1061,8 @@ impl TranscriptView {
         self.refresh_rows(cx);
     }
 
-    /// What has to open for the reader to see `found`: a folded group of
-    /// calls, a thinking or a call's details, a long code block.
+    /// Lists the folds to open to reveal `found`. These can include a group
+    /// of calls, a thought, call details, or a long code block.
     fn openings_for(&self, found: &Match, cx: &App) -> Vec<Opening> {
         let Some(entry) = self.model.entry(found.entry) else {
             return Vec::new();
@@ -1090,10 +1095,9 @@ impl TranscriptView {
         needs
     }
 
-    /// Whether a long code block of block `block` hides `found`: the block
-    /// shows the first [`CODE_LINES`] lines of each of its code blocks (at
-    /// the top level, or in a list item or a quote), and the match is in
-    /// one, past them.
+    /// Returns whether a long code block in `block` hides `found`. Only the
+    /// first [`CODE_LINES`] lines of each code block are visible at first.
+    /// The limit applies at the top level and inside list items and quotes.
     fn hides_in_code(&self, found: &Match, block: usize, cx: &App) -> bool {
         let Some(doc) = self.ui.get(&found.entry).and_then(|ui| ui.doc.as_ref()) else {
             return false;
@@ -1274,8 +1278,8 @@ impl TranscriptView {
         }
     }
 
-    /// Paints the matches on the block views again in the theme's colors,
-    /// leaving the current one where it is.
+    /// Repaints matches in the block views with the theme's colors without
+    /// moving the current match.
     pub(super) fn recolor_matches(&mut self, cx: &mut App) {
         let Some(find) = &self.find else {
             return;
@@ -1288,10 +1292,10 @@ impl TranscriptView {
         }
     }
 
-    /// Paints the matches of block `block` of the entry `entry` on its
-    /// view, the current one stronger, their text in shades that read on
-    /// them, and shows the current match's line if the find just landed
-    /// there. The view's own text is searched, so the ranges are its own.
+    /// Highlights matches in the view for `block` of `entry`. The search
+    /// uses the view's text so the ranges match its offsets. The current
+    /// match gets a stronger highlight. Text colors adjust for contrast. If
+    /// Find just moved to the current match, the view reveals its line.
     pub(super) fn highlight_block(
         &mut self,
         entry: u64,
@@ -1302,9 +1306,8 @@ impl TranscriptView {
         self.paint_matches(entry, block, view, true, cx);
     }
 
-    /// Paints the matches of block `block` of the entry `entry` on its
-    /// view, and shows the current match's line when `reveal` and the find
-    /// just landed there.
+    /// Highlights the matches in `block` of `entry`. Reveals the current
+    /// line if `reveal` is true and Find just moved there.
     fn paint_matches(
         &mut self,
         entry: u64,
@@ -1348,9 +1351,9 @@ impl TranscriptView {
         });
     }
 
-    /// The matches of `needle` in `view`, the view of block `block` of the
-    /// entry `entry`'s Markdown, and their highlights, the one at `current`
-    /// stronger.
+    /// Returns matches of `needle` and their highlights in the Markdown
+    /// `view` for `block` of `entry`. The match at `current` gets a stronger
+    /// highlight.
     pub(super) fn block_highlights(
         &mut self,
         entry: u64,
@@ -1404,9 +1407,9 @@ impl TranscriptView {
         (ranges, highlights)
     }
 
-    /// The labels of the link definitions of the entry `entry`'s Markdown,
-    /// at the top level or in a quote or a list, as definitions a block can
-    /// be parsed with. A link in any block may refer to any of them.
+    /// Returns link definitions with placeholder destinations for parsing
+    /// Markdown blocks in `entry`. Links in any block can use labels defined
+    /// at the top level, in a quote, or in a list.
     fn definitions(&mut self, entry: u64) -> String {
         let Some(doc) = self.ui.get(&entry).and_then(|ui| ui.doc.as_ref()) else {
             return String::new();
@@ -1445,9 +1448,9 @@ impl TranscriptView {
         labels
     }
 
-    /// The matches in the text of `place` of the entry `entry`, and which
-    /// is the current one, for a row of plain text. A call's parameters
-    /// and output show their first lines: the matches past them aren't.
+    /// Returns the match ranges for `place` in a plain text row of `entry`
+    /// and identifies the current match. For call parameters and output,
+    /// excludes matches beyond the first lines shown.
     pub(super) fn match_ranges(&self, entry: u64, place: Place) -> Vec<(Range<usize>, bool)> {
         let Some(find) = &self.find else {
             return Vec::new();
@@ -1490,8 +1493,8 @@ impl TranscriptView {
             .collect()
     }
 
-    /// `text` as the plain text of `place` in a row, selectable as usual,
-    /// with its matches painted on it. The row draws it in `ink`.
+    /// Draws selectable plain `text` for `place` in `ink` with matches
+    /// highlighted.
     pub(super) fn marked(
         &self,
         id: impl Into<ElementId>,
@@ -1510,10 +1513,9 @@ impl TranscriptView {
         self.found(entry, place, selectable.highlights(highlights))
     }
 
-    /// `text` of `place`, drawn as `plan` breaks it ([`super::wrap`]),
-    /// selectable as usual, with `styles` (its code's colours, a file's
-    /// numbers muted) and its matches painted on it, a match over a style
-    /// where it falls.
+    /// Draws selectable `text` for `place` with the breaks from `plan`
+    /// ([`super::wrap`]). Match highlights take precedence over `styles` for
+    /// syntax colors and muted file line numbers.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn marked_soft(
         &self,
@@ -1563,8 +1565,8 @@ impl TranscriptView {
         }
     }
 
-    /// Where in `place` of the entry `entry` the current match is, when it
-    /// is there.
+    /// Returns the position of the current match if it's in `place` of
+    /// `entry`.
     pub(super) fn current_in(&self, entry: u64, place: Place) -> Option<Range<usize>> {
         self.find
             .as_ref()?
@@ -1573,8 +1575,8 @@ impl TranscriptView {
         self.current_match().map(|found| found.range)
     }
 
-    /// The matches of `place` in `text`, drawn in `ink`, in order, painted
-    /// as [`Self::marked`] paints them, for the lines of a text to share.
+    /// Returns highlights for matches in `text` at `place` in order. Each
+    /// line can share the same highlights in `ink` as [`Self::marked`] uses.
     pub(super) fn marks(
         &self,
         entry: u64,
@@ -1588,10 +1590,9 @@ impl TranscriptView {
         marks
     }
 
-    /// The line `line` of `place`'s text as `fitted` shows it, selectable
-    /// on its own as line `n` of its row's details, with the text's `marks`
-    /// ([`Self::marks`]) in it and `styles` (in `fitted`'s text) painted on
-    /// it.
+    /// Displays `line` from `place` as a separately selectable line `n` in
+    /// the row details. Applies `marks` ([`Self::marks`]) from the original
+    /// text and `styles` from the displayed text in `fitted`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn marked_fitted(
         &self,
@@ -1603,7 +1604,7 @@ impl TranscriptView {
         styles: Vec<(Range<usize>, HighlightStyle)>,
     ) -> AnyElement {
         let inside = |range: &Range<usize>| line.start <= range.start && range.end <= line.end;
-        // (The marks are in order: those of the line are together.)
+        // Sorted marks for a line form a contiguous range.
         let first = marks.partition_point(|(range, _)| range.start < line.start);
         let found: Vec<(Range<usize>, HighlightStyle)> = marks[first..]
             .iter()
@@ -1650,8 +1651,8 @@ impl TranscriptView {
         selectable.into_any_element()
     }
 
-    /// The part `part` of `place`'s text `text`, selectable on its own, with
-    /// the matches inside it painted on it, such as one command of a chain.
+    /// Displays `part` of `text` at `place` as a separate selection with its
+    /// own matches highlighted. One command in a chain is an example.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn marked_part(
         &self,
@@ -1696,8 +1697,8 @@ impl TranscriptView {
         selectable.into_any_element()
     }
 
-    /// `text` with the matches of `place` painted on it (for text that
-    /// isn't selectable, such as a call's line in its button).
+    /// Highlights matches for `place` in nonselectable `text` such as a call
+    /// line in a button.
     pub(super) fn marked_plain(
         &self,
         entry: u64,
@@ -1718,8 +1719,8 @@ impl TranscriptView {
         )
     }
 
-    /// `text` with the matches of `place` painted on it, laid out by its
-    /// ink, for the words of a line of work.
+    /// Highlights matches for `place` in the `text` of a work line. The
+    /// layout uses the text's ink bounds.
     pub(super) fn marked_line(
         &self,
         entry: u64,
@@ -1737,9 +1738,9 @@ impl TranscriptView {
         self.found(entry, place, words.with_highlights(highlights))
     }
 
-    /// The matches of `place` in `text`, drawn in `ink`, painted with the
-    /// current one stronger, their text in a shade of its color that reads
-    /// on their highlight.
+    /// Highlights the matches in `text` for `place` and emphasizes the
+    /// current match. Text uses a shade of `ink` that contrasts with the
+    /// highlight.
     fn highlights(
         &self,
         entry: u64,
@@ -1770,8 +1771,8 @@ impl TranscriptView {
             .collect()
     }
 
-    /// `text`, which shows `place`'s matches, and which scrolls the
-    /// transcript to the current one as the find lands on it.
+    /// Displays `text` with highlights for `place` and scrolls to the
+    /// current match when Find moves to it.
     fn found<T: plain::Lines>(&self, entry: u64, place: Place, text: T) -> AnyElement {
         if let Some(find) = &self.find
             && let Some(key) = find
@@ -1798,27 +1799,28 @@ pub(super) fn match_colors(cx: &App) -> (Hsla, Hsla) {
     (theme.search_match, theme.search_match_active)
 }
 
-/// The contrast matched text needs on its highlight, WCAG's for body text.
+/// The minimum contrast for highlighted text under WCAG's body text
+/// guidelines.
 pub(super) const MATCH_CONTRAST: f32 = 4.5;
 
-/// The colors a text of a row is drawn in, its own and those under it.
+/// The text and background colors for a row.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Ink {
     pub text: Hsla,
-    /// What the row paints under the text, over the transcript, as it
-    /// shows normally and hovered: nothing, a box's fill, which may be
-    /// translucent, or a control's. A control's pressed fill shows only
-    /// while it's pressed, which moves on from the match.
+    /// The normal and hover fills between the text and transcript. The fill
+    /// can be transparent, a box background with optional translucency, or a
+    /// control background. A control's pressed fill appears only during the
+    /// press that moves past the match.
     pub fills: [Hsla; 2],
 }
 
 impl Ink {
-    /// `text` on the transcript.
+    /// Sets `text` directly on the transcript background.
     pub fn new(text: Hsla) -> Self {
         Self::on(text, transparent_black())
     }
 
-    /// `text` on `fill`, such as a bubble or a call's details.
+    /// Sets `text` on `fill` for a message bubble or call details.
     pub fn on(text: Hsla, fill: Hsla) -> Self {
         Self {
             text,
@@ -1826,21 +1828,20 @@ impl Ink {
         }
     }
 
-    /// `text` in a control that paints `fills` under it, normally and
-    /// hovered.
+    /// Sets `text` on a control's normal and hover `fills`.
     pub fn in_control(text: Hsla, fills: [Hsla; 2]) -> Self {
         Self { text, fills }
     }
 
-    /// Its text on `fill`, painted over its own fill, as inline code is in
-    /// a table.
+    /// Layers `fill` over the existing background and keeps the text color,
+    /// as for inline code in a table.
     pub fn over(self, fill: Hsla) -> Self {
         Self::on(self.text, composite(self.fills[0], fill))
     }
 
-    /// What it may be drawn on, opaque: each of its fills over the
-    /// transcript, which is the window's background in a session and the
-    /// sidebar's over it in the workers panel.
+    /// Returns the opaque backgrounds the text can appear on. Each fill
+    /// overlays the window background in a session or the sidebar over that
+    /// background in the workers panel.
     pub(super) fn surfaces(&self, cx: &App) -> [Hsla; 4] {
         let theme = cx.theme();
         let transcripts = [theme.background, theme.background.blend(theme.sidebar)];
@@ -1848,7 +1849,7 @@ impl Ink {
     }
 }
 
-/// `over` painted over `under`, as one color, either of which may be
+/// Composites `over` on `under` into a single color. Either may be
 /// translucent.
 pub(super) fn composite(under: Hsla, over: Hsla) -> Hsla {
     if over.a >= 1. || under.a <= 0. {
@@ -1869,7 +1870,7 @@ pub(super) fn composite(under: Hsla, over: Hsla) -> Hsla {
     .into()
 }
 
-/// How a part of a block of Markdown draws its text, whatever the theme.
+/// The styling of a Markdown span independent of the current theme.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Look {
     pub text: Text,
@@ -1878,10 +1879,10 @@ pub(super) struct Look {
     pub code: Option<Code>,
 }
 
-/// The color of a part's text, unless a table's head sets it.
+/// The text color for a span unless a table header overrides it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Text {
-    /// The block's own.
+    /// The block's text colour.
     #[default]
     Block,
     Quote,
@@ -1900,9 +1901,8 @@ pub(super) enum Code {
     Block,
 }
 
-/// The colors of a block of Markdown's text, as the rows style it
-/// ([`row::text_style`]) and GPUI Kit paints it, for the parts that look
-/// their own way.
+/// Text colors for distinct spans of a Markdown block. Rows set the styles
+/// ([`row::text_style`]) and GPUI Kit paints them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MarkdownInks {
     /// The block's own text, muted in a thinking.
@@ -1922,8 +1922,8 @@ pub(crate) struct MarkdownInks {
 }
 
 impl MarkdownInks {
-    /// The colors of a thinking's Markdown when `thinking`, else of a
-    /// reply's or a message's.
+    /// Returns the Markdown colors for a thought if `thinking` is set or for
+    /// a reply or message otherwise.
     pub fn of(thinking: bool, cx: &App) -> Self {
         let theme = cx.theme();
         let style = row::text_style(cx);
@@ -1975,8 +1975,8 @@ impl MarkdownInks {
     }
 }
 
-/// Adds the link definitions in `node` and inside it to `labels`, each as
-/// a definition of its label alone, which is what a link refers to.
+/// Adds link definitions from `node` and its descendants to `labels`. Each
+/// definition covers just the label referenced by the link.
 fn add_definitions(node: &markdown::mdast::Node, labels: &mut String) {
     if let markdown::mdast::Node::Definition(definition) = node {
         let label = definition.label.as_ref().unwrap_or(&definition.identifier);
@@ -1987,13 +1987,13 @@ fn add_definitions(node: &markdown::mdast::Node, labels: &mut String) {
     }
 }
 
-/// The parts of the blocks of Markdown `rendered` shows, whose source is at
-/// `blocks`, that look their own way (quotes, links, inline code, code
-/// blocks and tables), as ranges of `rendered` that don't overlap, in order.
-/// A part inside another looks as that one does where it doesn't set its
-/// own look, so a link in a quote is a link's color and inline code in a
-/// quote is muted. A link may refer to one of `definitions`, the entry's
-/// link definitions, wherever they are.
+/// Returns the distinct styles in Markdown `rendered` as ordered,
+/// non-overlapping ranges. The source in `blocks` can include quotes, links,
+/// inline code, code blocks, and tables. Links can refer to `definitions`
+/// anywhere in the entry.
+///
+/// Nested spans inherit styles they don't specify. In a quote, a link keeps
+/// its link color while inline code inherits the muted color.
 pub(super) fn markdown_parts(
     rendered: &RenderedText,
     blocks: &[Range<usize>],
@@ -2001,8 +2001,8 @@ pub(super) fn markdown_parts(
 ) -> Vec<(Range<usize>, Look)> {
     use markdown::mdast::Node;
 
-    /// The block a part is found in, which starts at `start` of the
-    /// source of `rendered` and is `len` long.
+    /// The block containing a span. It starts at `start` in the source for
+    /// `rendered` and has length `len`.
     struct Source<'a> {
         rendered: &'a RenderedText,
         start: usize,
@@ -2066,8 +2066,8 @@ pub(super) fn markdown_parts(
         }
     }
 
-    // The source is the whole entry's, which may be long, so only the
-    // view's blocks are parsed, each with the entry's definitions after it.
+    // The source covers the entire entry and may be long. Parse only the
+    // view's blocks and append the entry's link definitions to each.
     let mut nested = Vec::new();
     for block in blocks {
         let Some(text) = rendered.source().get(block.clone()) else {
@@ -2091,7 +2091,8 @@ pub(super) fn markdown_parts(
         };
         add(&root, Look::default(), None, &source, &mut nested);
     }
-    // Each part's text outside the parts inside it, which come after it.
+    // Keep only the text outside nested spans for each part. Inner spans
+    // follow their parents.
     let mut parts = Vec::with_capacity(nested.len());
     let mut add_piece = |range: Range<usize>, look: Look| {
         if range.start < range.end {
@@ -2127,11 +2128,10 @@ pub(super) fn markdown_parts(
     parts
 }
 
-/// The highlights of `ranges`, the matches in a view of Markdown whose
-/// `parts` look their own way, the current one's stronger. Their text takes
-/// a shade of its ink that reads on them, the block's or, in a part with a
-/// look of its own, the part's. A highlight gives its range one color, so
-/// matched code loses its syntax colors.
+/// Highlights matching `ranges` in a Markdown view and emphasizes the
+/// current match. Text uses a shade of the block color or the color of a
+/// styled span in `parts` that contrasts with the highlight. Each match has
+/// a single text color, replacing any syntax colors in matched code.
 pub(super) fn markdown_highlights(
     parts: &[(Range<usize>, Look)],
     ranges: &[Range<usize>],
@@ -2172,16 +2172,18 @@ pub(super) fn markdown_highlights(
     highlights
 }
 
-/// The text of `ink`'s matches on the highlight `highlight`: its color as
-/// it is while it reads there at [`MATCH_CONTRAST`], else darkened (or, on
-/// a dark highlight, lightened) until it does. Plain text is too light on
-/// the current match's highlight in most dark themes, and a warning's amber
-/// on both highlights in light ones. Where no color reads at once on a
-/// control's normal fill and on its hovered one, it reads on the normal one
-/// and as well as any color can on the hovered one.
+/// Returns the text color in `ink` if it meets [`MATCH_CONTRAST`] on
+/// `highlight`. Otherwise darkens the text or lightens it on a dark
+/// highlight until it meets the threshold. In most dark themes plain text is
+/// too light on the current highlight. In light themes amber warning text is
+/// too light on both highlights.
+///
+/// If no color meets the threshold on both the normal and hover fills of a
+/// control, the normal fill takes priority. The chosen color maximizes
+/// contrast on the hover fill subject to that constraint.
 pub(super) fn readable_on(ink: Ink, highlight: Hsla, cx: &App) -> Hsla {
     let theme = cx.theme();
-    // Worked out once for each color, fill, highlight and theme.
+    // Worked out once for each color, fill, highlight, and theme.
     let key = ShadeKey::new([
         ink.text,
         ink.fills[0],
@@ -2204,13 +2206,13 @@ pub(super) fn readable_on(ink: Ink, highlight: Hsla, cx: &App) -> Hsla {
     shade
 }
 
-/// How many shades [`readable_on`] worked out (tests).
+/// Returns the number of shades computed by [`readable_on`] (tests).
 #[cfg(test)]
 pub(super) fn shades_worked() -> usize {
     SHADES_WORKED.with(std::cell::Cell::get)
 }
 
-/// The shades [`readable_on`] worked out, for as long as they're kept.
+/// The cache capacity for shades computed by [`readable_on`].
 const SHADES_KEPT: usize = 256;
 
 thread_local! {
@@ -2223,7 +2225,7 @@ thread_local! {
     static BLOCKS_PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// How many blocks of Markdown were parsed for their parts (tests).
+/// Returns the number of Markdown blocks parsed for styled spans (tests).
 #[cfg(test)]
 pub(super) fn blocks_parsed() -> usize {
     BLOCKS_PARSED.with(std::cell::Cell::get)
@@ -2284,9 +2286,9 @@ mod plain;
 #[path = "find_tests.rs"]
 mod tests;
 
-/// `styles`, less what the `found` matches cover, which they paint
-/// themselves: a style a match falls in keeps its ink on either side of it.
-/// One pass through both in order.
+/// Removes the ranges covered by `found` from `styles` in one ordered pass
+/// over both lists. Matches supply their own color. The original style
+/// remains on either side of each match.
 pub(super) fn around(
     mut styles: Vec<(Range<usize>, HighlightStyle)>,
     found: &[(Range<usize>, HighlightStyle)],

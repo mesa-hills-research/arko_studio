@@ -17,40 +17,40 @@ path = "src/main.rs"
 
 [features]
 default = ["dictation", "code-mode"]
-# Dictation: Arko's speech engine and the kit's microphone, which records through Capta (the
-# sound server's protocol on Linux, WASAPI on Windows, Core Audio on macOS). Without it the record
-# button doesn't show.
+# Dictation uses Arko's speech engine and GPUI Kit's microphone. Capta records through the
+# sound server protocol on Linux, WASAPI on Windows, and Core Audio on macOS. Builds
+# without dictation hide the record button.
 dictation = ["arko/dictation", "gpui-kit/speech"]
-# Code mode: the agents' run_code tool, which runs their JavaScript on Arko's engine (Sandbolt)
-# in a child process, this same program started with the argument `code-runner`. Without it,
-# run_code says the build has no code mode, and sessions can't switch to the modes that offer it.
+# The agents' run_code tool runs JavaScript in Arko's Sandbolt engine. It starts a child
+# process with this executable and the `code-runner` argument. Without this feature,
+# run_code reports that the build lacks code mode. Sessions can't switch to modes that
+# offer it.
 code-mode = ["arko/code-mode"]
 
 [dependencies]
-# GPUI Kit, Mesa Hills Research's fork, published as the `mhr-gpui-kit` crates. It pins the
-# matching mhr-gpui release and re-exports it, so GPUI is `gpui_kit::*` and needs no entry of
-# its own.
+# Mesa Hills Research publishes its GPUI Kit fork as the `mhr-gpui-kit` crates. GPUI Kit
+# pins and re-exports the matching mhr-gpui release through `gpui_kit::*`, so the app
+# needs no separate GPUI dependency.
 gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.5", features = ["fonts", "tree-sitter-languages", "writing"] }
-# Arko's engine, as a library: no terminal crates, the web page's server kept.
+# Use Arko as a library with its web server but without the terminal crates.
 arko = { package = "arko-tui", version = "=0.26.3", default-features = false, features = ["remote"] }
 anyhow = "1.0"
-# arko's Prompter trait is an async trait.
+# Arko's Prompter trait is asynchronous.
 async-trait = "0.1"
-# Find folds case in full (Unicode's case folding table).
+# Find uses full Unicode case folding.
 caseless = "0.2.2"
 chrono = "0.4"
-# Lists an agent's folder for @-mentions as git sees it (.gitignore and the like).
+# List files for @-mentions in the agent's folder using Git's ignore rules.
 ignore = "0.4"
-# The user's time zone and what it calls the time ("MDT", "MST"), which chrono can't name. It
-# finds the zone on Linux, macOS and Windows, and reads the system's time zone database (a bundled
-# copy on Windows).
+# Use jiff for local time zone abbreviations ("MDT", "MST") that chrono can't provide. It
+# detects the zone on Linux, macOS, and Windows. Windows uses a bundled time zone
+# database. Other platforms use the system database.
 jiff = "0.2"
 # Parse fragment boundaries before joining replies in an export.
 markdown = "1"
-# The pixels of images the app draws itself, and the PNG of the window icon on Linux (GPUI's
-# own version, with the PNG codec it already uses).
+# Use GPUI's version and PNG codec for images the app draws and the Linux window icon.
 image = { version = "0.25", default-features = false, features = ["png"] }
-# The web page's QR code, drawn with whole device pixels a module (arko's QR crate).
+# Use Arko's QR library for web links. Each module spans a whole number of device pixels.
 qrcodegen = "1.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -58,35 +58,33 @@ tempfile = "3"
 tokio = { version = "1", features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-# Find matches accents however they're written (NFC).
+# Normalize text to NFC so Find matches equivalent spellings of accented characters.
 unicode-normalization = "0.1.25"
 unicode-segmentation = "1.13.3"
-# The IDs of the background jobs the app asks the engine to stop.
+# Identify background jobs when asking the engine to stop them.
 uuid = "1"
 
 [dev-dependencies]
-# The same GPUI Kit with GPUI's test harness, for tests that click and type
-# into real windows on a fake clock.
+# GPUI's test harness lets tests click and type in real windows with a simulated clock.
 gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.5", features = ["test-support"] }
 arko = { package = "arko-tui", version = "=0.26.3", default-features = false, features = ["remote", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
-# The feed's events as arko gets them from the framework, for tests that
-# drive a feed the way a session does.
+# Send the same framework events through the feed that Arko receives in a session.
 arko_agents = "=0.12.1"
 arko_workflows = "=0.13.0"
-# A session's saved conversation, for tests that reopen its transcript, and the
-# HTTP client sessions use, for the test that its TLS is post-quantum.
+# Reopen saved conversations in transcript tests. Check for post-quantum TLS with the same
+# HTTP client sessions use.
 arko_ai = "=0.5.2"
-# A TLS server for that test, with the provider arko_ai uses.
+# Run the TLS test server with the same provider as arko_ai.
 rustls = { version = "0.23.27", default-features = false, features = ["aws_lc_rs", "std"] }
-# The time zone database built in, so tests of times in a named zone pass on any machine.
+# Bundle the time zone database so tests can use named zones on any machine.
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 
-# The golden-screenshot harness, at the kit's mhr-gpui release. Its goldens are drawn by Mesa's
-# software Vulkan driver, on Linux.
+# Match GPUI Kit's mhr-gpui release. On Linux, Mesa's software Vulkan driver renders the
+# reference screenshots.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui-screenshot = { package = "mhr-gpui-screenshot", version = "=0.2.1" }
-# Linux's text system with the system's fonts, for measuring Settings as it opens.
+# Measure Settings at startup using Linux's text system and installed fonts.
 gpui-wgpu = { package = "mhr-gpui-wgpu", version = "=0.2.1" }
 
 [build-dependencies]
@@ -99,8 +97,8 @@ lto = "thin"
 # shows addresses instead of function names.
 strip = true
 
-# GPUI's layout, text and drawing crates are slow unoptimized. Optimizing them
-# keeps debug builds responsive while the app's own code stays quick to build.
+# Optimize GPUI's layout, text, and drawing crates to keep debug builds responsive without
+# slowing down builds of the app's own code.
 [profile.dev.package]
 mhr-gpui = { opt-level = 3 }
 mhr-sum-tree = { opt-level = 3 }
@@ -108,11 +106,11 @@ resvg = { opt-level = 3 }
 ropey = { opt-level = 3 }
 rustybuzz = { opt-level = 3 }
 taffy = { opt-level = 3 }
-# The speech engine is far too slow to dictate with unoptimized.
+# Dictation is too slow with an unoptimized speech engine.
 telmo = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
-# Unoptimized, the JavaScript engine of run_code runs several times slower, and code that
-# computes reaches its time limit sooner.
+# The unoptimized JavaScript engine runs several times slower, so compute-intensive
+# run_code scripts hit their time limit sooner.
 sandbolt = { opt-level = 3 }
 sandbolt-bigint = { opt-level = 3 }
 sandbolt-bytecode = { opt-level = 3 }

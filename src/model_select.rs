@@ -1,8 +1,8 @@
-//! A model setting: a button naming the chosen model, which opens a
-//! searchable list of the models by the way they're reached, the field's
-//! own first choice ("Last used", "Automatic") at the top. The OpenRouter
-//! group ends in "All OpenRouter models…", which opens OpenRouter's whole
-//! catalog in [`crate::openrouter::browse`] on what was typed.
+//! A model field shows the selected model on a button. It opens a
+//! searchable list grouped by access method. The field's first choice
+//! ("Last used" or "Automatic") appears at the top. The final OpenRouter
+//! row, "All OpenRouter models…", opens the full catalog in
+//! [`crate::openrouter::browse`] with the current search text.
 
 use std::rc::Rc;
 
@@ -16,11 +16,11 @@ use gpui_kit::*;
 
 use crate::backend::{Listed, ModelChoices, SharedBackend};
 
-/// The model the field holds, as `/model` takes it, "" for its first
-/// choice.
+/// The field's model in `/model` syntax. An empty string denotes the
+/// first choice.
 pub type Chosen = Rc<dyn Fn(&App) -> SharedString>;
-/// Sets the field to a model as `/model` takes it, `None` for its first
-/// choice.
+/// A callback that sets the model in `/model` syntax. `None` selects the
+/// first choice.
 pub type Choose = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 
 /// What the OpenRouter group's last row says.
@@ -28,13 +28,13 @@ pub const ALL_OPENROUTER: &str = "All OpenRouter models…";
 
 pub struct ModelSelect {
     id: SharedString,
-    /// The field's name, for screen readers: "Model".
+    /// The field's accessible name ("Model").
     what: SharedString,
-    /// The first choice: "Last used (Opus 5.5)".
+    /// The first choice (for example, "Last used (Opus 5.5)").
     first: SharedString,
     models: Option<ModelChoices>,
-    /// OpenRouter's models known by their details: the models picked
-    /// lately, those arko keeps in memory, and the one picked here.
+    /// Details of recent OpenRouter selections, models Arko keeps in
+    /// memory, and the model selected here.
     known: Vec<Listed>,
     _known: Option<Task<()>>,
     list: Entity<ListState<ModelList>>,
@@ -46,7 +46,7 @@ pub struct ModelSelect {
 }
 
 impl ModelSelect {
-    /// A field found in tests by `id` (its button is `{id}-button`).
+    /// Creates a field with test ID `id` and button ID `{id}-button`.
     pub fn new(
         id: impl Into<SharedString>,
         what: impl Into<SharedString>,
@@ -88,7 +88,7 @@ impl ModelSelect {
         this
     }
 
-    /// Makes the button as wide as its place.
+    /// Expands the button to fill the available width.
     pub fn full_width(mut self) -> Self {
         self.full_width = true;
         self
@@ -140,7 +140,8 @@ impl ModelSelect {
         self.open
     }
 
-    /// The button's text: the chosen model with the way it's reached.
+    /// Returns the button label with the chosen model and how to access
+    /// it.
     pub fn label(&self, cx: &App) -> SharedString {
         let chosen = (self.chosen)(cx);
         if chosen.is_empty() {
@@ -149,7 +150,7 @@ impl ModelSelect {
         label_of(&chosen, self.models.as_ref(), &self.known).into()
     }
 
-    /// Opens the list on the chosen model, or closes it.
+    /// Opens the list at the chosen model or closes it.
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if open == self.open {
             return;
@@ -257,16 +258,16 @@ enum Row {
     Model {
         name: SharedString,
         label: SharedString,
-        /// How it is billed, for a model billed per token: "API, $5/$25".
+        /// The billing label for a model billed per token ("API, $5/$25").
         billing: Option<SharedString>,
-        /// What a screen reader says for it: its name, its way and
-        /// whether it can be used.
+        /// The screen reader label with the model name, access method, and
+        /// availability.
         spoken: SharedString,
-        /// What else it's found by: its alias and the way it's reached.
+        /// Additional search terms for the alias and access method.
         found_by: String,
     },
-    /// OpenRouter's whole catalog, and what its models need that isn't
-    /// there.
+    /// The full OpenRouter catalog and any unmet requirements for its
+    /// models.
     Browse { needs: Option<String> },
 }
 
@@ -277,9 +278,9 @@ struct Section {
     rows: Vec<Row>,
 }
 
-/// The rows: the first choice, then each group of `models`. A chosen
-/// model none of them lists joins the group of its way, else ends the list
-/// as written, so the field still shows it.
+/// Lists the field's first choice followed by each group in `models`.
+/// An unlisted selection goes in the OpenRouter group if it fits there.
+/// Other unlisted selections appear by raw name after the first choice.
 fn sections(
     first: &SharedString,
     models: Option<&ModelChoices>,
@@ -367,16 +368,15 @@ fn sections(
     sections
 }
 
-/// The way a group of models is reached, as a label names it: "Anthropic
-/// API" for "Anthropic API, billed per token".
+/// Extracts the access method from a group label ("Anthropic API" from
+/// "Anthropic API, billed per token").
 fn way(group: &str) -> &str {
     group.split(',').next().unwrap_or(group).trim()
 }
 
-/// What a screen reader hears for the row of the model `label` in the
-/// group `group` of a list of models, billed as `billing` says: "Opus 5.5,
-/// Anthropic API, $4/$20", and "can’t be used yet" after it when the group
-/// isn't `usable`.
+/// Formats a screen reader label from the model `label`, `group`, and
+/// `billing` ("Opus 5.5, Anthropic API, $4/$20"). Appends "can’t be used
+/// yet" if `usable` is false.
 pub(crate) fn spoken_row(label: &str, group: &str, billing: Option<&str>, usable: bool) -> String {
     let way = way(group);
     let label = match billing.and_then(|billing| spoken_billing(way, billing)) {
@@ -390,9 +390,10 @@ pub(crate) fn spoken_row(label: &str, group: &str, billing: Option<&str>, usable
     }
 }
 
-/// What a screen reader hears of a row's `billing` after its `way`: Arko's
-/// label, less the "API" the way already says ("Anthropic API, $4/$20", not
-/// "Anthropic API, API, $4/$20"). `None` when nothing is left.
+/// Formats `billing` for a screen reader after the access method `way`.
+/// Omits a repeated "API" from Arko's label ("Anthropic API, $4/$20"
+/// instead of "Anthropic API, API, $4/$20"). Returns `None` if nothing
+/// remains.
 fn spoken_billing<'a>(way: &str, billing: &'a str) -> Option<&'a str> {
     if !way.ends_with("API") {
         return Some(billing);
@@ -403,9 +404,10 @@ fn spoken_billing<'a>(way: &str, billing: &'a str) -> Option<&'a str> {
     (!rest.is_empty()).then_some(rest)
 }
 
-/// The model `name` as the button names it: "Opus 5.5 · Anthropic API",
-/// "(can't be used yet)" when its group needs something. One no group
-/// lists is OpenRouter's by its slug, else shown as written.
+/// Formats `name` for the button ("Opus 5.5 · Anthropic API"). Appends
+/// "(can’t be used yet)" if the group has unmet requirements. For
+/// unlisted models, recognizes OpenRouter by slug and otherwise shows
+/// `name` as written.
 pub fn label_of(name: &str, models: Option<&ModelChoices>, known: &[Listed]) -> String {
     let group = models.and_then(|models| {
         models
@@ -432,8 +434,8 @@ pub fn label_of(name: &str, models: Option<&ModelChoices>, known: &[Listed]) -> 
     }
 }
 
-/// The name of OpenRouter's model `name`, as `known` has it, else as
-/// arko makes it from the slug.
+/// Returns the OpenRouter display name from `known` or the name Arko
+/// derives from the slug.
 fn openrouter_name(name: &str, known: &[Listed]) -> String {
     known
         .iter()
@@ -442,7 +444,7 @@ fn openrouter_name(name: &str, known: &[Listed]) -> String {
         .unwrap_or_else(|| arko::models::display_name(name))
 }
 
-/// The list's rows, filtered by the search.
+/// Model rows matching the search.
 pub struct ModelList {
     select: WeakEntity<ModelSelect>,
     sections: Vec<Section>,
@@ -694,9 +696,9 @@ mod tests {
         assert_eq!(spoken_billing("OpenAI", "API, $2/$8"), Some("API, $2/$8"));
     }
 
-    /// A row is heard with its name, its way and its billing, the same in
-    /// the message box's list and in Settings, and as unusable while its
-    /// group needs something.
+    /// Announce the model name, access method, and billing the same way
+    /// in the composer and Settings. Flag the model as unavailable if the
+    /// group has unmet requirements.
     #[test]
     fn a_row_is_heard_with_its_way_and_billing() {
         let anthropic = "Anthropic API, billed per token";
@@ -719,9 +721,9 @@ mod tests {
         );
     }
 
-    /// A model from OpenRouter's catalog joins the OpenRouter group, before
-    /// the row that opens the catalog. Any other unlisted model ends the
-    /// list as written.
+    /// Insert an unlisted OpenRouter selection just before the catalog
+    /// button in the OpenRouter group. Other unlisted models appear by
+    /// raw name at the end of the first section.
     #[test]
     fn an_unlisted_choice_still_shows() {
         let models = models();

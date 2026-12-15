@@ -1,13 +1,11 @@
-//! The transcript's place and its scrollbar's thumb while a reply streams
-//! in: below a reader who has scrolled away from the end, and at the end,
-//! where the transcript follows it. The reply is a code block, a table, a
-//! list or a quote, which grow by a line for every few deltas, in the
-//! three views and over a transcript of thousands of rows.
+//! Tracks the transcript and scrollbar as a reply streams in. The reader
+//! either follows the end or scrolls up. In all three views, a code block,
+//! table, list, or quote grows by one line every few deltas after thousands
+//! of earlier rows.
 //!
-//! A reader's place is one row, the question the reply answers, that
-//! nothing streams into, so the only thing that may move it on the screen
-//! is the reader. The tests draw with the app's fonts and estimate the
-//! heights of rows not drawn, as the app does.
+//! The question being answered anchors the reader's position. Nothing
+//! streams into that row, so only the reader should move it. Tests use the
+//! app's fonts and the same height estimates for undrawn rows.
 
 use arko::remote::{Delivery, Feed, Source};
 use gpui_kit::{
@@ -145,8 +143,7 @@ impl Scene {
         }
     }
 
-    /// Draws a frame, after letting through what is waiting: the parses of
-    /// the text that came.
+    /// Draws one frame after pending parses of incoming text have run.
     fn frame(&mut self) {
         self.cx.run_until_parked();
         real::frame(&mut self.cx, self.window);
@@ -159,9 +156,8 @@ impl Scene {
         self.frame();
     }
 
-    /// Lets through what waits and stops before the frame, as the platform
-    /// does between two frames, when the text came in the last one has been
-    /// parsed and its rows counted anew.
+    /// Records the state between frames after parsing the text from the
+    /// previous frame and recounting the rows.
     fn between_frames(&mut self) {
         self.cx.run_until_parked();
         self.record(None);
@@ -244,8 +240,8 @@ impl Scene {
         self.record(None);
     }
 
-    /// How far the last row's bottom is from the screen's when the
-    /// transcript follows the end, which the list's padding makes.
+    /// Returns the gap between the last row and the bottom of the screen
+    /// while following. The gap comes from the list padding.
     fn pinned_gap(&self) -> f32 {
         self.frames[0]
             .end_gap
@@ -261,9 +257,9 @@ impl Scene {
                 .is_some_and(|gap| (gap - self.pinned_gap()).abs() < 1.)
     }
 
-    /// The largest distance, from the frame `from` on, between where the
-    /// reader's row is on the screen and where the reader's wheel put it,
-    /// over the frames that don't follow the end.
+    /// Returns the largest distance between the actual position of the
+    /// reader's row and the position expected from wheel input. Counts
+    /// frames from `from` onward except those that follow the end.
     fn view_jump(&self, from: usize) -> f32 {
         (from..self.frames.len())
             .filter(|&n| !self.frames[n].following)
@@ -271,10 +267,10 @@ impl Scene {
             .fold(0., f32::max)
     }
 
-    /// The largest step of the thumb from the frame `from` on, beyond what
-    /// the turn of the wheel in the step explains (a thumb moves by the
-    /// share of its track that the turn is of the scroll range), and the
-    /// frame it was in.
+    /// Returns the largest thumb movement beyond what wheel input explains
+    /// from frame `from` onward and the frame where it occurred. Expected
+    /// travel as a fraction of the track equals the wheel movement as a
+    /// fraction of the scroll range.
     fn thumb_jump(&self, from: usize) -> (f32, usize) {
         let mut worst = (0f32, from);
         for n in from.max(1)..self.frames.len() {
@@ -321,8 +317,8 @@ enum Block {
     Quote,
 }
 
-/// The reply's text in the deltas a model sends it in: a paragraph first,
-/// then the block, a line to two deltas, and a closing paragraph.
+/// Splits a model reply into deltas. The reply has an opening paragraph, a
+/// block with two deltas per line, and a closing paragraph.
 fn reply(block: Block, lines: usize) -> Vec<String> {
     let mut deltas = vec![
         "Here is the change.\n\n".to_string(),
@@ -374,11 +370,10 @@ impl Dice {
     }
 }
 
-/// The reply streams in, the reader scrolls up from the end, and then
-/// steps of every kind follow in a seeded order: deltas, frames, the
-/// moments between frames, and turns of the wheel in both directions, some
-/// of them arriving before the frame. Returns the scene and the frame the
-/// reader scrolled away at.
+/// Streams the reply and scrolls up from the end. A seed orders subsequent
+/// deltas, frames, time between frames, and wheel input in both directions.
+/// Some wheel events arrive before the frame. Returns the starting index for
+/// frames after the reader scrolled up.
 fn read_while_streaming(scene: &mut Scene, block: Block, seed: u64) -> usize {
     let deltas = reply(block, 60);
     let mut dice = Dice(seed * 104_729 + 17);
@@ -399,8 +394,7 @@ fn read_while_streaming(scene: &mut Scene, block: Block, seed: u64) -> usize {
                 next += 1;
             }
             5..=6 => {
-                // The delta reaches the transcript in the next frame, which
-                // follows the next step.
+                // The next frame delivers this delta after the next step.
                 say(&scene.feed, "main", &deltas[next]);
                 next += 1;
             }
@@ -500,7 +494,8 @@ fn scrolling_back_to_the_end_follows_the_stream_again() {
         scene.wheel(700., true);
         assert!(!scene.frames.last().unwrap().following);
         assert!(scene.frames.last().unwrap().scrolled_up);
-        // The reader scrolls down a turn a delta, to the end and on.
+        // The reader scrolls down one wheel step per delta until reaching
+        // the end.
         let from = scene.frames.len();
         let mut turns = 0;
         while !scene.frames.last().unwrap().following && turns < 100 {
@@ -528,7 +523,6 @@ fn scrolling_back_to_the_end_follows_the_stream_again() {
             );
         }
         assert!(scene.view_jump(from) < 1., "{block:?}");
-        // And from there it follows.
         for delta in &deltas[next..next + 20] {
             scene.delta(delta);
             let frame = scene.frames.last().unwrap();
@@ -691,9 +685,9 @@ impl Scene {
     }
 }
 
-/// At the end, a table that streams in a few characters at a time grows a
-/// whole row at a time and never moves down the screen, also where its
-/// cells wrap and its columns widen as rows come.
+/// Checks that a table streaming a few characters at a time grows one row at
+/// a time without moving down while following. This holds when cells wrap
+/// and new rows widen the columns.
 #[test]
 fn at_the_end_a_streaming_table_never_moves_down() {
     for width in [WIDTH, 560.] {

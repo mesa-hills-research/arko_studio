@@ -1,15 +1,15 @@
-//! The main window's options, where it opens, and the one close check.
+//! Main window options, placement, and the shared check before closing.
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use crate::prefs::{self, WindowPlacement};
 
-/// The icon the window manager shows for a window on X11, the 128 px size
-/// of the installed icon. GPUI takes one image and the window manager
-/// scales it. Wayland has no window icon in GPUI, so a compositor takes it
-/// from the desktop entry that `app_id` names. Windows reads it from the
-/// executable (`build.rs`) and macOS from the app bundle.
+/// Returns the installed 128 px icon for X11. GPUI accepts one image and
+/// the window manager scales it. GPUI doesn't set a window icon on
+/// Wayland, so the compositor uses the desktop entry identified by
+/// `app_id`. Windows reads the icon from the executable (`build.rs`) and
+/// macOS from the app bundle.
 #[cfg(target_os = "linux")]
 fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
     use std::sync::{Arc, OnceLock};
@@ -31,23 +31,24 @@ const FIRST_SIZE: (f32, f32) = (1100., 720.);
 /// How far a new window sits from the last one, so both stay visible.
 const CASCADE: f32 = 28.;
 
-/// The main window: a transparent title bar that the app draws itself, with
-/// the macOS traffic lights at (9, 9) and the drag left to the app, as GPUI
-/// Kit's `TitleBar` expects.
+/// Returns options for the main window. The app draws a transparent title
+/// bar and handles dragging as GPUI Kit's `TitleBar` expects. The macOS
+/// traffic lights sit at (9, 9).
 pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            // Hidden in the window, shown by the taskbar, the Window menu and
-            // window switchers.
+            // The taskbar, Window menu, and window switchers show this title.
+            // The window itself hides it.
             title: Some(crate::APP_NAME.into()),
             ..TitleBar::title_bar_options()
         }),
         window_bounds: Some(initial_bounds(cx)),
         // 500 px or less keeps Windows 11 snap layouts working.
         window_min_size: Some(size(px(400.), px(300.))),
-        // Linux: the app draws its own frame on every compositor, as on macOS
-        // and Windows. `TitleBar::window_options()` leaves this unset, which
-        // gives KDE, Sway and X11 a system title bar above the app's own.
+        // The app draws its own frame on every Linux compositor as well as
+        // on macOS and Windows. `TitleBar::window_options()` leaves this
+        // unset, so KDE, Sway, and X11 would show a system title bar above
+        // the app's.
         window_decorations: Some(WindowDecorations::Client),
         // Matches packaging/linux/<APP_ID>.desktop, for the icon and window grouping.
         app_id: Some(crate::APP_ID.into()),
@@ -59,8 +60,9 @@ pub fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
-/// Where a window opens: where the last one was, a step down and right when
-/// another window is open, or centred the first time.
+/// Returns the initial window bounds. Centers the first window and
+/// otherwise uses the last placement. Offsets it down and to the right
+/// when another window is open.
 fn initial_bounds(cx: &App) -> WindowBounds {
     let Some(placement) = prefs::get(cx).window else {
         return WindowBounds::centered(size(px(FIRST_SIZE.0), px(FIRST_SIZE.1)), cx);
@@ -91,7 +93,7 @@ fn initial_bounds(cx: &App) -> WindowBounds {
     }
 }
 
-/// Remembers where `window` is, for the next window to open there.
+/// Saves the position and size of `window` for the next window.
 pub fn remember_placement(window: &Window, cx: &mut App) {
     let (bounds, maximized) = match window.window_bounds() {
         WindowBounds::Windowed(bounds) => (bounds, false),
@@ -109,12 +111,13 @@ pub fn remember_placement(window: &Window, cx: &mut App) {
     prefs::update(cx, |prefs| prefs.window = Some(placement));
 }
 
-/// The one close check. The macOS and Windows close buttons, Alt+F4, the
-/// Linux compositor and title bar, Close window and Quit all end here.
+/// Checks whether a window can close. The macOS and Windows close
+/// buttons, Alt+F4, the Linux compositor and title bar, Close window, and
+/// Quit all use this check.
 ///
-/// Closing the last window quits the app on Windows and Linux, so its
-/// sessions close first (asking about the work still running), and the app
-/// quits once they did. On macOS the app and its sessions run on.
+/// Closing the last window on Windows or Linux quits the app. Studio asks
+/// about work still in progress and closes the sessions before quitting.
+/// On macOS the app and sessions keep running.
 pub fn can_close(window: &mut Window, cx: &mut App) -> bool {
     let last = cx.windows().len() <= 1;
     if last && !cfg!(target_os = "macos") && crate::quit::any_running(cx) {
@@ -124,8 +127,8 @@ pub fn can_close(window: &mut Window, cx: &mut App) -> bool {
     true
 }
 
-/// Closes `window` if `can_close` agrees. `window.remove_window()` on its own
-/// skips the check.
+/// Closes `window` if `can_close` returns true. Calling
+/// `window.remove_window()` directly bypasses the check.
 pub fn close_window(window: &mut Window, cx: &mut App) {
     if can_close(window, cx) {
         window.remove_window();
@@ -139,8 +142,9 @@ pub fn close_window(window: &mut Window, cx: &mut App) {
 pub fn quit(cx: &mut App) {
     // Deferred, so the window that sent Quit is free to answer too.
     cx.defer(|cx| {
-        // The sessions close first, asking about their work in one window:
-        // with none left open (macOS runs on without one), a new one.
+        // Close sessions first. Ask about work in progress in one window.
+        // On macOS the app can run without a window, so open one if
+        // needed.
         if crate::quit::any_running(cx)
             && let Some(window) = cx
                 .active_window()

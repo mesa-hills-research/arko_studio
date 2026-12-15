@@ -1,5 +1,6 @@
-//! Changing a conversation: what editing a message or regenerating the
-//! reply removes, and the dialog that asks first, with Branch instead.
+//! Editing a message or regenerating a reply can remove later messages.
+//! The confirmation dialog describes what will be removed and offers
+//! Branch instead.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,7 +31,7 @@ pub enum Choice {
     Branch,
 }
 
-/// The dialog's title.
+/// Returns the dialog title.
 pub fn title(change: Change) -> &'static str {
     match change {
         Change::Edit => "Edit this message?",
@@ -38,8 +39,9 @@ pub fn title(change: Change) -> &'static str {
     }
 }
 
-/// What the change removes (`after`: the messages after the message), and
-/// in an agent's session, that files stay as the agent left them.
+/// Describes what the change removes. `after` counts subsequent messages.
+/// In agent sessions, the description also explains that files stay as
+/// the agent left them.
 pub fn description(change: Change, after: usize, agent: bool) -> String {
     let mut text = match (change, after) {
         (Change::Edit, 0) => "It is sent again as you changed it.".to_string(),
@@ -64,9 +66,10 @@ pub fn description(change: Change, after: usize, agent: bool) -> String {
 /// What hears the user's choice.
 type Answer = Rc<dyn Fn(Choice, &mut Window, &mut App)>;
 
-/// Asks before `change` removes the `after` messages after the message:
-/// [Cancel] [Branch instead] [Edit]. "Don't ask again" counts only when the
-/// change is chosen. `answer` hears the choice (nothing on Cancel).
+/// Asks before `change` removes the next `after` messages. The dialog
+/// offers Cancel, Branch instead, and either Edit or Regenerate. Only
+/// choosing the change applies "Don't ask again". Calls `answer` with
+/// the choice unless the user cancels.
 pub fn confirm(
     change: Change,
     after: usize,
@@ -90,7 +93,7 @@ pub fn confirm(
         alert
             .title(title(change))
             .description(description.clone())
-            // Enter does what the primary button does, as in the app's other
+            // Enter activates the primary button as in the app's other
             // dialogs.
             .on_ok(move |_, window, cx| {
                 if remembered_on_enter.get() {

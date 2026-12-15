@@ -1,4 +1,4 @@
-//! How each row of the transcript draws.
+//! Renders individual transcript rows.
 
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
@@ -42,48 +42,44 @@ use super::{AgentFilter, CODE_LINES, TranscriptEvent, TranscriptView};
 /// How often a label shimmers, in frames a second.
 pub(crate) const SHIMMER_FPS: f32 = 12.;
 
-/// The reading column's widest.
+/// Maximum width of the reading column in rem.
 const COLUMN: f32 = 46.;
-/// The width, in rem, a user's message may take even when that is more than
-/// half the column, the width of a comfortable line.
+/// Width in rem allowed for a user message even if it exceeds half the
+/// column. This keeps a line comfortable to read in a narrow window.
 const USER_BUBBLE_WIDTH: f32 = 17.5;
-/// The tag of the user's answers to the agent's questions, typed or given
-/// in the answer panel.
+/// Label for answers typed by the user or given in the answer panel.
 const ANSWER_TAG: &str = "Answer";
-/// The space, in rem, between a card of questions and the bubble of the
-/// answers given in the answer panel under it.
+/// Gap in rem between a question card and the answer bubble below it.
 const ANSWERS_GAP: f32 = 0.5;
-/// The least room, in rem, between a reply's other actions and Regenerate.
+/// Minimum gap in rem between Regenerate and the other reply actions.
 const REGENERATE_GAP: f32 = 2.;
-/// What the Regenerate buttons' tooltips say.
 const REGENERATE_HINT: &str = "Send your last message again";
-/// What a message that only kept the prompt cache warm reads, and what a
-/// screen reader says of it.
+/// The text displayed and announced by screen readers for a message sent
+/// only to keep the prompt cache warm.
 pub(super) const CACHE_REFRESHED: &str = "Cache refreshed";
-/// The room, in rem, a line keeps at its right for Regenerate laid over it.
+/// Width in rem reserved for Regenerate at the right edge of the line.
 const REGENERATE_ROOM: f32 = 1.75;
-/// Lines of a call's output shown before its door ("… 12 more lines").
+/// The number of output lines before the expand button ("… 12 more lines").
 pub(super) const OUTPUT_LINES: usize = 40;
-/// The most bytes of a call's code or a file's lines coloured as their row
-/// draws. Longer ones are coloured off the window's thread.
+/// Maximum bytes of code or file text to highlight during drawing. Longer
+/// texts use a background thread.
 const COLOURED_NOW: usize = 8 * 1024;
-/// How many long texts' colours are kept, those drawn last.
+/// Number of recently drawn long texts to keep highlighted.
 const COLOURED_KEPT: usize = 4;
 
-/// Colours of a text, by the bytes they're of.
+/// Highlight styles by byte range.
 type Styles = Vec<(std::ops::Range<usize>, HighlightStyle)>;
 
 /// How a call's text is coloured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Colouring {
-    /// A code run's code.
     Code,
-    /// A file's lines, numbered so many columns wide, in a language.
+    /// File lines with a line number width in columns and a language.
     Lines(usize, &'static str),
 }
 
 impl Colouring {
-    /// The colours of `text`, kept for its next frames.
+    /// Computes highlighting for `text` and caches it for later frames.
     fn work(self, text: &str, theme: &Arc<HighlightTheme>) -> Styles {
         match self {
             Colouring::Code => code_run::styles(&Arc::from(text), theme),
@@ -93,7 +89,7 @@ impl Colouring {
         }
     }
 
-    /// The colours of `text`, worked out afresh, for [`Coloured`] to keep.
+    /// Computes fresh highlighting for `text` to store in [`Coloured`].
     fn work_once(self, text: &str, theme: &Arc<HighlightTheme>) -> Styles {
         match self {
             Colouring::Code => code_run::styles_once(text, code_run::LANGUAGE, theme),
@@ -105,66 +101,65 @@ impl Colouring {
 }
 
 impl Coloured {
-    /// The colours, once they've come.
+    /// Returns the styles once highlighting finishes.
     #[cfg(test)]
     pub(super) fn styles(&self) -> Option<&[(std::ops::Range<usize>, HighlightStyle)]> {
         self.styles.as_deref().map(Vec::as_slice)
     }
 }
 
-/// A call's long text's colours, worked out off the window's thread for the
-/// text and the theme they're of.
+/// Syntax colours for long call text. A background thread computes them for
+/// the given text and theme.
 pub(super) struct Coloured {
     text: SharedString,
     colouring: Colouring,
     theme: Arc<HighlightTheme>,
-    /// The render that last drew them.
+    /// Last render that used these colours.
     used: Cell<usize>,
-    /// None until they come.
+    /// `None` while highlighting is in progress.
     styles: Option<Arc<Styles>>,
     _task: Task<()>,
 }
 
-/// The most lines a call's text unfolds to in place. A longer one opens in
-/// a window of its own, which lays out only the lines in sight.
+/// The maximum number of lines to expand in place. Longer text opens in a
+/// separate window that lays out only the visible lines.
 pub(super) const UNFOLD_LINES: usize = 2_500;
-/// The line at the end of a text unfolded in place, which folds it, as
-/// Arko says it.
+/// Arko's label for the control at the end of expanded text that collapses
+/// it again.
 const FOLD: &str = "↑ show the first lines only";
-/// How far a door stands in, in rem, so its words start where the card's
-/// text does: the card's padding less the button's.
+/// The inset in rem that aligns the button label with the card text. It
+/// equals the card padding minus the button padding.
 const DOOR_INSET: f32 = 0.5;
 /// Rows of an edit's diff shown before it scrolls inside.
 const DIFF_ROWS: usize = 24;
-/// The space between the commands of a chain in a command's strip, which
-/// its timeline runs through.
+/// The gap between commands in a chain. The timeline runs through this gap
+/// in the command strip.
 pub(super) const CHAIN_GAP: f32 = 6.;
-/// How strong a command's timeline is, as an opacity of the muted text. Its
-/// line is 2 px wide, as the `$`'s stem is, so it's lighter than the text to
-/// keep it thin.
+/// The timeline opacity relative to the muted text. Its 2 px line matches
+/// the width of the `$` stem but uses a lighter colour to look thinner.
 const TIMELINE_ALPHA: f32 = 0.35;
-/// How far a `$` reaches above and below the middle of its line, as parts
-/// of the code font's size (JetBrains Mono's sits a little high), and how
-/// far the timeline stays from it.
+/// The distances above and below the centre of the line reached by `$` as
+/// fractions of the code font size. JetBrains Mono places it slightly high.
+/// The timeline leaves a gap on each side.
 const DOLLAR_ABOVE: f32 = 0.58;
 const DOLLAR_BELOW: f32 = 0.5;
 const TIMELINE_GAP: f32 = 3.;
-/// The width of a line of work's markers' column, in rem. ▸, ▾ or the
-/// spinner stands centred in it.
+/// Width in rem of the marker column. It centres ▸, ▾, or the spinner.
 const MARKER: f32 = 0.625;
 /// The space between a line's marker and its words, and between its
 /// parts, in rem.
 const GAP: f32 = 0.375;
-/// Where a line's words start, past its marker, in rem, and where what an
-/// open line holds starts.
+/// The offset in rem after the marker where both the line's text and the
+/// expanded content start.
 pub(super) const WORDS: f32 = 1.;
-/// The space from a line's words to what follows them, and between those
-/// parts, measured from their ink, in rem: about a space of the code font.
+/// The gap in rem between the words and the parts that follow and between
+/// those parts. Measured from the ink, it's about one space in the code
+/// font.
 const AFTER: f32 = 0.5;
 /// A line of work's height, in rem, and a thought's line height.
 pub(super) const LINE: f32 = 1.25;
-/// Where an open line's rail stands, in rem, under its marker's centre,
-/// and how wide it is, in pixels.
+/// The rail position in rem below the centre of an open row's marker and the
+/// width of the rail in pixels.
 const RAIL_AT: f32 = 0.25;
 const RAIL_WIDTH: f32 = 2.;
 /// A thought's text size, and "Working…"'s, in rem.
@@ -200,14 +195,14 @@ impl Marker {
     }
 }
 
-/// A line of work, `marker` in the markers' column, then whose it is,
-/// `who`, then its `words`, cut to fit, then `after`, and at its right
-/// `right`.
+/// Builds a work line with `marker` in the marker column. The author `who`
+/// precedes `words`. The line truncates the words to fit, then adds `after`
+/// and the right-aligned `right`.
 ///
-/// The line's parts are laid out by their ink, text from its capitals to
-/// its baseline and from its first glyph's ink to its last's, and centred
-/// on the line, so the words' capitals, the markers and the marks between
-/// line up, and the words start at the words' column.
+/// Each part is centred on the line using its ink bounds. Text spans from
+/// the capitals to the baseline and from the first glyph's ink to the last.
+/// This aligns the capitals, markers, and intervening marks and starts the
+/// text at the words column.
 fn work_line(
     marker: AnyElement,
     who: Option<AnyElement>,
@@ -249,9 +244,9 @@ fn trimmed(text: impl Into<SharedString>) -> StyledText {
     StyledText::new(text).text_box_trim()
 }
 
-/// Text that starts its ink where its box starts, so that it lines up with
-/// the words of a line laid out by its ink, while it keeps the height and
-/// the baseline of an untrimmed line.
+/// Text with its leftmost ink at the start of its box. It aligns with work
+/// lines positioned by ink while preserving the height and baseline of an
+/// untrimmed line.
 #[derive(IntoElement)]
 struct InkStart(SharedString);
 
@@ -285,8 +280,8 @@ impl RenderOnce for InkStart {
     }
 }
 
-/// A marker beside the first line of text it inherits the style of, as tall
-/// as that line and centred on its capitals rather than on the line's box.
+/// A marker that inherits the style and height of the first line of text
+/// beside it. It centres on the capitals rather than the line box.
 #[derive(IntoElement)]
 struct OnCaps(AnyElement);
 
@@ -352,8 +347,8 @@ fn on_rail(held: AnyElement, theme: &Theme) -> Div {
         .child(held)
 }
 
-/// Whose the call `id` is, a worker's ID on the secondary fill, which
-/// reaches as far from the ID's ink on every side.
+/// Identifies the worker that made call `id`. The secondary fill extends
+/// equally far past the ink of the worker ID on all sides.
 fn who(id: u64, agent: &str, theme: &Theme) -> AnyElement {
     div()
         .id(("call-who", id))
@@ -381,15 +376,16 @@ fn who_chars(item: &Item, names: bool) -> usize {
     }
 }
 
-/// The room, in pixels, that a line's words and what follows them have in
-/// a list `width` wide, on a rail (`inner`) or not.
+/// Returns the pixels available for words and trailing content in a list of
+/// the given `width`. `inner` accounts for placement on a rail.
 pub(super) fn room(width: f32, inner: bool, rem: f32) -> f32 {
     let column = width.min(COLUMN * rem) - 2. * rem;
     column - if inner { 2. * WORDS } else { WORDS } * rem
 }
 
-/// The reading column in a list `width` wide, inside its side padding, and
-/// on a rail (`inner`) past the open row's marker.
+/// Returns the reading column width after subtracting side padding from the
+/// available `width`. A row on a rail (`inner`) also leaves room for the
+/// open row's marker.
 pub(super) fn column_width(width: f32, inner: bool, rem: f32) -> f32 {
     width.min(COLUMN * rem) - 2. * rem - if inner { WORDS * rem } else { 0. }
 }
@@ -399,14 +395,14 @@ fn details_width(width: f32, inner: bool, rem: f32) -> f32 {
     column_width(width, inner, rem) - WORDS * rem
 }
 
-/// The width of a code run's code in details `width` wide, inside its
-/// card's border and padding, beside the copy button.
+/// Returns the script width inside a details area of width `width` after
+/// allowing for the card border, padding, and copy button.
 fn code_width(width: f32, rem: f32) -> f32 {
     width - 2. - 1.5 * rem - 0.5 * rem - 1.25 * rem
 }
 
-/// The width of the text in a call's card (its output, what it notes) in
-/// details `width` wide, inside the card's border and padding.
+/// Returns the width available for output or notes after subtracting the
+/// card border and padding from `width`.
 fn card_width(width: f32, rem: f32) -> f32 {
     width - 2. - 1.5 * rem
 }
@@ -423,22 +419,23 @@ fn output_width(column: f32, rem: f32) -> f32 {
     column - 0.75 * rem - 2.
 }
 
-/// The widest that what follows a line's words may be in `room` pixels.
-/// The words give way first, down to about 8 characters.
+/// Returns the maximum width of trailing content in `room` pixels. The words
+/// shrink first to about 8 characters.
 pub(super) fn after_room(room: f32, m: &Metrics) -> f32 {
     (room - 8. * m.mono.advance() - 2. * GAP * m.rem).max(0.)
 }
 
-/// The first line of a thought with words in it, without Markdown's bold
-/// marks, and whether lines with words follow it.
+/// Returns the first nonblank line of a thought without Markdown bold
+/// markers and whether more nonblank lines follow.
 pub(super) fn first_line(text: &str) -> (String, bool) {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = lines.next().unwrap_or_default().replace("**", "");
     (first, lines.next().is_some())
 }
 
-/// Where a command's timeline stops above a `$` and starts again below it,
-/// down from the top of its line, for a line `line` tall in a font `size`.
+/// Returns the distances from the line top where the timeline stops above
+/// `$` and resumes below it. `line` is the line height and `size` is the
+/// font size.
 pub(super) fn timeline_gaps(line: f32, size: f32) -> (f32, f32) {
     (
         (line / 2. - size * DOLLAR_ABOVE - TIMELINE_GAP).max(0.),
@@ -446,10 +443,9 @@ pub(super) fn timeline_gaps(line: f32, size: f32) -> (f32, f32) {
     )
 }
 
-/// The ranges of the numbers before the lines of `text`, `numbers`
-/// characters each, as a call's content shows a file's lines ("100  text",
-/// "-100  text"). A line without them (a note between a diff's parts) has
-/// none.
+/// Returns the ranges of line numbers in `text`. Each gutter uses `numbers`
+/// characters ("100  text", "-100  text"). Unnumbered lines such as a note
+/// between diff sections have no range.
 pub(super) fn numbered_gutters(text: &str, numbers: usize) -> Vec<std::ops::Range<usize>> {
     if numbers == 0 {
         return Vec::new();
@@ -472,8 +468,8 @@ pub(super) fn numbered_gutters(text: &str, numbers: usize) -> Vec<std::ops::Rang
     gutters
 }
 
-/// The diff an edit or a write made, from the call's parameters, numbered
-/// from the line the edit's result names ("Edited a.rs at lines 40-42").
+/// Builds a diff from the parameters of an edit or write. Numbering starts
+/// at the line named in the edit result ("Edited a.rs at lines 40-42").
 pub(crate) fn edit_diff(item: &Item) -> Option<Diff> {
     let tool = item.tool.as_deref()?;
     let parameters: serde_json::Value = serde_json::from_str(item.parameters.as_deref()?).ok()?;
@@ -532,10 +528,9 @@ fn from_line(diff: Diff, by: usize) -> Diff {
     Diff::parse(&unified)
 }
 
-/// A call's line as its row says it: the first line of its words, without
-/// what its content holds. A message's line names whom it went to, and an
-/// MCP call's names the tool, since opening them shows the message and the
-/// arguments.
+/// Returns the first line of a call description without repeating the
+/// content. A message names the recipient and an MCP call names the tool.
+/// Expanding them reveals the message or arguments.
 pub(super) fn call_line(item: &Item) -> String {
     let line = item.text.lines().next().unwrap_or_default();
     let tool = item.tool.as_deref().unwrap_or_default();
@@ -549,10 +544,9 @@ pub(super) fn call_line(item: &Item) -> String {
     cut.unwrap_or(line).to_string()
 }
 
-/// The commands of a shell command, one for each part a chain joins with
-/// `&&`, `||`, `;` or a new line, as ranges of `command` without their
-/// spaces. A pipeline stays one command. Quotes, `$( )`, a line that ends in
-/// `\` and a heredoc's body stay inside the command they belong to.
+/// Splits `command` into trimmed ranges at `&&`, `||`, `;`, and newlines. A
+/// pipeline remains one command. Quoted text, `$( )`, lines ending in `\`,
+/// and heredoc bodies stay within their commands.
 pub(super) fn chain(command: &str) -> Vec<std::ops::Range<usize>> {
     let bytes = command.as_bytes();
     let mut parts = Vec::new();
@@ -597,7 +591,8 @@ pub(super) fn chain(command: &str) -> Vec<std::ops::Range<usize>> {
             b'(' => depth += 1,
             b')' => depth -= 1,
             b'<' if next == Some(b'<') && bytes.get(at + 2) != Some(&b'<') => {
-                // A heredoc's word, after <<, <<- and its quotes.
+                // Read the delimiter after `<<` or `<<-` and strip its
+                // quotes.
                 let mut end = at + 2;
                 if bytes.get(end) == Some(&b'-') {
                     end += 1;
@@ -656,13 +651,13 @@ pub(super) fn chain(command: &str) -> Vec<std::ops::Range<usize>> {
     parts
 }
 
-/// What a call's details show of what it was given.
+/// The input shown in a call's details.
 pub(super) enum Given {
-    /// What its line cut (a command's whole text, a long query), muted, as
-    /// Full's detail says it.
+    /// The text omitted from the Full line, such as a complete command or a
+    /// long query. Details show it in muted text.
     Detail(Arc<str>),
-    /// From a session saved before calls said what their lines cut, its
-    /// parameters under a caption, or an old edit's patch.
+    /// Parameters under a caption or an old edit's patch for sessions saved
+    /// before calls recorded what the line omitted.
     Parameters(Arc<str>),
 }
 
@@ -674,11 +669,11 @@ impl Given {
     }
 }
 
-/// What a call's details show of what it was given: none where its line
-/// says it all or its diff does.
+/// Returns the input to show in the details or `None` if the call line or
+/// diff already covers it.
 pub(super) fn shown_given(item: &Item) -> Option<Given> {
     if let Some(patch) = apply_diff_patch(item) {
-        // An edit from a session saved before edit_file: its patch.
+        // Sessions saved before `edit_file` used patches for edits.
         return Some(Given::Parameters(patch.into()));
     }
     if item.act.is_some() {
@@ -693,9 +688,9 @@ pub(super) fn shown_given(item: &Item) -> Option<Given> {
     shown_parameters(item).map(Given::Parameters)
 }
 
-/// The parameters an old session's call shows: none where its line says
-/// them all or its diff does, else its parameters (or, from before the feed
-/// kept them, the line's long part: a multi-line command, a worker's task).
+/// Returns an older call's parameters unless the line or diff already shows
+/// them. For sessions saved before the feed kept parameters, uses the long
+/// part of the line instead (a multiline command or worker task).
 fn shown_parameters(item: &Item) -> Option<Arc<str>> {
     let line = item.text.trim();
     if parameters_shown_by_line(item) {
@@ -709,12 +704,13 @@ fn shown_parameters(item: &Item) -> Option<Arc<str>> {
     }
 }
 
-/// What a call's details show came back: its content (the lines it read
-/// or wrote, its output, its message, its result), or from a session
-/// without one, its tool's result. An edit's diff stands for its content.
-/// A failure has none where the line shown says its words whole
-/// (`says_outcome`), as a Full line does at a width that keeps its outcome
-/// whole. A Quiet row says only that the call failed, so it shows why.
+/// Returns the content for a call's details. This can be lines read or
+/// written, command output, a message, or a result. Older sessions without
+/// content use the tool result. A successful edit shows its diff instead.
+///
+/// A Full line with room for the complete error (`says_outcome`) doesn't
+/// repeat it in the details. A Quiet row indicates only that the call
+/// failed, so the details include the reason.
 pub(super) fn shown_output(entry: &super::model::Entry, says_outcome: bool) -> Option<Arc<str>> {
     let item = &entry.item;
     if shows_diff(entry) && item.status == Some(CallStatus::Ok) {
@@ -734,9 +730,8 @@ pub(super) fn shown_output(entry: &super::model::Entry, says_outcome: bool) -> O
     }
 }
 
-/// How a call's content draws: the characters of the numbers before a
-/// file's lines (none for other text), and whether it's muted (a tool's
-/// result, a failure).
+/// Returns the width in characters of the line number gutter (zero for other
+/// text) and whether to mute the content, as for a tool result or failure.
 pub(super) fn output_look(entry: &super::model::Entry) -> (usize, bool) {
     use arko::remote::content;
     let Some(result) = &entry.result else {
@@ -757,8 +752,8 @@ pub(super) fn output_look(entry: &super::model::Entry) -> (usize, bool) {
     (numbers, kind == ContentKind::Muted)
 }
 
-/// A call's content whole, from its `result`, with a file's lines and a
-/// diff's numbered in a gutter ("100  text", "-100  text").
+/// Returns the full content of `result`. File lines and diffs have a line
+/// number gutter ("100  text" or "-100  text").
 fn content_text(result: &Item) -> Arc<str> {
     use arko::remote::content::{self, Line, Mark};
     let Some(kind) = result
@@ -789,8 +784,9 @@ fn content_text(result: &Item) -> Arc<str> {
     lines.join("\n").into()
 }
 
-/// Whether a call's details show a diff: an edit's, or a write's from a
-/// session that has no content for it (one has its lines).
+/// Returns whether to show a diff for an edit or write. Edits show a diff.
+/// Writes show one only for sessions without saved content. Otherwise the
+/// details show the lines written.
 pub(super) fn shows_diff(entry: &super::model::Entry) -> bool {
     let item = &entry.item;
     item.parameters.is_some()
@@ -806,15 +802,15 @@ pub(super) fn shown_diff(entry: &super::model::Entry) -> Option<Diff> {
     shows_diff(entry).then(|| edit_diff(&entry.item)).flatten()
 }
 
-/// Whether a command's details show it whole, in their strip, so a line
-/// that cut its words needn't show them again.
+/// Returns whether the command strip shows the full command. If so, the
+/// details don't need to repeat words cut from the line.
 pub(super) fn strip_says_it(item: &Item) -> bool {
     item.tool.as_deref() == Some("shell") && matches!(shown_given(item), Some(Given::Detail(_)))
 }
 
-/// Whether a call opens to anything: what its line cut, its content, its
-/// diff. One that has none of them doesn't open. A line that doesn't say
-/// its outcome whole (`says_outcome`) opens to a failure's words.
+/// Returns whether a call has details to open. These can include text
+/// omitted from the line, the call's content, or a diff. A failure also opens
+/// to its error if the line didn't show the full outcome (`says_outcome`).
 pub(super) fn opens(entry: &super::model::Entry, says_outcome: bool) -> bool {
     shown_given(&entry.item).is_some()
         || shown_output(entry, says_outcome).is_some()
@@ -832,22 +828,22 @@ fn apply_diff_patch(item: &Item) -> Option<String> {
     Some(parameters.get("diff")?.as_str()?.to_string())
 }
 
-/// The longest line a preview shows, in characters: a minified file or a
-/// one-line JSON shows its start.
+/// The character limit for a preview line. Only the start of a minified file
+/// or single-line JSON appears.
 pub(super) const PREVIEW_LINE_CHARS: usize = 500;
 
-/// The preview of `text`, which is its first [`OUTPUT_LINES`] lines, and
-/// whether it leaves any out. A line over [`PREVIEW_LINE_CHARS`] ends it
-/// cut with "…", so what it leaves out all comes after what it shows. A
-/// text of one line more shows whole, since a door never stands for one
-/// line.
+/// Returns the first [`OUTPUT_LINES`] lines of `text` and whether any text
+/// was omitted. If only one more line remains, the preview includes it
+/// instead of adding an expand button. A line longer than
+/// [`PREVIEW_LINE_CHARS`] ends the preview at the cut with "…". All omitted
+/// text follows the visible prefix.
 pub(super) fn preview(text: &str) -> (String, bool) {
     let (shown, whole) = previewed(text);
     (shown, whole.is_some())
 }
 
-/// [`preview`], with how many lines it shows whole where it leaves some
-/// out.
+/// Returns the [`preview`] and the number of complete lines shown if any
+/// text was omitted.
 fn previewed(text: &str) -> (String, Option<usize>) {
     let mut shown = String::new();
     let mut lines = text.lines().enumerate().peekable();
@@ -868,23 +864,23 @@ fn previewed(text: &str) -> (String, Option<usize>) {
     (shown, None)
 }
 
-/// What the door to a call's whole `text` says when its preview leaves
-/// some out, the lines it doesn't show whole, as Arko says it ("… 12 more
-/// lines").
+/// Returns Arko's label for expanding the preview of `text` ("… 12 more
+/// lines"). The count includes any partly visible line.
 fn more_lines(text: &str) -> Option<String> {
     let whole = previewed(text).1?;
     let total = text.lines().count();
     Some(arko::remote::content::more_lines(Some(total - whole)))
 }
 
-/// Whether a call's `text` unfolds in place, as one of [`UNFOLD_LINES`]
-/// lines or fewer does.
+/// Returns whether `text` has at most [`UNFOLD_LINES`] lines and can expand
+/// in place.
 pub(super) fn unfolds(text: &str) -> bool {
     text.lines().nth(UNFOLD_LINES).is_none()
 }
 
-/// Whether a call's line already says all its parameters do: a one-line
-/// command, a file read or listed, an edit (whose diff shows instead).
+/// Returns whether the call line already covers the parameters. Examples
+/// include a one-line command, a file read or listing, and an edit
+/// represented by its diff.
 fn parameters_shown_by_line(item: &Item) -> bool {
     match item.tool.as_deref() {
         Some("shell") => item.detail.is_none(),
@@ -928,9 +924,9 @@ pub(super) fn render(
     this.drawing_row.set(ix);
     let content = this.row(row, &view, cx);
     let run_texts = this.drawn_runs.take();
-    // The pointer over any row of an entry with hover actions shows them,
-    // the gap above a row included, so crossing from one row to the next
-    // or onto the actions keeps them.
+    // Hovering over any row of an entry or the gap above it reveals the
+    // actions. This keeps them visible as the pointer crosses rows or moves
+    // onto the actions.
     let hover = match row.key {
         RowKey::User(_) | RowKey::Actions(_) => true,
         RowKey::Block { id, .. } => this
@@ -959,13 +955,13 @@ pub(super) fn render(
             .border_color(theme.ring)
             .rounded(theme.radius)
     });
-    // To assistive technology, a list item it can move through: the one
-    // the keyboard is on is the one in focus.
+    // Assistive technology can navigate the rows as list items. The keyboard
+    // cursor identifies the focused item.
     let announced = this.row_announced(row.key);
     let label = this.row_label(row.key);
     let expanded = this.row_expanded(row);
-    // The reading column: centred and at most ~46 rem wide, with the side
-    // padding inside it, so narrow windows read edge to edge.
+    // The centred reading column is at most about 46 rem wide including side
+    // padding. In narrow windows it spans the full width.
     let element = div()
         .id(element_id(row.key))
         .test_support()
@@ -1029,10 +1025,10 @@ pub(super) fn gap_rems(gap: Gap) -> f32 {
     }
 }
 
-/// What the row at `ix` of `view`'s list will measure at `width`, the
-/// space above it included, before the list draws it ([`super::height`]).
-/// It depends only on the row and the width, so that the list can scale a
-/// height it measured at another width by it.
+/// Estimates the height of row `ix` in `view` before drawing, including the
+/// space above it ([`super::height`]). The estimate depends only on the row
+/// and `width`, so the list can use it to scale a measurement from a
+/// different width.
 pub(super) fn estimate(
     view: &Entity<TranscriptView>,
     ix: usize,
@@ -1059,8 +1055,8 @@ fn thumbnails_height(count: usize, width: f32, rem: f32) -> f32 {
 }
 
 impl TranscriptView {
-    /// The height `row` will have at the list's `width`, in pixels, as its
-    /// layout below draws it.
+    /// Estimates the height in pixels of `row` at the list's `width` using
+    /// the layout below.
     pub(super) fn row_height(
         &self,
         row: super::model::Row,
@@ -1118,8 +1114,8 @@ impl TranscriptView {
         content + rem + border + 0.25 * rem + 1.25 * rem
     }
 
-    /// The height of a call's row, its line and what shows under it, in
-    /// a list `width` wide, on a rail (`inner`) or not.
+    /// Estimates the height of a call line and the content below it at the
+    /// list's `width`. `inner` indicates a row on a rail.
     fn call_height(&self, id: u64, width: f32, inner: bool, m: &Metrics, cx: &App) -> f32 {
         let rem = m.rem;
         let Some(ui) = self.ui.get(&id) else {
@@ -1146,8 +1142,8 @@ impl TranscriptView {
         height
     }
 
-    /// The height of a Quiet row, its line and what shows under it, in a
-    /// list `width` wide, in `column`.
+    /// Estimates the height of a Quiet line and the content below it in
+    /// `column` at the list's `width`.
     fn group_height(&self, first: u64, width: f32, column: f32, m: &Metrics, cx: &App) -> f32 {
         let rem = m.rem;
         let mut height = LINE * rem;
@@ -1288,8 +1284,9 @@ impl TranscriptView {
         0.25 * rem + parts.iter().sum::<f32>() + 0.25 * rem * parts.len().saturating_sub(1) as f32
     }
 
-    /// The height of what a code run's calls did ([`Self::run_calls`]), in
-    /// `width`: a line each, but a failed call's whole.
+    /// Estimates the height of code run results at `width`
+    /// ([`Self::run_calls`]). Each call takes one line unless it needs
+    /// wrapping. Failed calls always show in full.
     fn run_calls_height(
         &self,
         id: u64,
@@ -1363,10 +1360,10 @@ impl TranscriptView {
         m.body_at(0.875).text_lines(lines, width) * m.line_sm
     }
 
-    /// The height of a card of the agent's questions, as [`Self::questions`]
-    /// lays it out: its line, then, in a box once one has settled, each
-    /// settled question's text and what became of it, and under the box the
-    /// bubble of the answers given in the answer panel.
+    /// Estimates the question card height for [`Self::questions`]. The
+    /// heading comes first. Once a question settles, a box shows each
+    /// settled question and its outcome. A bubble below the box contains
+    /// answers from the answer panel.
     fn question_height(&self, id: u64, column: f32, m: &Metrics) -> f32 {
         let rem = m.rem;
         let Some(questions) = self.item(id).and_then(|item| item.questions.as_ref()) else {
@@ -1406,7 +1403,7 @@ impl TranscriptView {
             }
         }
         if !answers.is_empty() {
-            // The gap above the bubble, its padding, and its tag.
+            // Include the gap above the bubble, padding, and tag.
             let inside = bubble_width(column, rem) - 1.5 * rem;
             height += ANSWERS_GAP * rem + rem + m.line_xs;
             for (number, answer) in answers {
@@ -1487,8 +1484,8 @@ impl TranscriptView {
     }
 }
 
-/// One number for a block's row: its entry, its document's generation, its
-/// index and whether it shows as its source.
+/// Combines a block row's entry, document generation, index, and source view
+/// flag into one number.
 fn block_number(id: u64, generation: u32, block: usize, source: bool) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -1496,8 +1493,8 @@ fn block_number(id: u64, generation: u32, block: usize, source: bool) -> u64 {
     hasher.finish()
 }
 
-/// The id of a row's element: stable while the row keeps its key. Made
-/// with each frame, so it is made of numbers, not formatted.
+/// Returns a stable element ID for each row key. Numeric IDs avoid
+/// formatting on every frame.
 pub(super) fn element_id(key: RowKey) -> ElementId {
     let (name, id): (&'static str, u64) = match key {
         RowKey::Separator(id) => ("separator", id),
@@ -1524,10 +1521,10 @@ pub(super) fn element_id(key: RowKey) -> ElementId {
     (name, id).into()
 }
 
-/// The running indicator, turning unless the system asks for less motion. It
-/// is the kit's spinner, which turns evenly in each frame the display shows
-/// and turns as it paints, so the transcript isn't drawn again for each step,
-/// however many turn.
+/// Builds GPUI Kit's running indicator. The spinner turns evenly on every
+/// displayed frame unless the system requests reduced motion. Rotation
+/// happens during paint so even many spinners don't force the transcript to
+/// redraw on each step.
 fn spinner(id: impl Into<ElementId>, cx: &App) -> AnyElement {
     if cx.reduce_motion() {
         return Icon::new(IconName::Loader).xsmall().into_any_element();
@@ -1549,8 +1546,8 @@ pub(crate) fn duration(ms: i64) -> String {
     }
 }
 
-/// How long a background job has run, in a few words, as Arko says it:
-/// `40 s`, `4 min`, `2 h 5 min`.
+/// Formats elapsed time for a background job as Arko does (`40 s`, `4 min`,
+/// `2 h 5 min`).
 pub(super) fn job_time(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     match seconds {
@@ -1561,9 +1558,9 @@ pub(super) fn job_time(ms: i64) -> String {
     }
 }
 
-/// What a call's row says of the background job the call made: the call
-/// moved there, it started a command there (`terminal_start`), or it
-/// started a monitor (`monitor_start`).
+/// The status shown for a call's background job. A call can move to the
+/// background, start a command there (`terminal_start`), or start a monitor
+/// (`monitor_start`).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum JobLine {
     /// The job runs, since `since` (Unix milliseconds). The row offers to
@@ -1578,9 +1575,9 @@ pub(super) enum JobLine {
     },
     /// The call moved to the background, and how its job does isn't known.
     Moved,
-    /// How the job did, as Arko words it ("Finished in the background · 4
-    /// min", "Stopped", "Ended after 30 min · 4 alerts"), with the failure
-    /// mark when it failed.
+    /// Arko's description of the outcome ("Finished in the background · 4
+    /// min", "Stopped", "Ended after 30 min · 4 alerts"). Failed jobs also
+    /// show a failure mark.
     Outcome { text: String, failed: bool },
 }
 
@@ -1607,11 +1604,11 @@ impl TranscriptView {
                 since: summary.started_at,
             });
         }
-        // Arko's words for a moved call: "in the background · job 4d2c1a9b"
-        // until its job ends, then how it ended. A monitor's call says
-        // "monitoring · 3 alerts" while it runs, then how it ended, which
-        // tells it when the transcript doesn't have the monitor's summary
-        // (the summaries of jobs that ended long ago are let go).
+        // A call moved to the background shows "in the background · job
+        // 4d2c1a9b" until the job ends. A running monitor shows "monitoring
+        // · 3 alerts". Arko then replaces each message with the outcome. The
+        // monitor's line still gives the outcome after the transcript drops
+        // old job summaries.
         let outcome = item.outcome.as_deref()?;
         if outcome.starts_with("in the background") {
             return Some(JobLine::Moved);
@@ -1654,9 +1651,9 @@ impl TranscriptView {
     }
 }
 
-/// How a monitor that ended did, as Arko words it on its call's line, and
-/// whether it failed: "Ended after 30 min · 4 alerts", "Stopped · 2
-/// alerts", "Command exited (exit 1)".
+/// Returns the outcome and failure status of a finished monitor from Arko's
+/// call line ("Ended after 30 min · 4 alerts", "Stopped · 2 alerts",
+/// "Command exited (exit 1)").
 pub(super) fn monitor_ended(job: &JobSummary) -> (String, bool) {
     let alerts = match job.alerts.unwrap_or(0) {
         0 => String::new(),
@@ -1683,9 +1680,9 @@ pub(super) fn monitor_ended(job: &JobSummary) -> (String, bool) {
     }
 }
 
-/// What a running monitor's row says: "Monitoring · 3 alerts · ends in 22
-/// min", `left` milliseconds before it ends. Its minutes round as Arko's
-/// `/jobs` rounds them.
+/// Formats the status of a running monitor with `left` milliseconds
+/// remaining ("Monitoring · 3 alerts · ends in 22 min"). Minutes round as in
+/// Arko's `/jobs`.
 pub(super) fn monitoring(alerts: u32, left: Option<i64>) -> String {
     let mut parts = vec!["Monitoring".to_string()];
     if alerts > 0 {
@@ -1700,9 +1697,9 @@ pub(super) fn monitoring(alerts: u32, left: Option<i64>) -> String {
     parts.join(" · ")
 }
 
-/// How long until a running monitor's "ends in" changes, `left`
-/// milliseconds before it ends, or `None` once it says less than a minute
-/// (its end comes from the feed).
+/// Returns the delay until the monitor's "ends in" text changes given `left`
+/// milliseconds remaining. Returns `None` once it shows less than a minute.
+/// The feed reports when the monitor ends.
 pub(super) fn monitoring_changes_in(left: i64) -> Option<Duration> {
     if left < 60_000 {
         return None;
@@ -1723,9 +1720,10 @@ pub(super) fn capitalized(text: &str) -> String {
     }
 }
 
-/// The line over a message in the transcript `filter`: who sent a message
-/// an agent got ("From the lead", "From r1"), and in the main transcript
-/// whose a worker's message to the user is ("r3 to you").
+/// Returns the label above a message for transcript `filter`. Incoming
+/// messages identify the sender ("From the lead", "From r1"). The main
+/// transcript labels worker messages to the user with the worker ID ("r3 to
+/// you").
 pub(super) fn message_label(filter: &AgentFilter, item: &Item) -> Option<String> {
     if item.kind != Kind::Message {
         return None;
@@ -1747,8 +1745,8 @@ fn user_tags(item: &Item) -> Vec<String> {
         Some(Delivery::Note) if item.pending => tags.push("Pending".into()),
         Some(Delivery::Answer) => tags.push(ANSWER_TAG.into()),
         Some(Delivery::Queued) => tags.push("Queued".into()),
-        // A turn, a read note, a command, a refresh, and a delivery a later
-        // arko adds.
+        // Other deliveries include turns, read notes, commands, refreshes,
+        // and any future additions to Arko.
         _ => {}
     }
     if item.source == Some(Source::Web) {
@@ -1757,7 +1755,7 @@ fn user_tags(item: &Item) -> Vec<String> {
     tags
 }
 
-/// The lines of a fenced or indented code block's code, from its source.
+/// Returns the code lines from a fenced or indented block's source.
 pub(crate) fn code_lines(source: &str) -> usize {
     let fence = |line: &str| {
         let line = line.trim();
@@ -1795,9 +1793,9 @@ fn local_images_only(uri: &SharedUri) -> ImageSource {
     }
 }
 
-/// How the rows' Markdown looks: the theme's text style, with code blocks on
-/// the editor surface and a hairline, as in GPUI Kit's own Markdown, and tables
-/// that scroll sideways inside their row rather than squeeze their columns.
+/// Uses the theme's text style for Markdown rows. As in GPUI Kit's Markdown,
+/// code blocks use the editor background with a hairline border. Tables
+/// scroll horizontally inside the row instead of squeezing their columns.
 pub(super) fn text_style(cx: &App) -> TextViewStyle {
     let theme = cx.theme();
     let radius = theme.semantic_tokens().radius.md;
@@ -1830,8 +1828,8 @@ pub(super) fn text_style(cx: &App) -> TextViewStyle {
         .with_dark(theme.is_dark())
 }
 
-/// The lines of the longest fenced code block in `source`, which may be a
-/// list or a quote that holds code blocks.
+/// Counts lines in the longest fenced code block in `source`, including
+/// blocks inside a list or quote.
 pub(crate) fn longest_code(source: &str) -> usize {
     // A line without its indentation and quote markers.
     let bare = |line: &str| {
@@ -1953,8 +1951,8 @@ impl TranscriptView {
             .and_then(|ui| ui.text.clone())
             .unwrap_or_else(|| item.text.clone().into());
         let muted = theme.muted_foreground;
-        // As the bubble draws it: a note the agent hasn't read is an
-        // outline in muted text.
+        // An unread note uses an outlined bubble and muted text until the
+        // agent reads it.
         let ink = if item.pending {
             Ink::new(muted)
         } else {
@@ -1964,11 +1962,11 @@ impl TranscriptView {
         // Edit and Branch, for a message the conversation still has.
         let changes = self.is_editable(id).then(|| {
             let busy = self.busy_reason();
-            // The latest message: Alt+↑ in the empty composer edits it too.
+            // Alt+↑ in an empty composer also edits the latest message.
             let last = self.model.last_message() == Some(id);
             (busy, last, view.downgrade(), view.downgrade())
         });
-        // Edit, Branch and Copy show on hover, in a row under the bubble at
+        // Edit, Branch, and Copy show on hover, in a row under the bubble at
         // its right edge.
         let actions = HoverActions {
             id: ("user-actions", id).into(),
@@ -2041,8 +2039,8 @@ impl TranscriptView {
                     .into_any_element()
             }),
         };
-        // Its actions keep their room under it, shown or not, so showing
-        // them moves nothing.
+        // Reserve space below the message for actions even when hidden to
+        // avoid a layout shift.
         let bubble = bubble(item.pending, theme)
             .id(("user-message", id))
             .test_support()
@@ -2050,8 +2048,8 @@ impl TranscriptView {
                 this.child(div().text_xs().text_color(muted).child(tags.join(" · ")))
             })
             .children(self.thumbnails(item, view, cx))
-            // As wide as its words on one line, up to the bubble's widest,
-            // where it wraps.
+            // The bubble fits the text on one line until it reaches its
+            // maximum width, then wraps.
             .child(self.marked(("user-text", id), id, Place::Text, text, ink, cx));
         at_right(bubble, Some(actions.into_any_element())).into_any_element()
     }
@@ -2095,8 +2093,8 @@ impl TranscriptView {
                     .child(from)
             });
         let body = if source {
-            // As text: the block's Markdown source, in the code font when
-            // the reader asked for the source, as typed when Markdown is off.
+            // Source view uses the code font for raw Markdown. With Markdown
+            // disabled the text appears as typed.
             let text = row
                 .range
                 .clone()
@@ -2122,9 +2120,9 @@ impl TranscriptView {
                 ))
                 .into_any_element()
         } else {
-            // The longest code block of the row, at the top level or inside
-            // a list item or a quote: the cap and the header apply to every
-            // code block the row draws.
+            // The longest code block may be at the top level or inside a
+            // list item or quote. The limit and header apply to every code
+            // block in the row.
             let lines = row.code_lines;
             let uncapped = ui.uncapped.contains(&block);
             let Some(row_view) = row.view.as_ref() else {
@@ -2184,8 +2182,8 @@ impl TranscriptView {
                             .test_support()
                             .relative()
                             .child(toggle)
-                            // (Where it is, which a follower's view keeps no
-                            // higher than the top edge as it opens.)
+                            // While following, the control stays at or below
+                            // the top edge as the block opens.
                             .child(
                                 canvas(
                                     move |bounds, _, _| {
@@ -2203,10 +2201,11 @@ impl TranscriptView {
                 .into_any_element()
         };
         if thinking {
-            // An open thought, muted and italic in the words' column, with
-            // the spinner beside its first block while it streams. A click
-            // on it closes it once no second click follows, so a
-            // double-click selects a word and a drag selects its words.
+            // Expanded thoughts use muted italics in the text column and
+            // show a spinner beside the first block while streaming. A
+            // single click closes the thought after the double-click
+            // interval. A double-click selects a word and a drag selects
+            // text.
             let live = block == 0
                 && self
                     .model
@@ -2254,8 +2253,8 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// The hover actions under a reply: they always take their space, so
-    /// showing them moves nothing.
+    /// Builds hover actions below the reply. Their space stays reserved so
+    /// showing them doesn't shift the layout.
     fn actions(&self, id: u64, view: &Entity<Self>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let source = self.shows_source(id);
@@ -2343,8 +2342,8 @@ impl TranscriptView {
         spinner(("running", id), cx)
     }
 
-    /// What stands in a line's markers' column, ▸, ▾, the spinner or
-    /// nothing, centred, in the line's font.
+    /// Centres ▸, ▾, the spinner, or an empty space in the marker column
+    /// using the line's font.
     fn marker(&self, id: impl Into<ElementId>, marker: Marker, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let glyph = match marker {
@@ -2367,11 +2366,11 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// What the live line at the end says: what the call `id` does while
-    /// it runs (Messages counts it, and elsewhere rows came after its row),
-    /// else "Working…". A long call that hasn't stood may wait to join the
-    /// Quiet row before it, showing nowhere yet, so outside Messages the
-    /// line says only that the agent works, as it did before the call came.
+    /// Describes the running call `id` in the last line when Messages counts
+    /// it or other rows follow it. Otherwise the line shows "Working…".
+    /// Outside Messages, a long call that hasn't stood alone yet may still
+    /// join the preceding Quiet row. Until it appears, the line keeps
+    /// showing "Working…".
     pub(super) fn working_words(&self, id: u64) -> String {
         let says = |item: &Item| {
             self.settings.view == crate::prefs::TranscriptView::Messages
@@ -2415,14 +2414,14 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// Whether thinking shows open unless the reader chose.
+    /// Returns whether thoughts open by default unless the reader chooses
+    /// otherwise.
     pub(super) fn thinking_open_by_default(&self) -> bool {
         self.settings.expand_thinking && self.settings.view == crate::prefs::TranscriptView::Full
     }
 
-    /// Whether the thought `id` opens, on a rail (`inner`) or not, because
-    /// its first line leaves something out, the lines after it or what its
-    /// width cuts.
+    /// Returns whether thought `id` can expand because the first line is
+    /// truncated or more lines follow. `inner` indicates a row on a rail.
     pub(super) fn thought_opens(&self, id: u64, inner: bool) -> bool {
         let Some(item) = self.item(id) else {
             return false;
@@ -2492,10 +2491,9 @@ impl TranscriptView {
         width
     }
 
-    /// Whether the thought `id` ends on its first line and the line holds
-    /// it, in the list's column as it is now (`false` before the column's
-    /// width and the fonts are known). `text_system` lays the line out if it
-    /// wasn't yet.
+    /// Returns whether thought `id` fits entirely on its first line at the
+    /// current column width. Returns `false` until the width and fonts are
+    /// known. `text_system` lays out the line if needed.
     pub(super) fn thought_fits(
         &self,
         id: u64,
@@ -2519,10 +2517,10 @@ impl TranscriptView {
         self.thought_width(id, &first, text_system, px(m.rem), cx) <= room
     }
 
-    /// A thought's line, its first line muted and italic in the words'
-    /// column, with no label or marker, cut to fit. A click or Enter opens
-    /// it whole where it leaves something out. While it streams, the
-    /// spinner turns in the markers' column.
+    /// Draws the first line of a thought in muted italics in the words
+    /// column. The line has no label or marker and is truncated to fit. A
+    /// click or Enter expands it if any text is hidden. While the thought
+    /// streams, a spinner turns in the marker column.
     fn thinking(&self, id: u64, inner: bool, view: &Entity<Self>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let Ok(ix) = self.model.position(id) else {
@@ -2566,26 +2564,26 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// The room, in pixels, that a line's words and what follows them have
-    /// in the reading column past the markers' column, and past the rail's
-    /// on a rail (`inner`). `None` before the list is laid out.
+    /// Returns the pixel width for text and trailing elements after the
+    /// marker column and any inner rail (`inner`), along with the metrics.
+    /// Returns `None` before layout.
     fn line_room(&self, inner: bool) -> Option<(f32, &Metrics)> {
         let m = self.metrics.as_ref()?;
         let width = self.list_width.get();
         (width > 0.).then(|| (room(width, inner, m.rem), m))
     }
 
-    /// The widest that what follows a line's words may be where they show
-    /// now, on a rail (`inner`) or not, in pixels. The words give way first,
-    /// down to about 8 characters, and only then what follows them.
+    /// Returns the maximum width in pixels for trailing elements on the line
+    /// or inner rail (`inner`). Shorten the text to about eight characters
+    /// before shortening these elements.
     fn widest_after(&self, inner: bool) -> Option<Pixels> {
         self.line_room(inner)
             .map(|(room, m)| px(after_room(room, m)))
     }
 
-    /// What a call's Full line says after its words, how it went. That is ✓
-    /// or ✗ and its outcome, or its job's state, or while it runs its time
-    /// and the spinner. Its parts, and how many characters they take.
+    /// Returns the elements after the call text in Full and their character
+    /// count. They show ✓ or ✗ with the outcome, the job state, or elapsed
+    /// time and a spinner while the call runs.
     fn call_after(
         &self,
         item: &Item,
@@ -2700,8 +2698,8 @@ impl TranscriptView {
         label.chars().count() as f32 * m.body.advance_at(0.75 * m.rem) + 1.25 * m.rem
     }
 
-    /// Whether a call's Full line cuts its words in `room` pixels. One that
-    /// does opens to them whole.
+    /// Returns whether the Full line truncates a call's words in `room`
+    /// pixels. If so, the call can expand to show them in full.
     pub(super) fn call_cut(&self, item: &Item, room: f32, m: &Metrics) -> bool {
         let job = self.job_line(item);
         let advance = m.mono.advance();
@@ -2712,15 +2710,16 @@ impl TranscriptView {
         words + after.min(after_room(room, m)) + actions + 2. * GAP * m.rem > room
     }
 
-    /// Whether a call's Full line cuts its outcome in `room` pixels, where
-    /// the words before it have given way as far as they do.
+    /// Returns whether a Full call line truncates the outcome in `room`
+    /// pixels after shortening the preceding words as far as possible.
     pub(super) fn outcome_cut(&self, item: &Item, room: f32, m: &Metrics) -> bool {
         let job = self.job_line(item);
         self.call_after_chars(item, job.as_ref()) as f32 * m.mono.advance() > after_room(room, m)
     }
 
-    /// Whether the call `id`'s line opens, on a rail (`inner`) or not,
-    /// because it holds something or cuts its words.
+    /// Returns whether call `id` has details to show or words cut from its
+    /// line. Either makes the call expandable. `inner` indicates a row on a
+    /// rail.
     pub(super) fn call_opens(&self, id: u64, inner: bool) -> bool {
         self.model.entry(id).is_some_and(|entry| {
             let (cut, says) = self.line_room(inner).map_or((false, true), |(room, m)| {
@@ -2733,8 +2732,8 @@ impl TranscriptView {
         })
     }
 
-    /// Whether the Quiet row `first` opens, because it holds something or
-    /// its line cuts its words.
+    /// Returns whether Quiet row `first` can expand to show details or text
+    /// omitted from its line.
     pub(super) fn group_opens(&self, first: u64) -> bool {
         self.quiet.get(&first).is_some_and(|row| {
             row.opens
@@ -2744,11 +2743,13 @@ impl TranscriptView {
         })
     }
 
-    /// A call's line as Full writes it, its marker, whose it is (a
-    /// worker's, in the main transcript), its words and how it went, with
-    /// what it offers while it or its job runs. Open, what it holds shows
-    /// under it, on a rail, or on an open row's rail (`inner`) at the
-    /// line's words, where its line is muted.
+    /// Draws a Full call line with its marker, words, and outcome. The main
+    /// transcript identifies the worker for a worker call. Actions are
+    /// available while the call or its job runs.
+    ///
+    /// Expanded details appear on a rail below the line. Inside an open row
+    /// (`inner`), the line is muted and details share the outer rail at the
+    /// start of the words.
     fn call(&self, id: u64, inner: bool, view: &Entity<Self>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let Some(entry) = self.model.entry(id) else {
@@ -2886,12 +2887,13 @@ impl TranscriptView {
         }
     }
 
-    /// A call's details. One that ended shows a card: what its line cut
-    /// (a command as a strip at its top, any other detail muted in its
-    /// body), then its content, and an edit its diff. One from an old
-    /// session shows its parameters and its result under captions. Where
-    /// the line cut its words and nothing else says them, `whole` says them
-    /// first, muted.
+    /// Builds the details card for a finished call. It shows text omitted
+    /// from the line before the call content or edit diff. A command gets a
+    /// strip at the top. Other details appear in muted text in the body.
+    ///
+    /// Older sessions show parameters and results under captions. If nothing
+    /// else shows the truncated words, `whole` supplies them first in muted
+    /// text.
     fn call_details(
         &self,
         id: u64,
@@ -2944,7 +2946,7 @@ impl TranscriptView {
                 h_flex()
                     .relative()
                     .pl(rems(DOOR_INSET))
-                    // (Where it is, which keeps its place as it opens.)
+                    // The control stays in place as the row opens.
                     .child(
                         canvas(
                             move |bounds, _, _| {
@@ -3035,9 +3037,9 @@ impl TranscriptView {
             detail => (None, detail),
         };
         let editor = theme.editor_background();
-        // A code run's code, on the editor's surface in a frame, as a
-        // command's block is, highlighted, with its first lines and a copy
-        // of all of it. Then what the calls of its code did.
+        // Show the highlighted script in a frame on the editor background
+        // like a command block. The preview shows the first lines and Copy
+        // takes the entire script. The results of its calls follow.
         let code = code_run::code(entry);
         let code_card =
             code.as_ref().map(|code| {
@@ -3180,8 +3182,8 @@ impl TranscriptView {
                 })
         });
         let has_body = body.is_some();
-        // As a code run's code shows: on the editor's surface, padded as
-        // it is, with the copy button where it has it.
+        // The command uses the same editor background, padding, and copy
+        // button position as a script.
         let strip = strip.map(|command| {
             h_flex()
                 .w_full()
@@ -3238,18 +3240,20 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// Whether the reader unfolded the text of `place` of the entry `id`.
+    /// Returns whether the reader expanded `place` in entry `id`.
     pub(super) fn unfolded(&self, id: u64, place: Place) -> bool {
         self.ui
             .get(&id)
             .is_some_and(|ui| ui.unfolded.contains(&place))
     }
 
-    /// The colours of `text`, the part `key` of an entry, as `colouring`
-    /// says. A short text's are worked out now. A long one's are worked out
-    /// off the window's thread, and it shows plain until they come, which
-    /// moves nothing as colours don't change sizes. Those kept are of the
-    /// texts unfolded and drawn last, a few, or all those a frame draws.
+    /// Applies `colouring` to `text` for entry part `key`. Short text gets
+    /// its colours immediately. Long text appears plain until a background
+    /// task finishes highlighting it. The colours don't affect size so the
+    /// layout stays fixed.
+    ///
+    /// The cache keeps a few recently drawn expanded texts or all the texts
+    /// drawn in one frame if there are more.
     pub(super) fn colours(
         &self,
         key: (u64, Place),
@@ -3319,8 +3323,8 @@ impl TranscriptView {
         Vec::new()
     }
 
-    /// What of a call's text `text` of `place` shows: all of it where the
-    /// reader unfolded it, else its preview.
+    /// Returns the full `text` of `place` if the reader expanded it or the
+    /// preview otherwise.
     pub(super) fn shown_part(&self, id: u64, place: Place, text: &Arc<str>) -> SharedString {
         if self.unfolded(id, place) && unfolds(text) {
             SharedString::from(text.clone())
@@ -3329,8 +3333,8 @@ impl TranscriptView {
         }
     }
 
-    /// The width of a call's details in the row being drawn, and the rem,
-    /// once the list's width and the fonts are known.
+    /// Returns the width of the current call details and the rem size once
+    /// the list width and fonts are known.
     fn drawing_details_width(&self) -> Option<(f32, f32)> {
         let m = self.metrics.as_ref()?;
         let width = self.list_width.get();
@@ -3341,10 +3345,10 @@ impl TranscriptView {
         (width > 0.).then(|| (details_width(width, inner, m.rem), m.rem))
     }
 
-    /// The monospaced `text` of `place` of the entry `id`, broken to the
-    /// `width` of `room` with a file's lines numbered as wide as it says
-    /// ([`super::wrap`]), in `ink`, with `styles` (code's colours, a file's
-    /// numbers muted) and Find's matches.
+    /// Draws monospaced `text` for `place` in entry `id` with the width and
+    /// line number gutter specified by `room` ([`super::wrap`]). Uses `ink`
+    /// and `styles` for syntax colours and muted file line numbers and
+    /// highlights Find matches.
     #[allow(clippy::too_many_arguments)]
     fn mono_text(
         &self,
@@ -3361,11 +3365,13 @@ impl TranscriptView {
         self.marked_soft(key, id, place, text, ink, styles, plan, cx)
     }
 
-    /// What the calls of a code run's code did, muted, under its code. In
-    /// Full (`full`), each call's line with ✓ or ✗ and its outcome, or "…"
-    /// while it runs, cut to one line, but a failed one whole. Otherwise one
-    /// line of what those that went well did and a line with ✗ at its right
-    /// for each that failed, in the order they came.
+    /// Draws muted call results below the script. In Full (`full`), each
+    /// call shows ✓ or ✗ with the outcome or "…" while running. Lines are
+    /// shortened to fit except that failed calls show in full.
+    ///
+    /// Other views summarize successful calls in one line and give each
+    /// failure its own line with ✗ on the right. The lines follow call
+    /// order.
     fn run_calls(&self, id: u64, calls: &arko::remote::Calls, full: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -3399,9 +3405,9 @@ impl TranscriptView {
         // Where Find landed in the lines, if it did.
         let current = self.current_in(id, Place::Calls);
         let lines: Vec<AnyElement> = if full {
-            // Each line after a dot, its words a column in, so a failed
-            // call's whole line wraps under its words. The others fit to
-            // the room on the rail.
+            // Each line starts with a dot. The text starts one column in so
+            // wrapped failures align with the words. Other lines fit the
+            // available space on the rail.
             let room = self
                 .metrics
                 .as_ref()
@@ -3412,8 +3418,8 @@ impl TranscriptView {
                 .enumerate()
                 .map(|(n, line)| {
                     let (mark, _) = code_run::after(line);
-                    // A line Find landed in shows whole, where its fit
-                    // would leave the match out, and wraps.
+                    // If truncation would hide part of the current Find
+                    // match, the full line wraps instead.
                     let landed = current.as_ref().and_then(|current| {
                         let range = &ranges[n];
                         (range.start <= current.start && current.end <= range.end)
@@ -3484,9 +3490,9 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// A command as its card's strip shows it: each command of its chain on
-    /// a row of its own after a `$`, and a timeline, a line from each `$` to
-    /// the next that keeps clear of them.
+    /// Draws the command strip on the card. Each command in a chain gets a
+    /// separate row starting with `$`. A timeline connects successive `$`
+    /// markers without touching them.
     fn timeline(&self, id: u64, command: &Arc<str>, cx: &App) -> AnyElement {
         use super::find::Place;
         let theme = cx.theme();
@@ -3567,9 +3573,9 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// What a Quiet row says after its words, whole. That is a test run's
-    /// counts, how a job goes or what came, and while a call of it runs that
-    /// call's time and the spinner. Its parts, and how many characters they take.
+    /// Returns the elements after the text of a Quiet row and their
+    /// character count. They can show test counts, job status, or updates. A
+    /// running call adds its elapsed time and spinner.
     fn row_after(
         &self,
         row: &QuietRow,
@@ -3591,8 +3597,9 @@ impl TranscriptView {
             );
         }
         let mut note: Vec<String> = words.note.iter().cloned().collect();
-        // How it runs (a code run's count of calls, then the call that
-        // runs), in the room its words leave, its last part going first.
+        // The call count for a code run precedes the running call. The
+        // status uses the space after the words and drops trailing parts
+        // first.
         note.extend(self.live_shown(row));
         if let Some(running) = running {
             note.push(duration((self.clock)() - running.at));
@@ -3619,7 +3626,7 @@ impl TranscriptView {
         (parts, chars)
     }
 
-    /// The call of a Quiet row that runs, its latest.
+    /// Returns the latest running call in a Quiet row.
     fn running_call(&self, row: &QuietRow) -> Option<&Item> {
         row.members
             .iter()
@@ -3628,9 +3635,9 @@ impl TranscriptView {
             .find(|item| item.kind == Kind::Call && item.status == Some(CallStatus::Running))
     }
 
-    /// The parts of how a Quiet row runs ([`quiet::Words::live`]) that fit
-    /// in the room its words and the rest of its line leave, from the
-    /// first. None where the line has no room to measure yet.
+    /// Returns the leading parts of [`quiet::Words::live`] that fit after
+    /// the words and other content of a Quiet line. Returns an empty list
+    /// until the available space can be measured.
     pub(super) fn live_shown(&self, row: &QuietRow) -> Vec<String> {
         if row.words.live.is_empty() {
             return Vec::new();
@@ -3653,8 +3660,8 @@ impl TranscriptView {
         shown
     }
 
-    /// Whether a Quiet row cuts its words in `room` pixels. One that does
-    /// opens to its call as written.
+    /// Returns whether a Quiet line truncates its text in `room` pixels. If
+    /// so, expanding it shows the original call.
     pub(super) fn row_cut(&self, row: &QuietRow, room: f32, m: &Metrics) -> bool {
         self.row_width(row, room, m) > room
     }
@@ -3693,14 +3700,16 @@ impl TranscriptView {
         words.text.chars().count() as f32 * advance + after + GAP * m.rem
     }
 
-    /// A Quiet row, its marker and what its calls did in a few words, cut
-    /// to fit, and after them what stays whole, its news, how its job goes,
-    /// its running call's time, and one ✗ at its right when a call failed. It
-    /// offers what its calls offer while they run (Move to background,
-    /// Stop), and their images show under it. Open, a row of one call shows
-    /// the call's detail and content on its rail, after the call as written
-    /// where the line cut its words. A row of several shows its calls and
-    /// the thinking between them as rows on its rail.
+    /// Draws a Quiet row with a marker and a summary truncated to fit. The
+    /// status, job progress, and elapsed time of the running call stay
+    /// intact. A single ✗ on the right indicates a failure. Running calls
+    /// offer actions such as Move to background and Stop. Images appear
+    /// below the row.
+    ///
+    /// Opening a single-call row shows the call's details and content on the
+    /// rail. If the summary was cut short, the original call comes first. A
+    /// group expands into separate rows on the rail for each call and the
+    /// thoughts between calls.
     fn group(&self, first: u64, view: &Entity<Self>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let Some(row) = self.quiet.get(&first) else {
@@ -3819,9 +3828,9 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// A turn's calls in one line (Messages), how many, how many failed and
-    /// whether one runs. It opens to the turn's work as Quiet shows it,
-    /// under it, from the turn's first thought.
+    /// Shows a single line in Messages with the turn's total calls,
+    /// failures, and running status. Expanding it shows the work in Quiet
+    /// format below the line starting with the first thought.
     fn count(&self, first: u64, view: &Entity<Self>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let count = self.counts.get(&first).cloned().unwrap_or_default();
@@ -3918,18 +3927,17 @@ impl TranscriptView {
         )
     }
 
-    /// Whether a call's line names the agent it's from, which it does in
-    /// another agent's transcript. A worker's own view has its ID in its
-    /// header. A notice keeps its worker's ID, which its words follow ("r2
-    /// failed (…)").
+    /// Returns whether a call line names its agent. It does in another
+    /// agent's transcript. A worker's own view shows the ID in the header.
+    /// Notices keep the worker ID before the text ("r2 failed (…)").
     pub(super) fn names_agent(&self, item: &Item) -> bool {
         !self.model.filter().owns(item)
     }
 
-    /// What a worker's notice is labelled with: the worker's ID, and in the
-    /// main transcript the worker that started it, as Arko words it ("r2
-    /// (under r1)"). A stop notice says it itself. A worker's own transcript
-    /// doesn't repeat who it is.
+    /// Returns the worker ID for a notice. In the main transcript Arko also
+    /// names the parent worker ("r2 (under r1)"). A stop notice already
+    /// identifies the worker. The worker's own transcript omits the
+    /// redundant label.
     pub(super) fn agent_label(&self, item: &Item) -> String {
         let parent = matches!(self.model.filter(), AgentFilter::Main)
             .then(|| {
@@ -3946,11 +3954,10 @@ impl TranscriptView {
         }
     }
 
-    /// A card of the agent's questions: its line ("Arko asked 2
-    /// questions"), which opens the answer panel on those still open, then
-    /// the record of each settled one with what became of it. An open
-    /// question shows only in the panel, and the answers given in the panel
-    /// show in a bubble of the user's under the card.
+    /// Builds a question card. Its heading ("Arko asked 2 questions") opens
+    /// the answer panel for unresolved questions. Those appear only in the
+    /// panel. The card records each settled question and its outcome.
+    /// Answers from the panel appear in a user bubble below the card.
     fn questions(&self, id: u64, view: &Entity<Self>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let Some(item) = self.item(id) else {
@@ -4040,10 +4047,9 @@ impl TranscriptView {
                     ),
             )
         });
-        // The answers given in the answer panel are the user's words, so
-        // they are a bubble like the user's messages, tagged as a typed
-        // answer is, each numbered as its question when the ask numbered
-        // them.
+        // Panel answers appear in a user message bubble with the same tag as
+        // typed answers. When questions are numbered, each answer keeps the
+        // corresponding number.
         let answers: Vec<AnyElement> = questions
             .iter()
             .enumerate()
@@ -4094,8 +4100,8 @@ impl TranscriptView {
                 .children(answers);
             at_right(bubble, None).pt(rems(ANSWERS_GAP))
         });
-        // Once a question has settled, the card is a quiet box like the
-        // answer panel's, its line the heading of the record.
+        // Once any question settles, the card uses the same subdued box as
+        // the answer panel. Its line becomes the heading of the record.
         let settled = questions.iter().any(|question| !question.state.is_open());
         let card = v_flex()
             .w_full()
@@ -4119,8 +4125,8 @@ impl TranscriptView {
         let Some(item) = self.item(id) else {
             return div().into_any_element();
         };
-        // The Messages view hides turns' footers: the notice that says why
-        // the turn ended without a reply offers Regenerate instead.
+        // Messages hides turn footers. The notice explaining why the turn
+        // ended without a reply offers Regenerate instead.
         let regenerate = self.end_line_regenerate(RowKey::Notice(id), view, cx);
         let (color, text_color) = match item.level {
             Some(Level::Error) => (theme.danger, theme.foreground),
@@ -4233,7 +4239,7 @@ impl TranscriptView {
             .w_full()
             .text_xs()
             .text_color(theme.muted_foreground)
-            // At the column's edge, where the reply's text starts.
+            // Align the footer with the start of the reply text.
             .child(
                 div()
                     .id(("turn-text", id))
@@ -4291,8 +4297,9 @@ impl TranscriptView {
         )
     }
 
-    /// Whether row `key` offers Regenerate: the latest reply's actions, or
-    /// the last line of a turn that ended without a reply.
+    /// Returns whether row `key` offers Regenerate. It appears in the
+    /// actions for the latest reply or on the last line of a turn that ended
+    /// without a reply.
     pub(super) fn offers_regenerate(&self, key: RowKey) -> bool {
         match key {
             RowKey::Actions(id) => {
@@ -4304,17 +4311,17 @@ impl TranscriptView {
         }
     }
 
-    /// The last line of the turn of the user's latest message, when that
-    /// turn ended without a reply and nothing runs: its footer, or in the
-    /// Messages view, which hides footers, the notice that says why it
-    /// ended.
+    /// Returns the last row of the latest user message's turn if it ended
+    /// without a reply and nothing is running. This is the footer or, in
+    /// Messages, the notice explaining why the turn ended. Messages hides
+    /// footers.
     pub(super) fn regenerate_end(&self) -> Option<RowKey> {
         if !matches!(self.model.filter(), AgentFilter::Main) {
             return None;
         }
         let message = self.model.regenerable_message()?;
         let turn = self.item(message)?.turn;
-        // The message is the latest: its turn's rows are the last ones.
+        // The latest message's turn occupies the last rows.
         self.rows
             .iter()
             .rev()
@@ -4340,8 +4347,8 @@ impl TranscriptView {
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| item.text.clone());
         let now = (self.clock)();
-        // Its profile, or its model and effort when workers usually run
-        // others, once the session has recorded them.
+        // Once available, show the worker's profile or the model and effort
+        // if they differ from the defaults.
         let setup = summary.and_then(|summary| crate::workers::card_setup(summary, &self.usual));
         // The skills and servers it was narrowed to, in full on hover.
         let narrowed = summary.and_then(crate::workers::narrowed_sentence);
@@ -4439,16 +4446,16 @@ fn open_output(
     open_output_at(title, text, None, syntax, window, cx);
 }
 
-/// How a whole text is coloured: as code in `language`, its lines each
-/// after a number `numbers` wide (a file's), or none (a code run's).
+/// The syntax highlighting for a complete text in `language`. File lines
+/// have a line number gutter `numbers` columns wide. Code runs have none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Syntax {
     pub language: &'static str,
     pub numbers: usize,
 }
 
-/// The colouring of a call's content `place` (its code, or a file's lines
-/// in its output), if it has one.
+/// Returns the syntax highlighting for `place` if the call contains code or
+/// file lines in its output.
 pub(super) fn syntax_of(entry: &super::model::Entry, place: Place) -> Option<Syntax> {
     match place {
         Place::Code => code_run::code(entry).map(|_| Syntax {
@@ -4470,8 +4477,8 @@ pub(super) fn syntax_of(entry: &super::model::Entry, place: Place) -> Option<Syn
     }
 }
 
-/// Shows a command's whole output in a dialog, at the bytes `at` (a match
-/// of a find), marked, coloured as `syntax` says.
+/// Opens the full command output in a dialog at byte range `at`. Marks that
+/// Find match and colours the output according to `syntax`.
 pub(super) fn open_output_at(
     title: SharedString,
     text: Arc<str>,
@@ -4490,10 +4497,9 @@ pub(super) fn open_output_at(
     });
 }
 
-/// The largest text the viewer colours. Its colours come on a thread of
-/// their own, and take about 2.7 s a MiB in a debug build (0.4 s for 64
-/// KiB), so past this a huge file stays plain rather than keep a core
-/// busy for seconds.
+/// The maximum text size the viewer highlights. Highlighting runs on a
+/// separate thread and takes about 2.7 s per MiB in a debug build (0.4 s for
+/// 64 KiB). Larger files stay plain to avoid occupying a core for seconds.
 const COLOURED_BYTES: usize = 1024 * 1024;
 
 /// A long output, one row per line.
@@ -4603,8 +4609,8 @@ impl OutputViewer {
             .collect()
     }
 
-    /// What Copy all copies: the output itself, shared, not a copy of it
-    /// made with each frame.
+    /// Returns the shared output for Copy all instead of copying it every
+    /// frame.
     fn copy_value(&self) -> SharedString {
         self.text.clone().into()
     }
@@ -4701,10 +4707,9 @@ fn notice_icon(item: &Item) -> Lucide {
     }
 }
 
-/// A line's toggle, a button and a Tab stop that opens and closes what the
-/// line holds and tells assistive technology whether it's open. It is a
-/// line of work's height, and its padding stands out past the line's edges,
-/// so the line's marker stays in the markers' column.
+/// A focusable button that toggles the details of a line and reports the
+/// expanded state to assistive technology. It matches the line height.
+/// Padding extends past the line edges to keep the marker in its column.
 #[derive(IntoElement)]
 struct Disclosure {
     id: ElementId,
@@ -4712,7 +4717,8 @@ struct Disclosure {
     /// What it's called, read by assistive technology.
     label: SharedString,
     content: AnyElement,
-    /// It has nothing to show, so it's its content alone, where it would be.
+    /// Whether the disclosure has nothing to reveal. Only the content
+    /// appears in its usual position.
     inert: bool,
     on_toggle: Callback,
 }
@@ -4728,8 +4734,8 @@ impl RenderOnce for Disclosure {
         let theme = cx.theme();
         let [_, hover] = disclosure_fills(theme);
         let ring = theme.ring;
-        // An extra-small button's padding, its border (the focus ring)
-        // taken out of it.
+        // The inset is the extra-small button padding minus the focus ring
+        // border.
         let inset = window.rem_size() * 0.25;
         let sized = |this: Div| {
             this.h(rems(LINE))
@@ -4762,19 +4768,20 @@ impl RenderOnce for Disclosure {
     }
 }
 
-/// How a call's line and the failure beside it are drawn: `text`, in a
-/// [`Disclosure`].
+/// Returns the colours for a call line and adjacent failure in a
+/// [`Disclosure`] with text colour `text`.
 pub(super) fn call_line_ink(text: Hsla, theme: &Theme) -> Ink {
     Ink::in_control(text, disclosure_fills(theme))
 }
 
-/// How a worker card's title is drawn: in the label of an outline button.
+/// Returns the label colours of the outline button that displays a worker
+/// card title.
 pub(super) fn worker_title_ink(theme: &Theme) -> Ink {
     Ink::in_control(theme.button_foreground, outline_button_fills(theme))
 }
 
-/// What a [`Disclosure`] paints under its content, normally and hovered:
-/// nothing, then a ghost button's hover.
+/// Returns the normal and hover fills of a [`Disclosure`]. It's transparent
+/// until hovered, then uses the ghost button hover fill.
 pub(super) fn disclosure_fills(theme: &Theme) -> [Hsla; 2] {
     let hover = if theme.is_dark() {
         theme.accent.opacity(0.5)
@@ -4784,8 +4791,8 @@ pub(super) fn disclosure_fills(theme: &Theme) -> [Hsla; 2] {
     [transparent_black(), hover]
 }
 
-/// What GPUI Kit's outline button paints under its label, normally and
-/// hovered.
+/// Returns the normal and hover fills behind the label of a GPUI Kit outline
+/// button.
 pub(super) fn outline_button_fills(theme: &Theme) -> [Hsla; 2] {
     [
         theme.input_background(),
@@ -4793,9 +4800,8 @@ pub(super) fn outline_button_fills(theme: &Theme) -> [Hsla; 2] {
     ]
 }
 
-/// What the menu item that switches a reply between its formatted text and
-/// its Markdown source says, when the reply shows its source (`shown`) or
-/// not.
+/// Returns the menu label for switching between a formatted reply and its
+/// Markdown source. `shown` indicates whether the source is visible.
 pub(super) fn source_label(shown: bool) -> &'static str {
     if shown {
         "View formatted"
@@ -4804,9 +4810,9 @@ pub(super) fn source_label(shown: bool) -> &'static str {
     }
 }
 
-/// Actions that show while the pointer is over their entry, or while one of
-/// them has the focus. Hidden, they take their space (nothing moves when
-/// they show) and no Tab stop.
+/// Actions visible on hover over the entry or while an action has focus.
+/// Hidden actions reserve their space to prevent layout shifts and stay out
+/// of the Tab order.
 #[derive(IntoElement)]
 struct HoverActions {
     id: ElementId,
@@ -4832,9 +4838,9 @@ impl RenderOnce for HoverActions {
     }
 }
 
-/// The bubble of the user's words: a message, or the answers given in the
-/// answer panel. A note the agent hasn't read (`pending`) is an outline in
-/// muted text until it is.
+/// Builds a bubble for a user message or answers from the answer panel.
+/// Until the agent reads a note (`pending`), the bubble has an outline and
+/// muted text.
 fn bubble(pending: bool, theme: &Theme) -> Div {
     v_flex()
         .min_w_0()
@@ -4853,10 +4859,11 @@ fn bubble(pending: bool, theme: &Theme) -> Div {
         })
 }
 
-/// `bubble` at the right of the column, as wide as its words up to half
-/// the column, with `below` under it at its right edge. The space at its
-/// left gives way first as the column narrows, so a narrow column gives the
-/// bubble the width of a comfortable line and a very narrow one all of it.
+/// Aligns `bubble` with the right edge of the column and places `below`
+/// under it at the same edge. The bubble fits its text up to half the
+/// column. As the column narrows, the left margin shrinks first to preserve
+/// a comfortable line length. A very narrow column lets the bubble take the
+/// full width.
 fn at_right(bubble: impl IntoElement, below: Option<AnyElement>) -> Div {
     h_flex()
         .w_full()
@@ -4879,21 +4886,20 @@ fn at_right(bubble: impl IntoElement, below: Option<AnyElement>) -> Div {
         )
 }
 
-/// The widest a bubble grows in a reading column `column` pixels wide: half
-/// the column, or a comfortable line when that's more, and at most the
-/// column.
+/// Returns the larger of half the reading column and a comfortable line
+/// width in pixels. The bubble never exceeds the full `column` width.
 fn bubble_width(column: f32, rem: f32) -> f32 {
     column.min((column * 0.5).max(USER_BUBBLE_WIDTH * rem))
 }
 
-/// How far a user's message's bubble moves from the background toward the
-/// text: a quiet step that still sets it apart. Light themes take a larger
-/// one, as the same step reads weaker on a light background.
+/// The fraction of the distance from background to text colour used to
+/// distinguish a user bubble. Light themes use a larger fraction because the
+/// same step is less visible on a light background.
 const BUBBLE_STEP_DARK: f32 = 0.09;
 const BUBBLE_STEP_LIGHT: f32 = 0.13;
 
-/// The surface of a user's message: the theme's background a step toward
-/// its text, so every theme gets a bubble in its own tones.
+/// Tints the theme background toward its text colour to give the user bubble
+/// a colour from the same palette.
 pub(super) fn bubble_color(theme: &Theme) -> Hsla {
     let step = if theme.is_dark() {
         BUBBLE_STEP_DARK
@@ -4903,8 +4909,8 @@ pub(super) fn bubble_color(theme: &Theme) -> Hsla {
     blend(theme.background, theme.foreground, step)
 }
 
-/// `from` moved `amount` of the way to `to`, each sRGB channel on its own,
-/// which keeps the hue of greys and tints alike.
+/// Interpolates from `from` toward `to` by `amount` in each sRGB channel to
+/// preserve the hue of greys and tints.
 fn blend(from: Hsla, to: Hsla, amount: f32) -> Hsla {
     let (from, to) = (from.to_rgb(), to.to_rgb());
     let mix = |a: f32, b: f32| a + (b - a) * amount;
@@ -4917,8 +4923,8 @@ fn blend(from: Hsla, to: Hsla, amount: f32) -> Hsla {
     .into()
 }
 
-/// Regenerate, for the entry `id` it shows on: it sends the user's last
-/// message again, after asking.
+/// Builds the Regenerate button for entry `id`. It asks for confirmation and
+/// then resends the latest user message.
 fn regenerate_button(
     id: u64,
     tooltip: &'static str,
@@ -4944,14 +4950,15 @@ fn regenerate_button(
     )
 }
 
-/// A thumbnail's size, in rem: up to four fit the reading column.
+/// The thumbnail size in rem. Up to four fit in the reading column.
 pub(super) const THUMBNAIL: (f32, f32) = (10., 7.5);
 
 /// What a click on a thumbnail or a toggle does.
 type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// One image of a row, as a tile that opens the image viewer (a click, or
-/// Enter when it has the focus, which it gets back when the viewer closes).
+/// A row image displayed as a tile. Clicking the tile or pressing Enter
+/// while it has focus opens the image viewer. Focus returns to the tile when
+/// the viewer closes.
 #[derive(IntoElement)]
 struct Thumbnail {
     id: ElementId,
@@ -4996,9 +5003,8 @@ impl RenderOnce for Thumbnail {
             .managed_tooltip(move |window, cx| Tooltip::new(caption.clone()).build(window, cx))
             .map(|this| match self.image {
                 Some(image) => {
-                    // Decoded at the tile's size, which the rem sets (the UI
-                    // font size and the zoom); the cache applies the
-                    // screen's scale.
+                    // The tile size for decoding depends on the rem (UI font
+                    // size and zoom). The cache applies the screen scale.
                     let rem = window.rem_size();
                     let fit = size(rem * THUMBNAIL.0, rem * THUMBNAIL.1);
                     let source = LruImageCache::source(&self.cache, image, Some(fit));
@@ -5019,8 +5025,6 @@ impl RenderOnce for Thumbnail {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::super::find::shown_prefix;
     use super::{
         AgentFilter, CACHE_REFRESHED, Lucide, OutputViewer, PREVIEW_LINE_CHARS, REGENERATE_HINT,
@@ -5223,7 +5227,8 @@ mod tests {
         let (shown, more) = preview(&many);
         assert_eq!((shown.lines().count(), more), (40, true));
         assert_eq!(more_lines(&many).as_deref(), Some("… 60 more lines"));
-        // One line more shows whole: a door never stands for one line.
+        // A single extra line appears in full rather than behind an expand
+        // button.
         let one_more: String = (0..41).map(|n| format!("line {n}\n")).collect();
         assert_eq!(preview(&one_more), (one_more.trim_end().to_string(), false));
         assert_eq!(&one_more[..shown_prefix(&one_more)], one_more);
@@ -5245,9 +5250,9 @@ mod tests {
         assert!(!unfolds(&lines(2_501)));
     }
 
-    /// A long line ends the preview at its cut, so the lines after it stay
-    /// behind the door with the rest of the line, and the find counts as
-    /// shown just what the preview shows.
+    /// Checks that a truncated line ends the preview. The rest of that line
+    /// and later lines stay hidden. Find counts only the displayed text as
+    /// visible.
     #[test]
     fn a_cut_line_ends_the_preview_and_its_door_opens_the_rest() {
         let first = format!("{}tail.", "x".repeat(PREVIEW_LINE_CHARS));
@@ -5282,8 +5287,8 @@ mod tests {
         assert_eq!(code_lines("    indented\n    code\n"), 2);
     }
 
-    /// Both Regenerate buttons, the one among a reply's actions and the one
-    /// on a turn's last line, say the same.
+    /// Checks the shared tooltip for Regenerate in the reply actions and on
+    /// the last line of a turn.
     #[test]
     fn the_regenerate_buttons_share_their_words() {
         assert_eq!(REGENERATE_HINT, "Send your last message again");

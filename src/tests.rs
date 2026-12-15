@@ -1,5 +1,5 @@
-//! Interaction tests: the app's real windows, driven by clicks and keys on
-//! GPUI's test platform, on the fake backend's sample sessions.
+//! Interaction tests drive the app's windows with clicks and keystrokes
+//! on GPUI's test platform. Sessions come from the fake backend.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -59,9 +59,9 @@ pub(crate) fn act(
     cx.run_until_parked();
 }
 
-/// Half a click on the element `id`. The pointer moves there and presses
-/// the left button (`down`), or lets it go. What shows between the two is
-/// what a click shows while the button is held.
+/// Moves to `id` and presses (`down`) or releases the left mouse button.
+/// Splitting a click lets tests examine the window while the button is
+/// down.
 pub(crate) fn press_mouse(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -302,7 +302,8 @@ fn clicking_a_session_opens_it(cx: &mut TestAppContext) {
 fn the_keyboard_moves_through_the_list_and_opens(cx: &mut TestAppContext) {
     start(cx);
     let (window, workspace) = open(cx, 1300.);
-    // Mod+P focuses the filter; Down goes into the list, on its first session.
+    // Mod+P focuses the filter. Down selects the first session in the
+    // list.
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(menus::FocusSessionFilter), cx)
     });
@@ -312,7 +313,8 @@ fn the_keyboard_moves_through_the_list_and_opens(cx: &mut TestAppContext) {
         open_title(&workspace, cx).as_deref(),
         Some("Variable fonts and the wght axis")
     );
-    // Opening moves the focus to the composer: back to the list, one down.
+    // Opening a session focuses the composer. Return to the list and move
+    // down one row.
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(menus::FocusSessionFilter), cx)
     });
@@ -503,7 +505,6 @@ fn a_narrow_window_shows_the_sidebar_as_a_sheet_that_closes_on_a_choice(cx: &mut
     });
 }
 
-/// The pane read as a sheet in a narrow window docks as the window grows.
 #[gpui_kit::test]
 fn the_sheet_read_in_a_narrow_window_docks_as_it_grows(cx: &mut TestAppContext) {
     start(cx);
@@ -527,8 +528,8 @@ fn the_sheet_read_in_a_narrow_window_docks_as_it_grows(cx: &mut TestAppContext) 
     assert!(!cx.read(|cx| workspace.read(cx).is_workers_open()));
 }
 
-/// A session of the workspace in a window `width` wide, and the number of
-/// notifications the window shows.
+/// Opens a window of the given `width` and returns the window, workspace,
+/// and session.
 fn session_in_workspace(
     cx: &mut TestAppContext,
     width: f32,
@@ -561,7 +562,7 @@ fn send_text(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
     act(cx, window, |window, cx| window.press("enter", cx));
 }
 
-/// The messages the session has queued, as typed.
+/// Returns the messages queued for the session as typed.
 fn queued_messages(
     session: &Entity<crate::live::LiveSession>,
     cx: &mut TestAppContext,
@@ -579,11 +580,10 @@ fn queued_messages(
     })
 }
 
-/// Where the workers panel is a sheet, a worker's Message closes the sheet,
-/// which covers the composer. A message the user then sends shows only in
-/// that worker's transcript, which is out of sight, so a notification says
-/// it went. Messages to the main agent show in the transcript, with no
-/// notification.
+/// The workers sheet covers the composer, so Message closes the sheet.
+/// Notify the user when the message goes through because it appears only
+/// in the hidden worker transcript. Messages to the main agent appear in
+/// the visible transcript and need no notification.
 fn a_message_to_a_worker_from_a_sheet_says_it_went(cx: &mut TestAppContext, width: f32) {
     use crate::workers_panel::WorkersPanelEvent;
 
@@ -595,7 +595,7 @@ fn a_message_to_a_worker_from_a_sheet_says_it_went(cx: &mut TestAppContext, widt
     act(cx, window, |window, cx| {
         assert!(window.has_active_sheet(cx))
     });
-    // r1's Message, as the panel's button gives it.
+    // Use Message in r1's panel.
     let panel = cx.read(|cx| workspace.read(cx).workers_panel().clone());
     act(cx, window, |_, cx| {
         panel.update(cx, |_, cx| cx.emit(WorkersPanelEvent::Message("r1".into())))
@@ -609,7 +609,7 @@ fn a_message_to_a_worker_from_a_sheet_says_it_went(cx: &mut TestAppContext, widt
     assert_eq!(notifications(cx, window), 0);
     accept_sends(&session, window, cx);
     assert_eq!(notifications(cx, window), 1);
-    // Back to the main agent: its messages need no word.
+    // Messages to the main agent need no notification.
     act(cx, window, |window, cx| window.press("escape", cx));
     let view = cx.read(|cx| workspace.read(cx).session_view().clone());
     assert_eq!(cx.read(|cx| view.read(cx).target().cloned()), None);
@@ -631,9 +631,9 @@ fn a_message_to_a_worker_from_a_sheet_says_it_went_in_a_narrow_window(cx: &mut T
     a_message_to_a_worker_from_a_sheet_says_it_went(cx, 600.);
 }
 
-/// Where the workers panel docks, a message to a worker says it went unless
-/// the panel shows that worker's transcript. It says so while the panel is
-/// closed, and while the panel shows another worker.
+/// When there's room to dock the panel, confirm delivery if it's closed
+/// or shows another worker. Skip the notification only when the target
+/// worker's transcript is visible.
 #[gpui_kit::test]
 fn a_message_to_a_worker_says_it_went_unless_its_transcript_shows(cx: &mut TestAppContext) {
     use crate::workers_panel::{PanelSource, WorkersPanelEvent};
@@ -706,7 +706,8 @@ fn a_message_to_a_worker_says_it_went_unless_its_transcript_shows(cx: &mut TestA
     went.extend(accept_sends(&session, window, cx));
     assert_eq!(notifications(cx, window), 2);
 
-    // It shows r1's, so the message is in sight and needs no word.
+    // The message is visible in r1's transcript. No notification is
+    // needed.
     show(cx, "r1");
     message(cx, "r1");
     send_text(cx, window, "Thanks.");
@@ -724,9 +725,9 @@ fn a_message_to_a_worker_says_it_went_unless_its_transcript_shows(cx: &mut TestA
     assert_eq!(notifications(cx, window), 2);
 }
 
-/// A workspace `width` wide whose session runs r1, r2 and r3, with the
-/// workers panel open on the list and r1's and r2's transcripts opened
-/// from their cards in the main transcript, then All workers.
+/// Opens a workspace of the given `width` with workers r1, r2, and r3.
+/// Starts at the worker list, opens r1 and r2 from their cards in the
+/// main transcript, and returns to All workers.
 fn workers_seen(
     cx: &mut TestAppContext,
     width: f32,
@@ -782,8 +783,8 @@ fn shown_worker(
     cx.read(|cx| panel.read(cx).open_worker().map(ToString::to_string))
 }
 
-/// A press of a mouse's back button (forward unless `back`) over the
-/// element `id`.
+/// Presses the mouse's back button over `id` or the forward button if
+/// `back` is false.
 fn press_side_button(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -827,11 +828,13 @@ fn press_side_button(
     });
 }
 
-/// Back (Cmd+[, Ctrl+[ elsewhere, or a mouse's back button) steps through
-/// the workers panel's views in the order they showed, and Forward
-/// (Cmd+], or the forward button) returns. Showing another view drops what
-/// Forward had. The keys work wherever the keyboard is, except in a text
-/// field, which keeps them for its indent, and only while the panel shows.
+/// Back and Forward follow the order of views in the workers panel. Use
+/// Cmd+[ and Cmd+] on macOS, Ctrl+[ and Ctrl+] elsewhere, or the mouse's
+/// back and forward buttons. Opening a different view clears the forward
+/// history.
+///
+/// The shortcuts work anywhere while the panel is visible except in text
+/// fields. Those use the keys for indentation.
 #[gpui_kit::test]
 fn back_and_forward_step_through_the_workers_seen(cx: &mut TestAppContext) {
     let (window, workspace, panel) = workers_seen(cx, 1300.);
@@ -853,7 +856,7 @@ fn back_and_forward_step_through_the_workers_seen(cx: &mut TestAppContext) {
     press_side_button(cx, window, "main", true);
     assert_eq!(shown_worker(&panel, cx), r1, "one step a press");
 
-    // Another worker after Back: Forward has nothing more.
+    // Opening another worker after Back clears Forward.
     act(cx, window, |window, cx| {
         panel.update(cx, |panel, cx| panel.show_worker("r3".into(), window, cx))
     });
@@ -899,8 +902,8 @@ fn back_and_forward_step_through_the_workers_seen(cx: &mut TestAppContext) {
     assert_eq!(press(cx, "secondary-]"), None);
 }
 
-/// In a window too narrow to dock it, the panel is a sheet over the
-/// window's panes, and Back and Forward work in it as they do docked.
+/// When the window is too narrow to dock the panel, Back and Forward work
+/// the same way in the sheet over the panes.
 #[gpui_kit::test]
 fn back_and_forward_work_in_the_workers_sheet(cx: &mut TestAppContext) {
     let (window, workspace, panel) = workers_seen(cx, 600.);
@@ -916,10 +919,10 @@ fn back_and_forward_work_in_the_workers_sheet(cx: &mut TestAppContext) {
     });
 }
 
-/// A line that reads as a command goes as typed, to the main agent and
-/// from a worker's view, so Arko runs it, or refuses it when it isn't one.
-/// Refused, it comes back to the composer and a notification says why. A
-/// space before the slash sends it as a message.
+/// Send commands to Arko as typed even from a worker view. Arko runs
+/// known commands and refuses unknown ones. Restore a refused command to
+/// the composer and explain why in a notification. A space before the
+/// slash sends plain text instead.
 #[gpui_kit::test]
 fn a_mistyped_command_comes_back_to_the_composer(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -969,8 +972,8 @@ fn a_mistyped_command_comes_back_to_the_composer(cx: &mut TestAppContext) {
     }
 }
 
-/// A session in a workspace whose worker r1 finished two hours ago with a
-/// large conversation, its prompt cache long expired.
+/// Creates a session where r1 finished a large conversation two hours ago
+/// and its prompt cache has expired.
 fn session_with_uncached_worker(
     cx: &mut TestAppContext,
 ) -> (
@@ -991,8 +994,7 @@ fn composer_text(view: &Entity<crate::session_view::SessionView>, cx: &TestAppCo
     cx.read(|cx| view.read(cx).composer().read(cx).text(cx))
 }
 
-/// Clicks the dialog's `button`, and lets it close and give the keyboard
-/// back.
+/// Clicks `button` and lets the dialog close and return focus.
 fn answer_dialog(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
     act(cx, window, |window, cx| {
         window.within("dialog").click(button, cx)
@@ -1007,9 +1009,8 @@ fn shows_dialog(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
         .unwrap()
 }
 
-/// Arko refuses what the session was sent, which continues r1 without its
-/// cache, until the user agrees. Gives back what was sent, each with
-/// whether the user agreed.
+/// Simulates a refusal that requires confirmation before continuing r1
+/// without its cache. Returns each message and whether the user agreed.
 fn refuse_uncached(
     session: &Entity<crate::live::LiveSession>,
     window: AnyWindowHandle,
@@ -1033,8 +1034,8 @@ fn refuse_uncached(
     continues(sent)
 }
 
-/// What the session was sent, which Arko accepts. Gives back what was
-/// sent, each with whether the user agreed to continue a worker uncached.
+/// Accepts all sends and returns each message with its confirmation flag
+/// for continuing without a worker's cache.
 fn accept_sends(
     session: &Entity<crate::live::LiveSession>,
     window: AnyWindowHandle,
@@ -1056,12 +1057,11 @@ fn continues(sent: Vec<arko::Input>) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// A message that continues a finished worker goes at once. When Arko
-/// refuses it, because the worker's prompt cache expired, it comes back to
-/// the composer and a dialog asks with Arko's words. Cancel keeps it there.
-/// Continue sends it marked as agreed, so Arko continues the worker, and
-/// the composer empties as after any message. That holds for a `/message`
-/// typed to Arko and for a message written to the worker.
+/// Send a message to a finished worker immediately. If Arko refuses
+/// because the prompt cache expired, restore the message and show Arko's
+/// confirmation prompt. Cancel keeps the draft. Continue sends it with
+/// confirmation and clears the composer. This applies to both `/message`
+/// commands and messages addressed directly to the worker.
 #[gpui_kit::test]
 fn continuing_a_worker_arko_refuses_asks_first(cx: &mut TestAppContext) {
     let (window, view, session) = session_with_uncached_worker(cx);
@@ -1098,7 +1098,8 @@ fn continuing_a_worker_arko_refuses_asks_first(cx: &mut TestAppContext) {
         assert_eq!(composer_text(&view, cx), "", "{target:?}");
         assert_eq!(accept_sends(&session, window, cx), went(true));
     }
-    // Not asked over what was typed since, which the words come after.
+    // If the user has typed since sending, append the returned message
+    // after the new text without prompting.
     send_text(cx, window, "Go on.");
     act(cx, window, |window, cx| window.input("Wait.", cx));
     refuse_uncached(&session, window, cx);
@@ -1106,9 +1107,8 @@ fn continuing_a_worker_arko_refuses_asks_first(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&view, cx), "Wait.\n\nGo on.");
 }
 
-/// The question is about the message the composer held when it was asked.
-/// A different message in the composer by the time of Continue goes
-/// nowhere, and sending it is asked about in turn.
+/// Continue applies only to the original message. Editing it cancels the
+/// confirmation. Sending the new version requires a fresh decision.
 #[gpui_kit::test]
 fn an_edit_drops_the_question_about_continuing_a_worker(cx: &mut TestAppContext) {
     let (window, view, session) = session_with_uncached_worker(cx);
@@ -1135,8 +1135,7 @@ fn an_edit_drops_the_question_about_continuing_a_worker(cx: &mut TestAppContext)
     );
 }
 
-/// The question is about the session it was asked in. Once the window shows
-/// another session, Continue sends nothing to either.
+/// After a session switch, Continue sends nothing to either session.
 #[gpui_kit::test]
 fn switching_sessions_drops_the_question_about_continuing_a_worker(cx: &mut TestAppContext) {
     let (window, view, session) = session_with_uncached_worker(cx);
@@ -1154,8 +1153,8 @@ fn switching_sessions_drops_the_question_about_continuing_a_worker(cx: &mut Test
     assert!(accept_sends(&other, window, cx).is_empty());
 }
 
-/// The question is about the worker it was asked for. Once the composer
-/// writes to Arko instead, Continue sends nothing.
+/// Continue applies to the original worker. It sends nothing after
+/// switching the recipient back to Arko.
 #[gpui_kit::test]
 fn a_target_change_drops_the_question_about_continuing_a_worker(cx: &mut TestAppContext) {
     let (window, view, session) = session_with_uncached_worker(cx);
@@ -1188,9 +1187,8 @@ fn composer_focused(
     .unwrap()
 }
 
-/// The question works from the keyboard. Esc cancels and keeps the
-/// message, Enter continues, and the keyboard goes back to the composer
-/// either way.
+/// Esc cancels and keeps the message. Enter continues. Both return focus
+/// to the composer.
 #[gpui_kit::test]
 fn the_question_about_continuing_a_worker_works_from_the_keyboard(cx: &mut TestAppContext) {
     let (window, view, session) = session_with_uncached_worker(cx);
@@ -1222,9 +1220,9 @@ fn the_question_about_continuing_a_worker_works_from_the_keyboard(cx: &mut TestA
     assert!(composer_focused(&view, window, cx), "after Enter");
 }
 
-/// Two windows show one session and send the same words. Arko refuses the
-/// second window's, so the words come back once, to the session and to both
-/// its windows, and only the second window says why.
+/// Two windows send the same text to one session. If Arko refuses the
+/// second send, restore one copy to the session and each window. Explain
+/// the refusal only in the second window.
 #[gpui_kit::test]
 fn a_refused_send_comes_back_once_to_each_window_of_its_session(cx: &mut TestAppContext) {
     let (one, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1256,9 +1254,9 @@ fn a_refused_send_comes_back_once_to_each_window_of_its_session(cx: &mut TestApp
     assert_eq!(notifications(cx, two), 1);
 }
 
-/// A send the engine closed on as the session opened again (it switched
-/// between Chat and Agent) never went. It comes back to the composer, and
-/// nothing more is said.
+/// Switching between Chat and Agent reopens the session. If the engine
+/// closes before sending the message, return it to the composer without a
+/// notification.
 #[gpui_kit::test]
 fn a_send_closed_on_as_the_session_opened_again_comes_back(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1274,8 +1272,8 @@ fn a_send_closed_on_as_the_session_opened_again_comes_back(cx: &mut TestAppConte
     assert_eq!(notifications(cx, window), 0);
 }
 
-/// A send Arko refuses after the window moved to another session goes back
-/// to its session's kept draft, and the window names the session it was for.
+/// After a session switch, return a refused message to its original draft
+/// and name that session in the notification.
 #[gpui_kit::test]
 fn a_send_refused_after_the_window_moved_on_goes_back_to_its_draft(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1303,8 +1301,8 @@ fn a_send_refused_after_the_window_moved_on_goes_back_to_its_draft(cx: &mut Test
     assert_eq!(notifications(cx, window), 1);
 }
 
-/// A send whose verdict never came, after the window moved to another
-/// session, may not have gone. It goes back to its session's kept draft.
+/// A missing verdict after a session switch leaves delivery uncertain.
+/// Restore the message to its original draft.
 #[gpui_kit::test]
 fn a_send_without_a_verdict_after_the_window_moved_on_goes_back(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1326,8 +1324,6 @@ fn a_send_without_a_verdict_after_the_window_moved_on_goes_back(cx: &mut TestApp
     assert_eq!(notifications(cx, window), 1);
 }
 
-/// A refused send whose composer took more words meanwhile comes back
-/// after them, rather than not at all.
 #[gpui_kit::test]
 fn a_refused_send_joins_what_was_typed_since(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1344,8 +1340,8 @@ fn a_refused_send_joins_what_was_typed_since(cx: &mut TestAppContext) {
     assert_eq!(notifications(cx, window), 1, "why it didn't go");
 }
 
-/// Words that come back while a message of their session is being edited
-/// join the draft the edit put aside, so ending the edit brings them back.
+/// If the session is editing an earlier message, append returned text to
+/// the draft set aside for the edit. Restore both when editing ends.
 #[gpui_kit::test]
 fn words_back_during_an_edit_come_back_after_it(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1373,8 +1369,9 @@ fn words_back_during_an_edit_come_back_after_it(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&view, cx), "Go on.");
 }
 
-/// A send refused after its window moved on comes back in another window
-/// that shows its session, whose own draft would otherwise be kept over it.
+/// If the sender has switched sessions, restore a refused message in
+/// another window showing the original session. Preserve both the draft
+/// in that window and the returned message.
 #[gpui_kit::test]
 fn a_send_refused_after_its_window_moved_on_comes_back_where_its_session_shows(
     cx: &mut TestAppContext,
@@ -1403,8 +1400,8 @@ fn a_send_refused_after_its_window_moved_on_comes_back_where_its_session_shows(
     assert_eq!(composer_text(&view, cx), "Go on.");
 }
 
-/// A send refused after the window that sent it closed gives its words back
-/// to the session's kept draft, though no window of it is left to take them.
+/// If the sending window closed and no other window shows the session,
+/// restore a refused message to its saved draft.
 #[gpui_kit::test]
 fn a_send_refused_after_its_window_closed_goes_back_to_its_draft(cx: &mut TestAppContext) {
     let (one, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1428,9 +1425,9 @@ fn a_send_refused_after_its_window_closed_goes_back_to_its_draft(cx: &mut TestAp
     );
 }
 
-/// Words given back to a session outlive the other windows that show it. A
-/// window that hasn't seen them, with nothing new of its own, keeps no
-/// older draft over them.
+/// Preserve returned messages when other windows leave the same session.
+/// An unchanged older draft from a window that missed the refusal must
+/// not replace the restored text.
 #[gpui_kit::test]
 fn words_given_back_outlive_the_other_windows_showing_their_session(cx: &mut TestAppContext) {
     let (one, origin, session) = session_in_workspace(cx, 1300.);
@@ -1456,7 +1453,8 @@ fn words_given_back_outlive_the_other_windows_showing_their_session(cx: &mut Tes
         })
     });
     cx.run_until_parked();
-    // Each of the two leaves the session, the one that has the words first.
+    // Leave the session in both windows, starting with the one that has
+    // the returned text.
     let view = cx.read(|cx| second.read(cx).session_view().clone());
     let windows = if composer_text(&view, cx) == "Go on." {
         [(two, &second), (three, &third)]
@@ -1478,13 +1476,13 @@ fn words_given_back_outlive_the_other_windows_showing_their_session(cx: &mut Tes
     );
 }
 
-/// The text of the session `key`'s kept draft.
+/// Returns the saved draft text for session `key`.
 fn kept_draft(cx: &mut TestAppContext, key: &str) -> Option<String> {
     cx.read(|cx| crate::drafts::get(key, cx))
         .map(|draft| draft.text)
 }
 
-/// Long enough for typing to rest and the draft to be kept.
+/// Waits for the composer to save after a pause in typing.
 fn rest(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
@@ -1513,8 +1511,8 @@ fn show_in(
     });
 }
 
-/// A send from a window that never had the other window's draft leaves it
-/// kept, when the window moves on and when the other one does.
+/// Preserve a draft when a different window sends without ever seeing it.
+/// The draft survives both windows switching sessions.
 #[gpui_kit::test]
 fn a_send_from_another_window_keeps_the_draft_it_never_had(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1529,9 +1527,9 @@ fn a_send_from_another_window_keeps_the_draft_it_never_had(cx: &mut TestAppConte
     assert_eq!(kept_draft(cx, "s1").as_deref(), Some("Count the pears"));
 }
 
-/// A refusal that comes back to the window that sent it goes to its other
-/// window too, after what that one holds, and both are kept as the windows
-/// move on.
+/// When a refusal reaches the sender, append the message to the other
+/// window's draft too. Preserve both texts after both windows leave the
+/// session.
 #[gpui_kit::test]
 fn a_refusal_where_it_was_sent_keeps_the_other_windows_words(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1554,8 +1552,8 @@ fn a_refusal_where_it_was_sent_keeps_the_other_windows_words(cx: &mut TestAppCon
     );
 }
 
-/// The window that sent holds only the words that came back, and the other
-/// window holds them after its own. Whichever moves on last, both are kept.
+/// One window has only the returned text. The other has it after its own
+/// draft. Preserve both regardless of which window leaves last.
 #[gpui_kit::test]
 fn the_window_that_sent_moving_on_last_keeps_the_other_windows_words(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1574,9 +1572,9 @@ fn the_window_that_sent_moving_on_last_keeps_the_other_windows_words(cx: &mut Te
     );
 }
 
-/// Three windows show one session, two of them with words of their own. The
-/// third sends, moves on, and is refused. Each of the other two keeps its own
-/// words, with the ones that came back after them, once.
+/// Two of three windows have their own drafts. The third sends a message
+/// and switches sessions before the refusal. Append the returned message
+/// once to each of the other drafts.
 #[gpui_kit::test]
 fn words_given_back_join_each_windows_own_words_once(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1602,9 +1600,8 @@ fn words_given_back_join_each_windows_own_words_once(cx: &mut TestAppContext) {
     assert!(kept_draft(cx, "s1").is_some_and(|kept| kept.ends_with("\n\nGo on.")));
 }
 
-/// Typing in one window leaves another window's unsent words out of its
-/// composer, so Enter sends only what it shows. The other window's words are
-/// still kept when it moves on.
+/// Enter sends only what's visible in this composer. Keep unsent text
+/// from another window separate and save it when that window leaves.
 #[gpui_kit::test]
 fn typing_in_one_window_leaves_the_other_windows_words_out(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1625,8 +1622,8 @@ fn typing_in_one_window_leaves_the_other_windows_words_out(cx: &mut TestAppConte
     assert_eq!(kept_draft(cx, "s1").as_deref(), Some("Count the pears"));
 }
 
-/// A composer the user empties stays empty, and the newer words another
-/// window kept meanwhile stay kept.
+/// Clearing one composer leaves it empty and preserves newer text saved
+/// in another window.
 #[gpui_kit::test]
 fn an_emptied_composer_stays_empty_beside_another_windows_words(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1644,8 +1641,8 @@ fn an_emptied_composer_stays_empty_beside_another_windows_words(cx: &mut TestApp
     assert_eq!(kept_draft(cx, "s1").as_deref(), Some("world"));
 }
 
-/// A window that still shows words another window has sent doesn't keep
-/// them again when it moves on.
+/// A window leaving a session must not restore text sent elsewhere even
+/// if it still displays that text.
 #[gpui_kit::test]
 fn a_window_showing_words_sent_elsewhere_doesnt_keep_them(cx: &mut TestAppContext) {
     let (one, _, session) = session_in_workspace(cx, 1300.);
@@ -1659,8 +1656,6 @@ fn a_window_showing_words_sent_elsewhere_doesnt_keep_them(cx: &mut TestAppContex
     assert_eq!(kept_draft(cx, "s1"), None);
 }
 
-/// Words that come back to a window that already holds them aren't added
-/// again.
 #[gpui_kit::test]
 fn words_given_back_come_once_to_a_window_that_holds_them(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1684,8 +1679,6 @@ fn accept_all(session: &Entity<crate::live::LiveSession>, cx: &mut TestAppContex
     cx.run_until_parked();
 }
 
-/// Words given back while the next message was being typed, sent with it,
-/// don't come back as a draft.
 #[gpui_kit::test]
 fn words_sent_with_the_next_message_dont_stay_as_a_draft(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1702,8 +1695,8 @@ fn words_sent_with_the_next_message_dont_stay_as_a_draft(cx: &mut TestAppContext
     assert_eq!(composer_text(&view, cx), "");
 }
 
-/// Words given back to a box that already holds them, because the user typed
-/// them again over a kept draft, are sent once and leave no draft behind.
+/// If the user retyped a refused message over an existing draft, send one
+/// copy and leave the draft empty.
 #[gpui_kit::test]
 fn words_given_back_to_a_box_that_holds_them_leave_no_draft_once_sent(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1729,8 +1722,8 @@ fn words_given_back_to_a_box_that_holds_them_leave_no_draft_once_sent(cx: &mut T
     );
 }
 
-/// The same, where some of what was typed had been kept before the words
-/// came back.
+/// Resending the returned text clears the draft even if part of the new
+/// text had been saved before the refusal.
 #[gpui_kit::test]
 fn words_resent_with_more_typed_dont_stay_as_a_draft(cx: &mut TestAppContext) {
     let (one, first, session) = session_in_workspace(cx, 1300.);
@@ -1748,8 +1741,6 @@ fn words_resent_with_more_typed_dont_stay_as_a_draft(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&view, cx), "");
 }
 
-/// Words deleted in one window don't come back from another window that
-/// still shows them.
 #[gpui_kit::test]
 fn words_deleted_in_one_window_dont_come_back_from_another(cx: &mut TestAppContext) {
     let (one, _, session) = session_in_workspace(cx, 1300.);
@@ -1765,8 +1756,6 @@ fn words_deleted_in_one_window_dont_come_back_from_another(cx: &mut TestAppConte
     assert_eq!(kept_draft(cx, "s1"), None);
 }
 
-/// A window that changed nothing, moving on, leaves the words another window
-/// changed since in place of its older ones.
 #[gpui_kit::test]
 fn a_window_with_nothing_new_leaves_another_windows_edit(cx: &mut TestAppContext) {
     let (one, _, session) = session_in_workspace(cx, 1300.);
@@ -1782,8 +1771,8 @@ fn a_window_with_nothing_new_leaves_another_windows_edit(cx: &mut TestAppContext
     assert_eq!(kept_draft(cx, "s1").as_deref(), Some("Stop."));
 }
 
-/// A login file chosen for a question another window answered meanwhile
-/// answers nothing, and the engine's next question waits for its own answer.
+/// Ignore a login file chosen for a prompt that another window already
+/// answered. Leave the next prompt open for its own answer.
 #[gpui_kit::test]
 fn a_login_chosen_for_an_answered_question_leaves_the_next_one_waiting(cx: &mut TestAppContext) {
     use crate::live::{Credentials, McpRequest, PromptAnswer, PromptKind};
@@ -1806,8 +1795,8 @@ fn a_login_chosen_for_an_answered_question_leaves_the_next_one_waiting(cx: &mut 
     act(cx, one, |window, cx| window.click("credentials-login", cx));
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|_| Some(vec!["/home/ada/.codex/auth.json".into()]));
-    // The file is chosen, and before the first window uses it, the second
-    // answers the question.
+    // The second window answers after the user picks a file but before
+    // the first window uses it.
     cx.update_window(two, |_, window, cx| {
         window.render_frame(cx);
         window.click("credentials-again", cx);
@@ -1825,8 +1814,8 @@ fn a_login_chosen_for_an_answered_question_leaves_the_next_one_waiting(cx: &mut 
     act(cx, two, |window, cx| assert!(window.has_active_dialog(cx)));
 }
 
-/// A question the engine asks after the user closed the session as it
-/// opened is answered for them, without a dialog, so it doesn't open.
+/// If a session closes while opening, cancel any later prompt without a
+/// dialog to prevent the session from opening.
 #[gpui_kit::test]
 fn a_question_after_a_close_is_answered_cancel(cx: &mut TestAppContext) {
     use crate::live::{Credentials, KeyEntry, PromptAnswer, PromptKind};
@@ -1849,8 +1838,8 @@ fn a_question_after_a_close_is_answered_cancel(cx: &mut TestAppContext) {
     assert_eq!(answer.try_recv(), Ok(PromptAnswer::Cancel));
 }
 
-/// A delete waiting on a session that doesn't close in time gives up and
-/// says so, rather than wait forever or delete it later.
+/// If closing the session times out, abandon the deletion and report the
+/// failure. Don't delete the session later.
 #[gpui_kit::test]
 fn a_delete_waiting_on_a_close_that_never_ends_gives_up(cx: &mut TestAppContext) {
     let (window, _, session) = session_in_workspace(cx, 1300.);
@@ -1871,8 +1860,9 @@ fn a_delete_waiting_on_a_close_that_never_ends_gives_up(cx: &mut TestAppContext)
     assert_eq!(notifications(cx, window), 1);
 }
 
-/// A cache refresh's message answered before the session opened again, or
-/// after, makes no turn of the next engine count as the refresh's.
+/// A cache refresh can receive its answer before or after the session
+/// reopens. Neither case should suppress news about the new engine's
+/// turns.
 #[gpui_kit::test]
 fn a_refresh_answered_around_a_reopen_leaves_the_next_turns_as_news(cx: &mut TestAppContext) {
     start(cx);
@@ -1907,9 +1897,9 @@ fn a_refresh_answered_around_a_reopen_leaves_the_next_turns_as_news(cx: &mut Tes
     assert!(!turn(cx), "answered after");
 }
 
-/// The question about continuing a worker is about the attempt to open the
-/// session that refused the message. Once the session opened again,
-/// Continue sends nothing, and the message stays in the composer.
+/// A confirmation belongs to the session attempt that refused the
+/// message. After reopening, Continue sends nothing and the message stays
+/// in the composer.
 #[gpui_kit::test]
 fn opening_again_drops_the_question_about_continuing_a_worker(cx: &mut TestAppContext) {
     let (window, view, session) = session_with_uncached_worker(cx);
@@ -1922,8 +1912,8 @@ fn opening_again_drops_the_question_about_continuing_a_worker(cx: &mut TestAppCo
     assert_eq!(composer_text(&view, cx), "/message r1 Go on.");
 }
 
-/// Why Arko refused a command the status bar sent shows in the window
-/// while it shows that session, and not over another.
+/// Show the reason for a refused status bar command only while the window
+/// displays the original session.
 #[gpui_kit::test]
 fn a_refused_command_says_why_only_over_its_session(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1955,9 +1945,9 @@ fn a_refused_command_says_why_only_over_its_session(cx: &mut TestAppContext) {
     assert_eq!(notifications(cx, window), 1);
 }
 
-/// What was sent to a session whose attempt to open failed never went. It
-/// goes back to the session's kept draft, in the order sent, after what
-/// the composer held, though the window left the session as it failed.
+/// When opening fails, return unsent messages to the saved draft even if
+/// the window has switched sessions. Append them in order after any
+/// existing text.
 #[gpui_kit::test]
 fn what_a_session_that_failed_to_open_was_sent_goes_back_to_its_draft(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -1975,9 +1965,9 @@ fn what_a_session_that_failed_to_open_was_sent_goes_back_to_its_draft(cx: &mut T
     );
 }
 
-/// An image sent alone to a session that was resuming, whose open failed,
-/// comes back with that session's draft, so it's in the composer once the
-/// session shows again.
+/// Restore an image sent alone while resuming a session if the session
+/// fails to open. Show it with the draft the next time the session
+/// appears.
 #[gpui_kit::test]
 fn an_image_sent_to_a_session_that_failed_to_open_comes_back_with_it(cx: &mut TestAppContext) {
     let (window, workspace, session) = session_in_workspace(cx, 1300.);
@@ -2001,7 +1991,7 @@ fn an_image_sent_to_a_session_that_failed_to_open_comes_back_with_it(cx: &mut Te
     session.update(cx, |session, cx| session.fail_for_tests(cx));
     act(cx, window, |_, _| {});
     assert!(cx.read(|cx| workspace.read(cx).live_session().is_none()));
-    // Shown again, as it opens again.
+    // Show the session again while it reopens.
     let again = cx.new(|cx| crate::live::LiveSession::for_tests("s1", cx));
     act(cx, window, |window, cx| {
         workspace.update(cx, |workspace, cx| {
@@ -2012,8 +2002,8 @@ fn an_image_sent_to_a_session_that_failed_to_open_comes_back_with_it(cx: &mut Te
     assert_eq!(cx.read(|cx| composer.read(cx).images().len()), 1);
 }
 
-/// A new session's first message, with its image, comes back to the new
-/// session's composer when the session fails to open.
+/// If a new session fails to open, return the first message and its image
+/// to the new session composer.
 #[gpui_kit::test]
 fn a_new_sessions_first_message_comes_back_when_it_fails_to_open(cx: &mut TestAppContext) {
     let (window, workspace, _) = session_in_workspace(cx, 1300.);
@@ -2119,8 +2109,8 @@ fn turning_code_ligatures_off_reaches_the_code_font_and_outlasts_a_theme_change(
 ) {
     start(cx);
     let _ = open(cx, 1300.);
-    // The theme's copy, which the app's own code text reads, and the one
-    // GPUI Kit's text views read.
+    // Check both theme copies. Studio uses one for code and GPUI Kit uses
+    // the other for text views.
     let features = |cx: &mut TestAppContext| {
         cx.read(|cx| {
             (
@@ -2207,7 +2197,7 @@ fn the_theme_list_asks_once_then_previews_after_a_rest(cx: &mut TestAppContext) 
     });
     let name = |cx: &mut TestAppContext| cx.read(|cx| Theme::global(cx).theme_name().to_string());
 
-    // The first time, the notice comes before any preview.
+    // Show the notice before the first preview.
     act(cx, window, |window, cx| {
         window.click("dark-theme-button", cx)
     });
@@ -2367,8 +2357,8 @@ fn a_new_session_picks_chat_or_agent_in_its_empty_transcript(cx: &mut TestAppCon
     });
 }
 
-/// Chat | Agent's segments sit the same inset from the switch's outer edge on
-/// every side, the inset their corners are taken in by.
+/// Inset the Chat and Agent segments equally on every side. Reduce the
+/// corner radius by the same amount.
 #[gpui_kit::test]
 fn the_mode_switch_holds_its_segments_one_inset_inside_its_edge(cx: &mut TestAppContext) {
     start(cx);
@@ -2450,7 +2440,7 @@ fn a_long_draft_folder_stays_inside_its_pane(cx: &mut TestAppContext) {
     }
 }
 
-/// Opens the command palette, types `query` and takes the first match.
+/// Opens the command palette, types `query`, and selects the first match.
 fn run_from_palette(cx: &mut TestAppContext, window: AnyWindowHandle, query: &str) {
     act(cx, window, |window, cx| window.press("secondary-k", cx));
     act(cx, window, |window, cx| {
@@ -2485,8 +2475,8 @@ fn the_command_palette_runs_commands_in_the_window(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| workspace.read(cx).settings().is_none()));
 }
 
-/// The View menu's Show Markdown source, as the menus have it now: whether
-/// it is checked, and whether it is disabled.
+/// Returns whether View › Show Markdown source is checked and whether
+/// it's disabled.
 fn markdown_source_item(cx: &mut TestAppContext) -> (bool, bool) {
     use gpui_kit::OwnedMenuItem;
     use gpui_kit::component::GlobalState;
@@ -2512,10 +2502,10 @@ fn markdown_source_item(cx: &mut TestAppContext) -> (bool, bool) {
     })
 }
 
-/// View › Show Markdown source and the command palette's entry for it turn
-/// the session's source view on and off. The menu item is checked while it
-/// is on, and disabled while Settings has Markdown off, as there is nothing
-/// to show then.
+/// Toggle the session's Markdown source view from the View menu or the
+/// command palette. Check the menu item while source is visible. Disable
+/// it when Markdown is off in Settings because all text already appears
+/// as written.
 #[gpui_kit::test]
 fn show_markdown_source_is_in_the_view_menu_and_the_command_palette(cx: &mut TestAppContext) {
     start(cx);
@@ -2626,9 +2616,9 @@ fn the_shortcuts_sheet_opens_on_mod_slash_and_searches(cx: &mut TestAppContext) 
     });
 }
 
-/// Smooth typing reaches every text field as it changes, the ones GPUI Kit
-/// builds for itself (the Settings search, number inputs, a Select's
-/// filter) included, which follow the kit's default for the app.
+/// Apply changes to Smooth typing to every field. GPUI Kit's own fields
+/// use the app default, including the Settings search, number inputs, and
+/// the filter in a Select.
 #[gpui_kit::test]
 fn every_text_field_follows_smooth_typing(cx: &mut TestAppContext) {
     use gpui_kit::component::input::{InputState, app_smooth_caret};
@@ -2779,20 +2769,21 @@ fn the_font_pickers_offer_only_what_the_settings_keep(cx: &mut TestAppContext) {
     act(cx, window, |window, cx| window.press("secondary-,", cx));
     act(cx, window, |window, _| {
         assert!(window.try_find("settings-page").is_some());
-        // A family and a size: no weight, line height or features.
+        // Offer family and size but omit weight, line height, and font
+        // features.
         assert!(window.try_find("font-picker-weight").is_none());
     });
 }
 
-/// Draws the window's frame, as the display asks for it.
+/// Draws one frame as the display would request it.
 fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
 }
 
-/// A frame drawn for another view of the window (the status bar's clock, the
-/// sidebar's spinner) takes the session view from the frame before.
+/// Reuse the previous session view when another view requests a frame
+/// (for example, the status bar clock or sidebar spinner).
 #[gpui_kit::test]
 fn a_frame_for_another_view_leaves_the_session_view_as_it_was(cx: &mut TestAppContext) {
     start(cx);
@@ -2814,8 +2805,8 @@ fn a_frame_for_another_view_leaves_the_session_view_as_it_was(cx: &mut TestAppCo
     assert_eq!(cx.read(|cx| view.read(cx).render_count()), drawn);
 }
 
-/// What the session view shows from the preferences, the send key in the
-/// Send button's tooltip among it, is drawn again when a preference changes.
+/// Redraw the session view when a preference changes. The Send tooltip
+/// should reflect the current send key.
 #[gpui_kit::test]
 fn the_session_view_draws_again_for_a_changed_preference(cx: &mut TestAppContext) {
     start(cx);
@@ -2830,7 +2821,7 @@ fn the_session_view_draws_again_for_a_changed_preference(cx: &mut TestAppContext
     assert!(cx.read(|cx| view.read(cx).render_count()) > drawn);
 }
 
-/// The session view of the workspace, and how many times it has been drawn.
+/// Returns the workspace's session view and its render count.
 fn session_view_of(
     cx: &mut TestAppContext,
     workspace: &Entity<Workspace>,
@@ -2842,7 +2833,6 @@ fn times_drawn(cx: &mut TestAppContext, view: &Entity<crate::session_view::Sessi
     cx.read(|cx| view.read(cx).render_count())
 }
 
-/// A new theme reaches the kept session view.
 #[gpui_kit::test]
 fn the_session_view_draws_again_for_a_changed_theme(cx: &mut TestAppContext) {
     start(cx);
@@ -2857,7 +2847,6 @@ fn the_session_view_draws_again_for_a_changed_theme(cx: &mut TestAppContext) {
     assert!(times_drawn(cx, &view) > drawn);
 }
 
-/// The kept session view fits a window that changed size.
 #[gpui_kit::test]
 fn the_session_view_draws_again_when_the_window_is_resized(cx: &mut TestAppContext) {
     start(cx);
@@ -2872,8 +2861,8 @@ fn the_session_view_draws_again_when_the_window_is_resized(cx: &mut TestAppConte
     assert!(times_drawn(cx, &view) > drawn);
 }
 
-/// What is typed in the composer reaches the kept session view, which turns
-/// the Send button on.
+/// Typing in the composer updates the cached session view and enables
+/// Send.
 #[gpui_kit::test]
 fn the_session_view_draws_again_for_what_is_typed(cx: &mut TestAppContext) {
     start(cx);

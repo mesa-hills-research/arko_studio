@@ -1,9 +1,11 @@
-//! Session info (click the title, Session › Info, or the palette): the
-//! session's folder, mode and models, its handover sizes and context window,
-//! its settings, its MCP servers, skills and indexes, the notes its main
-//! agent keeps, its ID and data folder. The settings that can change while
-//! it runs change here, through the same commands the terminal sends. Those
-//! fixed once the conversation started say so.
+//! Open Session info from the title, Session › Info, or the command
+//! palette. The popover shows the session folder, mode, models, handover
+//! sizes, and context window. It lists settings, MCP servers, skills,
+//! indexes, the main agent's notes, the session ID, and the data folder.
+//!
+//! Studio changes live settings through the same commands as the terminal
+//! app. The popover identifies settings that can't change once a
+//! conversation starts.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,19 +39,19 @@ use crate::workers::{
 };
 use arko::workers;
 
-/// Why some settings can't change any more.
+/// The reason some settings can no longer change.
 pub const FIXED: &str = "Fixed once the conversation started.";
 
-/// Why the tools can't change while a turn works, as Arko says it.
+/// Arko's reason for disabling tool changes during a turn.
 const TOOLS_AFTER_TURN: &str = "Change tools after the turn ends.";
 
-/// How long a switch or a segment shows the user's choice before the
-/// session's status does (the status comes about half a second after a
-/// change, and says why not when the session refused it).
+/// The time a switch or segment displays the user's choice before
+/// deferring to session status. Status updates arrive about half a second
+/// after a change and explain any refusal.
 pub const HOLD: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// What a control (by its id) shows of `settings`: "on" or "off" for a
-/// switch, the choice's name for a segmented group.
+/// Returns the displayed value from `settings` for a control ID. Switches
+/// use "on" or "off" and segmented groups use the choice name.
 fn current(control: &str, settings: &arko::remote::LiveSettings) -> Option<String> {
     let switch = |on: bool| Some(if on { "on" } else { "off" }.to_string());
     match control {
@@ -68,7 +70,7 @@ fn current(control: &str, settings: &arko::remote::LiveSettings) -> Option<Strin
     }
 }
 
-/// Which tools the agents are offered, as a control's choice says it.
+/// Returns the control label for the tools available to agents.
 pub fn tools_label(tools: Tools) -> &'static str {
     match tools {
         Tools::Classic => "Classic",
@@ -77,13 +79,13 @@ pub fn tools_label(tools: Tools) -> &'static str {
     }
 }
 
-/// The round sizes Arko's /settings steps the context window through,
-/// between a model's default and the most it takes.
+/// Intermediate context window sizes in Arko's `/settings` between the
+/// model's default and maximum.
 const WINDOW_STEPS: [usize; 6] = [300_000, 400_000, 500_000, 600_000, 700_000, 800_000];
 
-/// The sizes the context window offers for the model of `window`, as
-/// Arko's /settings steps through them: its default, the round sizes
-/// between, and the most it takes.
+/// Lists the context sizes for the model in `window` using the same steps
+/// as Arko's `/settings`. Includes the default, intermediate round sizes,
+/// and the maximum.
 fn window_sizes(window: &WindowSetting) -> Vec<usize> {
     std::iter::once(window.default)
         .chain(
@@ -95,8 +97,8 @@ fn window_sizes(window: &WindowSetting) -> Vec<usize> {
         .collect()
 }
 
-/// The command that sets the context window of the model of `window` to
-/// `size`, with `default` and `max` for its ends.
+/// Builds the command to set the model's context window to `size`. Use
+/// `default` and `max` at the two limits.
 fn window_command(window: &WindowSetting, size: usize) -> String {
     let size = if size == window.default {
         "default".to_string()
@@ -118,9 +120,8 @@ fn window_about(window: &WindowSetting) -> String {
     )
 }
 
-/// A choice of who picks the workers' models as one word, the one its
-/// command takes with a capital, for a segment of the info's control. The
-/// segment's tooltip has Arko's label.
+/// Capitalizes the command argument for the segment that selects who
+/// chooses worker models. The tooltip uses Arko's full label.
 fn short_choice(choice: ModelChoice) -> String {
     let name = choice.name();
     let mut letters = name.chars();
@@ -134,15 +135,15 @@ fn short_choice(choice: ModelChoice) -> String {
 struct Held {
     control: &'static str,
     value: String,
-    /// What the status said of the control when the choice was made. Once
-    /// it says anything else, the session has answered (or the setting
-    /// changed some other way, such as a command typed), and the status
-    /// shows.
+    /// The value reported when the user made the choice. A different
+    /// value means the session responded or another action changed the
+    /// setting (for example, a typed command). The reported value then
+    /// replaces the pending choice.
     before: Option<String>,
     _expires: Task<()>,
 }
 
-/// What the session's details say, read off the UI thread.
+/// Session details loaded off the UI thread.
 #[derive(Debug, Clone)]
 pub struct Facts {
     pub session: SessionFacts,
@@ -150,18 +151,19 @@ pub struct Facts {
     pub skills: Result<SkillsFacts, String>,
     /// The workspace's search indexes.
     pub indexes: Vec<IndexFacts>,
-    /// The notes the main agent keeps in the session's folder, or why the
-    /// file can't be read.
+    /// The main agent's notes in the session folder or the reason the
+    /// file couldn't be read.
     pub notes: Result<Vec<Note>, String>,
 }
 
-/// Who a kept note is for, as the info says it ("For the main agent").
+/// Labels a saved note's audience in Session info ("For the main agent").
 fn note_audience(note: &Note) -> String {
     format!("For {}", note.audience.describe())
 }
 
-/// A handover size as the info shows it and `/handover-at` takes it:
-/// "950k" for whole thousands, else all of it ("950,500"), never rounded.
+/// Formats the exact handover size for Session info and `/handover-at`.
+/// Uses "950k" for whole thousands and the full count ("950,500")
+/// otherwise. Never rounds.
 pub fn handover_value(tokens: usize) -> String {
     if tokens.is_multiple_of(1000) {
         return format!("{}k", tokens / 1000);
@@ -177,9 +179,9 @@ pub fn handover_value(tokens: usize) -> String {
     grouped
 }
 
-/// What new workers on the session's worker model hand over at, when a size
-/// set for that model differs from the workers' size `group` ("300k for new
-/// workers on sonnet"), as `/session` says it in the terminal.
+/// Formats a handover size set for the session's worker model when it
+/// differs from the worker default `group`. Uses the terminal's
+/// `/session` format ("300k for new workers on sonnet").
 fn workers_model_size(handover: &HandoverFacts, group: usize) -> Option<String> {
     let model = handover.workers_model_size.as_ref()?;
     (handover.workers_at != group).then(|| {
@@ -193,9 +195,9 @@ fn workers_model_size(handover: &HandoverFacts, group: usize) -> Option<String> 
 use arko::commands::{parse_background_after, parse_handover_size};
 use arko::monitors::{self, Wakes, parse_wakes};
 
-/// How long monitors' warnings wake the agent, as a number the fields
-/// compare: its seconds (a day at most), 0 for never, `u64::MAX` for always,
-/// or one less for auto.
+/// Converts the time during which monitor warnings can wake the agent to
+/// a number for field comparisons. Uses seconds up to one day, 0 for
+/// never, `u64::MAX` for always, and one less for auto.
 fn wakes_number(wakes: Wakes) -> u64 {
     match wakes {
         Wakes::Never => 0,
@@ -205,8 +207,8 @@ fn wakes_number(wakes: Wakes) -> u64 {
     }
 }
 
-/// After how long a running command moves to the background, as
-/// `/background-after` takes it: "off", "90s", "10m", "1h".
+/// Formats the delay before a running command moves to the background in
+/// `/background-after` syntax ("off", "90s", "10m", or "1h").
 pub fn background_value(seconds: u64) -> String {
     match seconds {
         0 => "off".into(),
@@ -216,9 +218,9 @@ pub fn background_value(seconds: u64) -> String {
     }
 }
 
-/// The command that sets `field` to what was typed (`text`), `None` when
-/// it says nothing or what is set already (`current`), `Err` with why the
-/// text can't be taken.
+/// Builds the command to set `field` from `text`. Returns `None` for
+/// empty input or the current value (`current`). Returns `Err` with the
+/// reason for invalid input.
 pub fn field_command(field: Field, text: &str, current: u64) -> Result<Option<String>, String> {
     if text.trim().is_empty() {
         return Ok(None);
@@ -241,7 +243,7 @@ pub fn field_command(field: Field, text: &str, current: u64) -> Result<Option<St
     }))
 }
 
-/// The fields typed into.
+/// Editable text fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     HandoverMain,
@@ -251,7 +253,8 @@ pub enum Field {
 }
 
 impl Field {
-    /// The setting the field changes, in `reading`: tokens or seconds.
+    /// Returns the setting for this field in `reading` in tokens or
+    /// seconds.
     fn current(self, reading: &Reading) -> u64 {
         let settings = &reading.settings;
         match self {
@@ -280,8 +283,7 @@ impl Field {
     }
 }
 
-/// What the info says of a session it isn't connected to (previews and
-/// screenshots).
+/// Session details for previews and screenshots without a live session.
 #[derive(Debug, Clone)]
 pub struct Preview {
     pub title: String,
@@ -302,20 +304,20 @@ struct About {
     reading: Arc<Reading>,
 }
 
-/// The info of the session a window shows, for its popover.
+/// The Session info popover for the current window's session.
 pub struct SessionInfo {
     session: Option<Entity<LiveSession>>,
     preview: Option<Preview>,
     facts: Option<Facts>,
-    /// The session and its opening the facts are read for.
+    /// The session and opening attempt these details belong to.
     facts_for: Option<(EntityId, u64)>,
-    /// The info shows: its facts follow the session's openings.
+    /// Whether Session info is visible and follows session openings.
     open: bool,
-    /// Choices shown until the session's status does.
+    /// Choices displayed until session status catches up.
     held: Vec<Held>,
     /// The session opening these pending choices and errors belong to.
     controls_for: Option<(EntityId, u64)>,
-    /// Why what's typed in a field can't be taken.
+    /// Validation errors by field.
     errors: std::collections::HashMap<Field, SharedString>,
     fields: Vec<(Field, Entity<InputState>)>,
     _load: Option<Task<()>>,
@@ -425,8 +427,8 @@ impl SessionInfo {
         }
     }
 
-    /// The info shows (`true`) or no longer does. Shown, its facts are
-    /// read, and read again when the session opens anew.
+    /// Sets whether the popover is visible. Loads details when it opens
+    /// and again if the session reopens while it's visible.
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
         if open {
@@ -437,17 +439,18 @@ impl SessionInfo {
         }
     }
 
-    /// While the info shows, reads the session's own facts again every
-    /// [`DETAILS_EVERY`](crate::live::DETAILS_EVERY), as a command can change
-    /// them (a handover size for a model) without the status saying so. Its
-    /// servers, skills, indexes and notes stay as read when it opened.
+    /// Refreshes session details every
+    /// [`DETAILS_EVERY`](crate::live::DETAILS_EVERY) while Session info
+    /// is visible. Commands can change a model's handover size without a
+    /// status update. Servers, skills, indexes, and notes retain their
+    /// values from when the popover opened.
     fn follow_session_facts(&mut self, cx: &mut Context<Self>) {
         self._follow = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(crate::live::DETAILS_EVERY)
                     .await;
-                // (The opening read for, whose facts alone it may change.)
+                // Apply the result only to the session opening it came from.
                 let Ok(details) = this.update(cx, |this, cx| {
                     let session = this.session.as_ref()?;
                     let live = session.read(cx);
@@ -476,9 +479,9 @@ impl SessionInfo {
         }));
     }
 
-    /// While the info shows, reads the facts of an opening of the session
-    /// they aren't read for: the session opened after the info, or opened
-    /// again (after a switch between Chat and Agent).
+    /// Reads details for the current opening attempt if Session info is
+    /// visible and hasn't loaded them yet. This covers a session that
+    /// opened after the popover or reopened after a mode switch.
     fn follow_facts(&mut self, cx: &mut Context<Self>) {
         if !self.open {
             return;
@@ -497,7 +500,7 @@ impl SessionInfo {
         self.session.as_ref()
     }
 
-    /// The field typed into for `field` (tests).
+    /// Returns the input for `field` in tests.
     #[cfg(test)]
     pub fn field(&self, field: Field) -> Entity<InputState> {
         self.fields
@@ -507,13 +510,12 @@ impl SessionInfo {
             .unwrap()
     }
 
-    /// What the details said when the info last opened.
+    /// Returns the details from the last time the popover opened.
     pub fn facts(&self) -> Option<&Facts> {
         self.facts.as_ref()
     }
 
-    /// Reads the session's details again, off the UI thread (as the info
-    /// opens).
+    /// Reloads session details off the UI thread when the popover opens.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let Some((details, dir, opening)) = self.session.as_ref().and_then(|session| {
             let live = session.read(cx);
@@ -600,8 +602,8 @@ impl SessionInfo {
             .detach();
     }
 
-    /// Shows `preview` and `facts`, with no session behind them (its
-    /// controls send nothing).
+    /// Shows `preview` and `facts` without a live session. The controls
+    /// send nothing.
     pub fn set_preview(
         &mut self,
         preview: Preview,
@@ -615,7 +617,8 @@ impl SessionInfo {
         cx.notify();
     }
 
-    /// The facts shown: the session's, else the preview's.
+    /// Returns the session details or the preview details if there's no
+    /// session.
     fn about(&self, cx: &App) -> Option<About> {
         if let Some(session) = &self.session {
             let live = session.read(cx);
@@ -682,7 +685,7 @@ impl SessionInfo {
         }
     }
 
-    /// Why what's typed in `field` can't be taken (tests).
+    /// Returns the validation error for `field` in tests.
     #[cfg(test)]
     pub fn error(&self, field: Field) -> Option<&SharedString> {
         self.errors.get(&field)
@@ -710,8 +713,8 @@ impl SessionInfo {
         }
     }
 
-    /// Sends `command`, which sets `control` to `value`, and shows that
-    /// value at once.
+    /// Sends `command` to set `control` to `value` and displays it
+    /// immediately.
     fn choose(
         &mut self,
         control: &'static str,
@@ -740,8 +743,8 @@ impl SessionInfo {
         cx.notify();
     }
 
-    /// The session's own keep-warm, and the cache timer's choices, which
-    /// change it for this session.
+    /// Shows the session's keep-warm setting and the timer menu options
+    /// for changing it in this session.
     fn keep_warm(&self, reading: &Reading, cx: &mut Context<Self>) -> AnyElement {
         let cache = &reading.cache;
         let times = crate::figures::Times::of(cx);
@@ -820,8 +823,8 @@ fn heading(text: &'static str, cx: &App) -> Div {
         .child(text)
 }
 
-/// A path, shortened under the home folder, with a button that shows it in
-/// the file manager.
+/// Displays a path with a button to open it in the file manager.
+/// Abbreviates paths under the home folder.
 fn path_value(id: &'static str, path: &Path, cx: &App) -> Div {
     let shown = shown_folder(path, cx.global::<HomeFolder>().0.as_deref());
     let reveal: PathBuf = path.to_path_buf();
@@ -1042,11 +1045,10 @@ impl Render for SessionInfo {
                     }
                 })
         };
-        // While the session can change them, the tools of its current
-        // conversation, or those it switches to, and what a change does.
-        // Arko takes a change only between turns.
-        // They show only what the status says, since its words go with the
-        // choice and a command typed in the composer may change it too.
+        // When tools can change, show the current or pending selection and
+        // explain its effect. Arko accepts changes only between turns. Use
+        // session status for both the selection and the explanation
+        // because a `/tools` command can change them too.
         let tools_view = cx.entity().downgrade();
         let tools = settings.tools.as_ref().map(|status| {
             let choose = Tools::ALL.map(|tools| {
@@ -1110,10 +1112,10 @@ impl Render for SessionInfo {
                 })
         };
 
-        // Where Arko can raise it (an OpenAI model on the ChatGPT login), the
-        // main agent's context window, its sizes as Arko's /settings steps
-        // through them, and what it does. It shows what the session's status
-        // says, and Arko takes a change while a turn works too.
+        // For OpenAI models with a ChatGPT login, Arko can increase the
+        // main agent's context window even during a turn. Use the sizes
+        // from `/settings` and explain the effect. Show the current size
+        // from session status.
         let window_view = cx.entity().downgrade();
         let context_window = settings.chatgpt_window.clone().map(|setting| {
             let sizes = window_sizes(&setting);
@@ -1143,8 +1145,8 @@ impl Render for SessionInfo {
                     }
                     menu
                 });
-            // A menu opened before the status said a new window closes, as
-            // its sizes and its mark are of the window before.
+            // Close any menu opened for the previous context window. Its sizes
+            // and check mark are stale.
             let status = SharedString::from(format!(
                 "context-window-of-{}-{}",
                 setting.model, setting.tokens
@@ -1358,7 +1360,6 @@ impl Render for SessionInfo {
                     .parse()
                     .unwrap_or(settings.worker_depth);
                 let copies = shown("message-copies") == "on";
-                // On, the session's own cap, or the one `on` sets.
                 let cap = (shown("worker-retry-cap") == "on").then(|| {
                     settings
                         .worker_retry_cap
@@ -1368,7 +1369,6 @@ impl Render for SessionInfo {
                     .into_iter()
                     .find(|billing| billing.name() == shown("worker-billing"))
                     .unwrap_or(settings.worker_billing);
-                // On, the session's own budget, or the one `on` sets.
                 let budget = (shown("api-budget") == "on")
                     .then(|| settings.api_budget.unwrap_or(workers::DEFAULT_BUDGET));
                 body = body
@@ -1515,9 +1515,8 @@ impl Render for SessionInfo {
                                 .into_iter()
                                 .enumerate()
                                 .map(|(ix, (name, description, from, path))| {
-                                    // A line of one part, why the skills
-                                    // couldn't be read or those left out,
-                                    // wraps.
+                                    // Allow single-part rows to wrap. They explain a read error or
+                                    // list omitted skills.
                                     let alone = [&name, &description, &from]
                                         .iter()
                                         .filter(|part| !part.is_empty())
@@ -1587,8 +1586,8 @@ impl Render for SessionInfo {
         if let Some(keep_warm) = keep_warm.take() {
             body = prompt_cache(body, keep_warm, cx);
         }
-        // The notes the main agent keeps, when it keeps some (or when the
-        // file can't be read).
+        // Show the main agent's notes if any exist or the file can't be
+        // read.
         if let Some(notes) = facts.as_ref().map(|facts| &facts.notes)
             && !matches!(notes, Ok(list) if list.is_empty())
         {
@@ -1673,7 +1672,7 @@ impl Render for SessionInfo {
                 ))
             });
 
-        // As tall as the window allows, scrolling past that.
+        // Scroll when the content exceeds 80% of the window height.
         let tallest = viewport.height * 0.8;
         v_flex()
             .id("session-info")
@@ -1693,15 +1692,15 @@ impl Render for SessionInfo {
     }
 }
 
-/// Which toggle a click chose: the first checked now that wasn't before. A
-/// click on the one chosen already chooses nothing.
+/// Returns the first newly checked toggle. Clicking the current choice
+/// selects nothing.
 fn clicked<const N: usize>(after: &[bool], before: [bool; N]) -> Option<usize> {
     (0..N).find(|ix| after.get(*ix).copied().unwrap_or(false) && !before[*ix])
 }
 
-/// The MCP servers, a line each ("files, 4 tools", "web, didn’t start
-/// (…)", "figma, stopped by the agent"), marked when an agent added one, with
-/// the names of the server's tools for its tooltip.
+/// Formats one line per MCP server. Examples include "files, 4 tools",
+/// "web, didn’t start (…)", and "figma, stopped by the agent". Marks
+/// servers added by an agent and includes tool names for each tooltip.
 pub fn mcp_lines(mcp: &McpFacts) -> Vec<(String, Option<String>)> {
     use arko::details::McpState;
     let mut lines: Vec<(String, Option<String>)> = mcp
@@ -1743,11 +1742,11 @@ pub fn mcp_lines(mcp: &McpFacts) -> Vec<(String, Option<String>)> {
     lines
 }
 
-/// The skills as Arko's `/skills` lists them, a line each by name: the
-/// skill's name, its description on one line, and in muted text where it
-/// comes from (`built in`, or the folder it's in under `home` as `~`) and
-/// whether it's always loaded, then for its tooltip where it is. The
-/// built-in skills left out are a muted line of their own.
+/// Lists skills by name in the format used by `/skills`. Each row shows
+/// the name, a one-line description, and the source in muted text (`built
+/// in` or a folder with `home` abbreviated to `~`). The muted text also
+/// indicates whether the skill always loads. The tooltip gives its
+/// location. Excluded built-in skills share a separate muted line.
 pub fn skills_lines(
     skills: &Result<SkillsFacts, String>,
     home: Option<&Path>,
@@ -1784,8 +1783,8 @@ pub fn skills_lines(
                 }
                 from.push_str("always loaded");
             }
-            // Who saved it, the models it is for and whether workers get
-            // it, as `/skills` says them.
+            // Match `/skills` by listing who saved the skill, which models can
+            // use it, and whether workers get it.
             for note in crate::backend::extensions::skill_notes(
                 skill.added.as_ref(),
                 &skill.models,
@@ -1819,8 +1818,8 @@ pub fn skills_lines(
     lines
 }
 
-/// The workspace's indexes in a line, as Arko's banner lists them ("arko
-/// (code, monitored), docs (docs)"), or `None` without any.
+/// Lists workspace indexes on one line like Arko's banner ("arko (code,
+/// monitored), docs (docs)"). Returns `None` if there are no indexes.
 pub fn indexes_text(indexes: &[IndexFacts]) -> Option<String> {
     if indexes.is_empty() {
         return None;
@@ -1842,8 +1841,9 @@ pub fn indexes_text(indexes: &[IndexFacts]) -> Option<String> {
     Some(text)
 }
 
-/// An index as the banner names it: its name, its kind, "lexical" when it's
-/// searched by keywords only, and whether an Arko keeps it current.
+/// Formats the index name and kind as in the banner. Includes "lexical"
+/// for keyword-only search and indicates whether this or another Arko
+/// instance keeps the index current.
 fn index_text(index: &IndexFacts) -> String {
     let lexical = if index.embeddings.is_some() {
         ""
@@ -1864,8 +1864,6 @@ fn index_text(index: &IndexFacts) -> String {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{
         Field, background_value, clicked, field_command, handover_value, index_text, indexes_text,
         mcp_lines, shown_folder, skills_lines, window_command, window_sizes, workers_model_size,
@@ -1876,10 +1874,10 @@ mod tests {
     };
     use std::path::{Path, PathBuf};
 
-    /// The sizes the context window offers are Arko's /settings steps, from
-    /// the model's default to the most it takes, and each sends the
-    /// terminal's `/context-window` for the model, `default` and `max` at
-    /// the ends.
+    /// Match the context window sizes in Arko's `/settings` from the
+    /// model's default to its maximum. Each choice sends
+    /// `/context-window` for that model. The extremes send `default` and
+    /// `max`.
     #[test]
     fn the_context_windows_sizes_are_arkos_steps() {
         use arko::remote::WindowSetting;
@@ -1913,9 +1911,8 @@ mod tests {
         }
     }
 
-    /// New workers on the session's worker model go by a size set for that
-    /// model, which the info says beside the workers' size while the two
-    /// differ.
+    /// New workers inherit the size set for the session's worker model.
+    /// Show it next to the workers' size when the two differ.
     #[test]
     fn a_size_for_the_workers_model_shows_beside_the_workers_size() {
         let handover = |model: Option<&str>| arko::details::HandoverFacts {
@@ -2012,7 +2009,7 @@ mod tests {
     #[test]
     fn a_click_in_a_group_is_the_toggle_that_changed() {
         assert_eq!(clicked(&[true, true, false], [false, true, false]), Some(0));
-        // The chosen one clicked again: nothing changes.
+        // Clicking the selected choice again changes nothing.
         assert_eq!(clicked(&[false, false, false], [false, true, false]), None);
         assert_eq!(clicked(&[false, true, false], [false, true, false]), None);
     }
@@ -2116,9 +2113,9 @@ mod tests {
             skills_lines(&Err("no folder".into()), Some(home)),
             [line("Couldn’t be read (no folder)", "", "")]
         );
-        // A line each by name, the description on one line, then where it
-        // comes from, its folder or built in. The built-in skills left out
-        // come last.
+        // List skills by name. Each line includes a one-line description
+        // and the source folder or built-in label. Put omitted built-in
+        // skills last.
         let always = SkillFacts {
             always: true,
             ..skill("house-rules", false, false)
@@ -2141,8 +2138,8 @@ mod tests {
             )
         };
         let pdf = shown_folder(&home.join(".agents/skills/pdf"), Some(home));
-        // Who saved it, the models it is for and that only the main agent
-        // gets it follow, as `/skills` says them.
+        // As in `/skills`, add who saved it, which models can use it, and
+        // that only the main agent gets it.
         let mut notes = skill("release-notes", false, false);
         notes.added = Some(arko::agent_added::SkillRecord {
             path: home.join(".claude/skills/release-notes"),
@@ -2238,7 +2235,7 @@ mod tests {
         );
     }
 
-    /// The indexes read in a line, which says when semantic search needs a
+    /// Summarize indexes on one line and say when semantic search needs a
     /// key.
     #[test]
     fn the_indexes_read_in_a_line() {
@@ -2263,8 +2260,8 @@ mod tests {
 
 #[cfg(test)]
 mod view_tests {
-    /// The info of a session with no live link, whose facts say `notes`, in
-    /// a window of its own, drawn once.
+    /// Renders Session info once in its own window for a session with
+    /// `notes` and no live link.
     fn info_with_notes(
         cx: &mut TestAppContext,
         dir: &std::path::Path,
@@ -2480,8 +2477,6 @@ mod view_tests {
         assert!(cx.read(|cx| b.read(cx).queued().is_empty()));
     }
 
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::Field;
     use crate::live::LiveSession;
     use crate::tests::{act, open, row_of};
@@ -2531,8 +2526,7 @@ mod view_tests {
         assert!(shows(window, cx, "session-info"));
     }
 
-    /// At the narrowest window, the info stays inside it, each label above
-    /// its value.
+    /// Stack labels above their values to fit even the narrowest window.
     #[gpui_kit::test]
     fn the_info_fits_a_narrow_window(cx: &mut TestAppContext) {
         start(cx);
@@ -2628,25 +2622,26 @@ mod view_tests {
         assert_eq!(label.as_deref(), Some("Outside access"));
         act(cx, window, |window, cx| window.click("outside-access", cx));
         assert_eq!(checked(cx), Some(true));
-        // Clicked again before the status came: off again.
+        // Clicking again before the status update switches it back off.
         act(cx, window, |window, cx| window.click("outside-access", cx));
         assert_eq!(checked(cx), Some(false));
         act(cx, window, |window, cx| window.click("outside-access", cx));
-        // One, as it is.
+        // One is already selected.
         act(cx, window, |window, cx| window.click("one", cx));
         assert_eq!(
             sent(&session, cx),
             ["/outside on", "/outside off", "/outside on"]
         );
-        // The session never said so: its status shows again.
+        // The session never confirmed the change. Restore the reported
+        // status.
         cx.executor().advance_clock(super::HOLD);
         cx.run_until_parked();
         assert_eq!(checked(cx), Some(false));
     }
 
-    /// Opens the info of a session that has (`started`) or hasn't started
-    /// its conversation, and hovers `id` until a tooltip would show.
-    /// Whether one did.
+    /// Opens Session info before or after the conversation starts
+    /// (`started`). Hovers over `id` and returns whether a tooltip
+    /// appeared.
     fn tooltip_on(cx: &mut TestAppContext, started: bool, id: &'static str) -> bool {
         start(cx);
         let (window, workspace) = open(cx, 1300.);
@@ -2713,8 +2708,8 @@ mod view_tests {
         cx.debug_bounds("tooltip").is_some()
     }
 
-    /// Once the conversation has started, the settings it fixes say so
-    /// when hovered. Before, they have no tooltip.
+    /// Once a conversation starts, show tooltips for settings the user
+    /// can no longer change. Hide them until then.
     #[gpui_kit::test]
     fn the_settings_a_conversation_fixes_say_so_on_hover(cx: &mut TestAppContext) {
         assert!(tooltip_on(cx, true, "text-replies"));
@@ -2725,10 +2720,10 @@ mod view_tests {
         assert!(!tooltip_on(cx, false, "text-replies"));
     }
 
-    /// Who chooses the workers' models, worker billing, the daily API
-    /// budget, how deep workers go, the retry cap and message copies send
-    /// the commands of the terminal, and show the choice at once. A session
-    /// with no workers lists none of them.
+    /// Use terminal commands for model selection, worker billing, daily
+    /// API budget, nesting depth, retry cap, and message copies. Show
+    /// each choice immediately. Hide these controls in sessions without
+    /// workers.
     #[gpui_kit::test]
     fn the_worker_settings_send_the_terminals_commands(cx: &mut TestAppContext) {
         use arko::{ModelChoice, WorkerBilling, workers};
@@ -2781,8 +2776,8 @@ mod view_tests {
         assert!(!shows(window, cx, "message-copies"));
         assert!(!shows(window, cx, "worker-retry-cap"));
         show(cx, &session);
-        // The rows are past the first screenful of the info, and more of
-        // them than a screenful: each is scrolled to before a click.
+        // The rows start below the fold and span more than one screen.
+        // Scroll each into view before clicking.
         let click = |cx: &mut TestAppContext, id: &'static str| {
             for _ in 0..40 {
                 let toward = cx
@@ -2847,7 +2842,7 @@ mod view_tests {
         // Message copies are a switch.
         click(cx, "message-copies");
         assert_eq!(checked(cx, "message-copies"), Some(false));
-        // So is the retry cap, which applies to the running workers at once.
+        // The retry cap switch affects running workers immediately.
         click(cx, "worker-retry-cap");
         assert_eq!(checked(cx, "worker-retry-cap"), Some(false));
         assert_eq!(
@@ -2886,7 +2881,7 @@ mod view_tests {
         assert_eq!(checked(cx, "worker-retry-cap"), Some(false));
     }
 
-    /// Clicks `id` in the info, scrolled into sight first.
+    /// Scrolls `id` into view in Session info and clicks it.
     fn click_in_info(window: AnyWindowHandle, cx: &mut TestAppContext, id: &'static str) {
         for _ in 0..40 {
             let toward = cx
@@ -2920,11 +2915,9 @@ mod view_tests {
         act(cx, window, |window, cx| window.click(id, cx));
     }
 
-    /// The tools send the terminal's `/tools`, and show the choice the
-    /// session's status says, which may be one its conversation switches to
-    /// at the next message. They take no click while a turn works. A
-    /// session that can't change its tools (a chat, or a build without code
-    /// mode) shows none.
+    /// Send `/tools` and show the choice from session status even if it
+    /// takes effect only on the next message. Ignore clicks during a
+    /// turn. Hide this setting in Chat and in builds without code mode.
     #[gpui_kit::test]
     fn the_tools_send_the_terminals_command(cx: &mut TestAppContext) {
         use arko::code_mode::Tools;
@@ -2999,8 +2992,8 @@ mod view_tests {
         // The one chosen sends nothing.
         click_in_info(window, cx, "tools-code");
         assert_eq!(sent(&session, cx), ["/tools code"]);
-        // A change made some other way, such as /tools typed in the
-        // composer, shows as the status says it, back to classic too.
+        // Follow changes from the composer too, including a switch back to
+        // classic tools with `/tools`.
         click_in_info(window, cx, "tools-both");
         session.update(cx, |session, cx| {
             session.set_status(reading(Some(classic.clone())), Activity::default(), cx)
@@ -3027,12 +3020,11 @@ mod view_tests {
         assert_eq!(sent(&session, cx), ["/tools code", "/tools both"]);
     }
 
-    /// Where Arko can raise it, the main agent's context window shows the
-    /// size the session's status says, in place of the window beside the
-    /// main agent's size. Its menu offers Arko's sizes, which send
-    /// `/context-window`, and the size shows once the status says it. Arko
-    /// takes a change while a turn works too. A session on another model or
-    /// login shows none.
+    /// When Arko can increase the main agent's context window, replace
+    /// the size beside the main agent's handover setting with a menu.
+    /// Offer Arko's sizes and send `/context-window` even during a turn.
+    /// Show the new value only after session status confirms it. Hide the
+    /// menu for other models or logins.
     #[gpui_kit::test]
     fn the_context_window_sends_the_terminals_command(cx: &mut TestAppContext) {
         use arko::remote::WindowSetting;
@@ -3100,7 +3092,7 @@ mod view_tests {
             !shows(window, cx, "main-of-window"),
             "the row below says it"
         );
-        // The menu's sizes, as Arko steps through them.
+        // Offer the same sizes as Arko in the same order.
         let choose = |cx: &mut TestAppContext, item: usize| {
             act(cx, window, |window, cx| window.click("context-window", cx));
             act(cx, window, |window, cx| {
@@ -3215,9 +3207,9 @@ mod view_tests {
         assert_eq!(sent(&session, cx), ["/context-window gpt-6-luna max"]);
     }
 
-    /// The session's keep-warm shows with the cache timer's choices, which
-    /// send the terminal's commands. (A chat's shows after its context, in
-    /// sight as the info opens.)
+    /// Show the cache timer's keep-warm choices in Session info and send
+    /// the terminal commands. In Chat, keep this visible just after
+    /// context when the panel opens.
     #[gpui_kit::test]
     fn keep_warm_shows_and_starts_from_the_info(cx: &mut TestAppContext) {
         start(cx);
@@ -3245,8 +3237,8 @@ mod view_tests {
         assert_eq!(sent(&session, cx), ["/keep-warm 8h"]);
     }
 
-    /// Live settings change through the terminal's commands. Those fixed
-    /// once the conversation started don't.
+    /// Use terminal commands for live settings. Settings locked when the
+    /// conversation started stay fixed.
     #[gpui_kit::test]
     fn live_settings_send_the_terminals_commands(cx: &mut TestAppContext) {
         start(cx);
@@ -3289,7 +3281,7 @@ mod view_tests {
         assert_eq!(cx.read(|cx| wakes.read(cx).value().to_string()), "auto");
 
         act(cx, window, |window, cx| window.click("outside-access", cx));
-        // Fixed: a click does nothing.
+        // Clicking a fixed setting changes nothing.
         act(cx, window, |window, cx| window.click("text-replies", cx));
         act(cx, window, |window, cx| {
             main.update(cx, |input, cx| {

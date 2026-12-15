@@ -1,6 +1,6 @@
-//! Settings › Sessions: what new agent sessions and chats start with, and
-//! what the app asks before it stops or removes something. An open
-//! session's own live settings are in its Session info.
+//! Settings › Sessions sets defaults for new agent sessions and chats. It
+//! also controls what Studio asks before stopping or removing something. To
+//! change settings for an open session, use Session info.
 
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -29,10 +29,10 @@ use arko::monitors::Wakes;
 use arko::workers;
 use arko::{ModelChoice, WorkerBilling};
 
-/// arko's own time before a command moves to the background, in seconds.
+/// Arko's default delay in seconds before a command moves to the background.
 pub const DEFAULT_BACKGROUND_AFTER: u64 = 600;
 
-/// The page's state: the fields typed in.
+/// The text fields on the Sessions page.
 pub struct SessionsPage {
     handover: TextSetting<usize>,
     workers_handover: TextSetting<usize>,
@@ -41,16 +41,16 @@ pub struct SessionsPage {
     chat_instructions: Entity<TextareaState>,
     /// The chat instructions the field last showed or saved.
     instructions_seen: String,
-    /// Saves the chat instructions once the typing rests.
+    /// The task that saves chat instructions after a pause in typing.
     instructions_typed: Option<Task<()>>,
-    /// How new sessions are named, as the page last read it.
+    /// The last known naming policy for new sessions.
     names: names::Names,
-    /// Keep-warm for every session, as the page last read or set it.
+    /// The last keep-warm setting read or chosen for all sessions.
     keep_warm: keep_warm::KeepWarm,
     /// The preferences as the page last showed them.
     seen: prefs::Prefs,
-    /// What the billing variables say, which worker billing and the budget
-    /// show while the preferences leave them to Arko.
+    /// The environment values shown for worker billing and the daily API
+    /// budget when preferences leave them to Arko.
     variables: VariablesFromEnv,
     variables_read: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -155,8 +155,9 @@ impl SessionsPage {
                 }
                 _ => {}
             }),
-            // A key or a login added or removed changes what a way lacks.
-            // The accounts read again from the files, so are the variables.
+            // Adding or removing a key or login can change which naming
+            // methods lack credentials. The page reloads variables along
+            // with account files.
             cx.observe_global::<crate::backend::AccountsSeen>(|this, cx| {
                 this.refresh_names(cx);
                 this.read_variables(cx);
@@ -172,8 +173,8 @@ impl SessionsPage {
                 this.background_after.follow(window, cx);
                 this.monitor_wakes.follow(window, cx);
                 this.follow_input(cx);
-                // Instructions changed elsewhere (a reset) show, and what's
-                // typed but not saved yet stays.
+                // The field reflects external changes such as a reset but
+                // preserves unsaved edits.
                 let text = prefs::get(cx).new_sessions.chat_instructions.clone();
                 if text != this.instructions_seen {
                     this.instructions_seen = text.clone();
@@ -186,7 +187,7 @@ impl SessionsPage {
                 cx.notify();
             }),
         ];
-        // Settings closed while typing: what's typed is saved.
+        // Closing Settings saves pending edits.
         cx.on_release(|this, cx| {
             this.handover.commit(cx);
             this.workers_handover.commit(cx);
@@ -218,7 +219,7 @@ impl SessionsPage {
         this
     }
 
-    /// Reads what the billing variables say, in the background.
+    /// Reads billing variables in the background.
     fn read_variables(&mut self, cx: &mut Context<Self>) {
         let backend = cx.global::<SharedBackend>().clone();
         let read = cx.background_spawn(async move { backend.variables_from_env() });
@@ -248,8 +249,8 @@ impl SessionsPage {
         });
     }
 
-    /// Whether the chat instructions type with smooth typing, the keys and
-    /// spell check Settings › Input sets (tests).
+    /// Returns the smooth caret, keymap, and spell check settings from
+    /// Settings › Input for the chat instructions field (tests).
     #[cfg(test)]
     pub fn instructions_input(&self, cx: &App) -> (bool, gpui_kit::component::input::Keymap, bool) {
         let field = self.chat_instructions.read(cx);
@@ -260,15 +261,16 @@ impl SessionsPage {
         )
     }
 
-    /// Saves the chat instructions typed.
+    /// Saves the contents of the chat instructions field.
     fn save_instructions(&mut self, cx: &mut App) {
         let text = self.chat_instructions.read(cx).value().to_string();
         self.instructions_seen = text.clone();
         prefs::update(cx, |prefs| prefs.new_sessions.chat_instructions = text);
     }
 
-    /// Why each typed setting isn't saved, if one isn't: main agent's
-    /// handover size, workers', background after, monitor wakes.
+    /// Returns any validation errors that prevent saving the handover sizes
+    /// for the main agent and workers, Background after, and Monitor wakes,
+    /// in that order.
     pub fn errors(&self) -> [Option<SharedString>; 4] {
         [
             self.handover.error(),
@@ -278,8 +280,9 @@ impl SessionsPage {
         ]
     }
 
-    /// What's typed in each field: main agent's handover size, workers',
-    /// background after, monitor wakes.
+    /// Returns the text entered for the main agent's handover size, the
+    /// workers' handover size, Background after, and Monitor wakes in that
+    /// order.
     pub fn typed(&self, cx: &App) -> [SharedString; 4] {
         [
             self.handover.typed(cx),
@@ -293,8 +296,8 @@ impl SessionsPage {
         let prefs = prefs::get(cx);
         let new = &prefs.new_sessions;
         let errors = self.errors();
-        // What the groups show, which they draw again only when it changes.
-        // Their fields draw themselves as they're typed in.
+        // Groups redraw only when the data they display changes. Fields
+        // redraw themselves during typing.
         let agent = (
             (
                 new.handover_at,
@@ -348,7 +351,7 @@ impl SessionsPage {
             .items(self.agent_items(cx))
     }
 
-    /// The items of the "Agent sessions" group.
+    /// Builds the items in the "Agent sessions" group.
     pub(super) fn agent_items(&self, cx: &App) -> Vec<SettingItem> {
         let defaults = NewSessions::default();
         let new = &prefs::get(cx).new_sessions;
@@ -391,8 +394,8 @@ impl SessionsPage {
                 WORKER_BILLING_VARIABLE,
             ]),
         ];
-        // A variable Arko doesn't take keeps new sessions from starting
-        // while the setting is left to it.
+        // An invalid variable prevents new sessions from starting while it
+        // controls the setting.
         items.extend(
             env.bad_worker_billing
                 .as_deref()
@@ -622,10 +625,10 @@ impl SessionsPage {
     }
 }
 
-/// A setting's description `about`, which says that `variable` decides
-/// until the setting is chosen, when it's set (`set_in`). Set in a `.env`
-/// file of the app's, it's every project's default, which a project's own
-/// `.env` comes before.
+/// Adds a sentence to `about` explaining that `variable` controls the
+/// setting until the user chooses a value. This applies only if `set_in`
+/// indicates that the variable is set. The app's `.env` provides defaults
+/// for all projects. A project's own `.env` takes precedence.
 fn with_variable(about: String, set_in: Option<SetIn>, variable: &str) -> String {
     match set_in {
         None => about,
@@ -636,9 +639,9 @@ fn with_variable(about: String, set_in: Option<SetIn>, variable: &str) -> String
     }
 }
 
-/// Why new sessions won't start while a setting is left to a variable that
-/// holds a value Arko doesn't take. One set in a `.env` file of the app's
-/// gives way to a project's own `.env`.
+/// Explains why an invalid environment value prevents new sessions from
+/// starting while it controls the setting. A project's `.env` overrides the
+/// app's `.env`.
 fn wont_start(set_in: Option<SetIn>) -> &'static str {
     match set_in {
         Some(SetIn::File) => "so new sessions won’t start unless a project’s .env sets it",
@@ -646,8 +649,8 @@ fn wont_start(set_in: Option<SetIn>) -> &'static str {
     }
 }
 
-/// What Worker billing says when [`WORKER_BILLING_VARIABLE`] holds `value`,
-/// which Arko doesn't take, while the setting is left to it.
+/// Formats the Worker billing error when [`WORKER_BILLING_VARIABLE`]
+/// controls the setting and `value` is invalid.
 fn bad_billing_words(value: &str, set_in: Option<SetIn>) -> String {
     format!(
         "{WORKER_BILLING_VARIABLE} is “{value}”, {}. Choose one here, or set it to plans, ask or api.",
@@ -655,8 +658,8 @@ fn bad_billing_words(value: &str, set_in: Option<SetIn>) -> String {
     )
 }
 
-/// What the daily API budget says when [`API_BUDGET_VARIABLE`] holds
-/// `value`, which Arko doesn't take, while the setting is left to it.
+/// Formats the daily API budget error when [`API_BUDGET_VARIABLE`] controls
+/// the setting and `value` is invalid.
 fn bad_budget_words(value: &str, set_in: Option<SetIn>) -> String {
     format!(
         "{API_BUDGET_VARIABLE} is “{value}”, {}. Turn it on or off here, or set it to dollars, such as 20, or off.",
@@ -664,8 +667,8 @@ fn bad_budget_words(value: &str, set_in: Option<SetIn>) -> String {
     )
 }
 
-/// What Tools says when [`TOOLS_VARIABLE`] holds `value`, which Arko
-/// doesn't take, while the setting is left to it.
+/// Formats the Tools error when [`TOOLS_VARIABLE`] controls the setting and
+/// `value` is invalid.
 fn bad_tools_words(value: &str, set_in: Option<SetIn>) -> String {
     format!(
         "{TOOLS_VARIABLE} is “{value}”, {}. Choose them here, or set it to classic, both or code.",
@@ -673,7 +676,7 @@ fn bad_tools_words(value: &str, set_in: Option<SetIn>) -> String {
     )
 }
 
-/// What new sessions' agents do with the tools `tools`.
+/// Describes how agents in new sessions use `tools`.
 fn new_tools_about(tools: Tools) -> &'static str {
     match tools {
         Tools::Classic => "The agents call their tools one at a time.",
@@ -686,8 +689,9 @@ fn new_tools_about(tools: Tools) -> &'static str {
     }
 }
 
-/// The tools' menu, which shows the preference, else what its variable says
-/// (`from_env`), else Arko's default. Reset leaves them to those again.
+/// Builds the Tools menu. It shows the preference if set, then `from_env` if
+/// available, then Arko's default. Reset restores the environment value or
+/// the default.
 fn tools_item(from_env: Option<Tools>) -> SettingItem {
     let env = VariablesFromEnv {
         tools: from_env,
@@ -715,8 +719,8 @@ fn tools_item(from_env: Option<Tools>) -> SettingItem {
     )
 }
 
-/// The warning `text` under a setting whose variable holds a value Arko
-/// doesn't take, found by `keywords` with the setting.
+/// Builds the warning `text` below a setting with an invalid environment
+/// value. `keywords` makes the warning searchable with the setting.
 fn variable_warning(id: &'static str, text: String, keywords: [&'static str; 4]) -> SettingItem {
     SettingItem::render(move |_, _, _| {
         div()
@@ -727,9 +731,9 @@ fn variable_warning(id: &'static str, text: String, keywords: [&'static str; 4])
     .keywords(keywords)
 }
 
-/// Worker billing's menu, which shows the preference, else what its
-/// variable says (`from_env`), else Arko's default. Reset leaves it to them
-/// again.
+/// Builds the Worker billing menu. It shows the preference if set, then
+/// `from_env` if available, then Arko's default. Reset restores the
+/// environment value or the default.
 fn worker_billing_item(from_env: Option<WorkerBilling>) -> SettingItem {
     let env = VariablesFromEnv {
         worker_billing: from_env,
@@ -791,8 +795,9 @@ fn confirmations_group() -> SettingGroup {
     ])
 }
 
-/// A handover size: `200000`, `200,000`, `200_000`, `950k`, `250.5k`, `1M`
-/// or `1.2M`, at least [`MIN_HANDOVER_SIZE`]. Empty: the model's own.
+/// Parses a handover size of at least [`MIN_HANDOVER_SIZE`] tokens. Examples
+/// include `200000`, `200,000`, `200_000`, `950k`, `250.5k`, `1M`, and
+/// `1.2M`. An empty field uses the model's default.
 pub fn parse_handover(text: &str) -> Result<Option<usize>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -801,8 +806,7 @@ pub fn parse_handover(text: &str) -> Result<Option<usize>, String> {
     arko::commands::parse_handover_size(text).map(Some)
 }
 
-/// A number of tokens as the field shows it: `1.2M`, `950k`, or the
-/// number.
+/// Formats a token count for display as `1.2M`, `950k`, or a plain number.
 pub fn shown_tokens(tokens: usize) -> String {
     if tokens >= 1_000_000 && tokens.is_multiple_of(100_000) {
         let tenths = tokens / 100_000;
@@ -817,9 +821,9 @@ pub fn shown_tokens(tokens: usize) -> String {
     }
 }
 
-/// When commands move to the background, as arko's `/background-after`
-/// reads it: `90s`, `10m`, `1h` or `off` (0), at most an hour. Empty:
-/// arko's own.
+/// Parses the delay before a command moves to the background as Arko's
+/// `/background-after` does. Accepts durations up to an hour (`90s`, `10m`,
+/// `1h`) or `off` (0). An empty field uses Arko's default.
 pub fn parse_background_after(text: &str) -> Result<Option<u64>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -828,9 +832,10 @@ pub fn parse_background_after(text: &str) -> Result<Option<u64>, String> {
     arko::commands::parse_background_after(text).map(Some)
 }
 
-/// How long monitors' warnings wake the agent, as arko's `/monitor-wakes`
-/// reads it: `auto`, `30m`, `2h` or `24h` at most, `always`, or `off`.
-/// Empty: arko's own (`auto`).
+/// Parses how long monitor warnings wake the agent as Arko's
+/// `/monitor-wakes` does. Accepts durations up to `24h` (such as `30m` or
+/// `2h`), `auto`, `always`, or `off`. An empty field uses Arko's default
+/// (`auto`).
 pub fn parse_monitor_wakes(text: &str) -> Result<Option<Wakes>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -839,7 +844,7 @@ pub fn parse_monitor_wakes(text: &str) -> Result<Option<Wakes>, String> {
     arko::monitors::parse_wakes(text).map(Some)
 }
 
-/// A time in seconds as the field shows it: `90s`, `10m`, `1h`, or `off`.
+/// Formats a delay in seconds for display as `90s`, `10m`, `1h`, or `off`.
 pub fn shown_background_after(seconds: u64) -> String {
     match seconds {
         0 => "off".into(),
@@ -856,9 +861,9 @@ mod tests {
         parse_monitor_wakes, shown_background_after, shown_tokens, with_variable,
     };
 
-    /// A variable Arko doesn't take is named with its value, says what it
-    /// stops, and what to do. A variable set in a `.env` of the app's is
-    /// every project's default, which a project's own `.env` comes before.
+    /// Checks that errors name the invalid variable and value, explain what
+    /// it prevents, and suggest a remedy. The app's `.env` supplies defaults
+    /// for all projects. A project's own `.env` takes precedence.
     #[test]
     fn a_variable_arko_refuses_says_what_to_do() {
         assert_eq!(
@@ -869,7 +874,7 @@ mod tests {
             bad_budget_words("lots", Some(SetIn::Environment)),
             "ARKO_API_BUDGET is “lots”, so new sessions won’t start. Turn it on or off here, or set it to dollars, such as 20, or off."
         );
-        // Set in a .env of the app's, a project's own .env comes first.
+        // The project's `.env` overrides the app's `.env`.
         assert_eq!(
             bad_billing_words("sometimes", Some(SetIn::File)),
             "ARKO_WORKER_BILLING is “sometimes”, so new sessions won’t start unless a project’s .env sets it. Choose one here, or set it to plans, ask or api."

@@ -1,9 +1,12 @@
-//! Settings › Extensions: what agents may add without asking, the MCP
-//! servers sessions start (Arko's `mcp.json`, the config files set under
-//! Advanced, each project's `.arko/mcp.json` and `.mcp.json` with the answer
-//! remembered for it, which can be forgotten) and the skill folders, with
-//! the skills found in each, then the skills built into Arko. A skill or a
-//! server an agent added says when and why, and can be removed.
+//! Settings › Extensions controls what agents may add without approval. The
+//! page lists the MCP servers that sessions start from Arko's `mcp.json`,
+//! config files set under Advanced, and each project's `.arko/mcp.json` and
+//! `.mcp.json`. You can see and clear the saved decision for each project
+//! file.
+//!
+//! It lists the skills in each folder followed by Arko's built-in skills.
+//! For skills and servers added by an agent, the page shows when and why the
+//! agent added them and lets you remove them.
 
 use std::path::{Path, PathBuf};
 
@@ -32,11 +35,11 @@ use crate::prefs;
 use crate::session_view::{HomeFolder, recent_folders};
 use crate::workers::curly;
 
-/// The page's state: what sessions get, as last read.
+/// The latest extension settings for sessions.
 pub struct ExtensionsPage {
     extensions: Option<Extensions>,
     home: Option<PathBuf>,
-    /// The MCP config files set in Settings, as last read.
+    /// The last known list of MCP config files from Settings.
     config: Vec<PathBuf>,
     _load: Option<Task<()>>,
     _prefs: Subscription,
@@ -44,8 +47,8 @@ pub struct ExtensionsPage {
 
 impl ExtensionsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        // A file added or removed under Advanced, or by a reset: the page
-        // reads them again.
+        // Reload the files after a reset or a change to the list under
+        // Advanced.
         let prefs = cx.observe_global::<prefs::PrefsStore>(|this, cx| {
             if prefs::get(cx).advanced.mcp_config != this.config {
                 this.refresh(cx);
@@ -66,8 +69,8 @@ impl ExtensionsPage {
         self.extensions.as_ref()
     }
 
-    /// Reads the files again, in the background: for the folders of the
-    /// sessions in Arko's folder.
+    /// Reloads extensions in the background for the session folders listed
+    /// in Arko's folder.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let backend = cx.global::<SharedBackend>().clone();
         let config = prefs::get(cx).advanced.mcp_config.clone();
@@ -89,9 +92,9 @@ impl ExtensionsPage {
         }));
     }
 
-    /// Forgets the answer about the servers of the project in `folder`, of
-    /// its `.arko/mcp.json` when `local`, else of its `.mcp.json`, so its next
-    /// session asks again.
+    /// Clears the saved MCP decision for the project in `folder` so the
+    /// next session asks again. The decision applies to `.arko/mcp.json`
+    /// if `local` is set and `.mcp.json` otherwise.
     pub fn forget(
         this: &Entity<Self>,
         folder: PathBuf,
@@ -123,8 +126,7 @@ impl ExtensionsPage {
             .detach();
     }
 
-    /// Turns a switch of the Approvals group on or off. The page shows it at
-    /// once.
+    /// Updates an Approvals switch and shows the change immediately.
     fn approve(
         this: &Entity<Self>,
         switch: store::Switch,
@@ -149,8 +151,8 @@ impl ExtensionsPage {
         });
     }
 
-    /// Asks before letting agents add MCP servers without asking, then
-    /// does.
+    /// Asks for confirmation, then turns off the requirement for approval
+    /// when agents add MCP servers.
     fn confirm_ask_mcp_off(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let this = this.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
@@ -168,7 +170,8 @@ impl ExtensionsPage {
         });
     }
 
-    /// The switches for what agents may add without asking.
+    /// Builds the switches for additions that agents can make without
+    /// approval.
     fn approvals_group(&self, this: &Entity<Self>, revision: u64) -> SettingGroup {
         let approvals = self
             .extensions
@@ -229,7 +232,8 @@ impl ExtensionsPage {
             ])
     }
 
-    /// Asks before removing what an agent added, then removes it.
+    /// Asks for confirmation, then removes the server or skill added by an
+    /// agent.
     fn confirm_remove(this: &Entity<Self>, added: Added, window: &mut Window, cx: &mut App) {
         let (title, description) = remove_words(&added);
         let this = this.clone();
@@ -248,7 +252,8 @@ impl ExtensionsPage {
         });
     }
 
-    /// Removes what an agent added, off the UI thread, and says how it went.
+    /// Removes a server or skill added by an agent off the UI thread and
+    /// reports the result.
     fn remove(this: &Entity<Self>, added: Added, window: &mut Window, cx: &mut App) {
         let backend = cx.global::<SharedBackend>().clone();
         let removing = cx.background_spawn(async move { backend.remove_added(added) });
@@ -268,8 +273,8 @@ impl ExtensionsPage {
             .detach();
     }
 
-    /// The page, as last read. `revision` counts the reads, and the groups
-    /// draw again only after one.
+    /// Builds the page from the last read. Each read increments `revision`
+    /// and only then do the groups redraw.
     pub fn page(&self, this: &Entity<Self>, revision: u64) -> SettingPage {
         let home = self.home.as_deref();
         // Each Remove button has a number of its own.
@@ -381,8 +386,9 @@ impl ExtensionsPage {
     }
 }
 
-/// The servers a file sets up, in a sentence: each one's name and the
-/// command it runs, or why arko skips it.
+/// Summarizes the servers configured in one file in a single sentence. Each
+/// entry lists the server name and the command it runs or explains why Arko
+/// skips the server.
 fn servers_words(servers: &[McpServer]) -> String {
     if servers.is_empty() {
         return "It sets up no servers.".into();
@@ -459,8 +465,9 @@ fn project_item(
     .keywords(["mcp", ".mcp.json", ".arko/mcp.json", "approval", "project"])
 }
 
-/// A row with Remove for each server of `servers` an agent added, saying
-/// when and why. `removes` numbers the buttons.
+/// Builds a row with a Remove button for each server in `servers` added by
+/// an agent. Each row shows when and why the agent added it. `removes`
+/// numbers the buttons.
 fn added_servers(
     this: &Entity<ExtensionsPage>,
     servers: &[McpServer],
@@ -484,8 +491,9 @@ fn added_servers(
         .collect()
 }
 
-/// A row with Remove for each skill of `folder` an agent saved, saying when
-/// and why. `removes` numbers the buttons.
+/// Builds a row with a Remove button for each skill in `folder` saved by an
+/// agent. Each row shows when and why the agent saved it. `removes` numbers
+/// the buttons.
 fn added_skills(
     this: &Entity<ExtensionsPage>,
     folder: &SkillFolder,
@@ -509,8 +517,9 @@ fn added_skills(
         .collect()
 }
 
-/// A row titled `title` with a Remove button, the `ix`th, that asks before
-/// removing `added`. `label` is what a screen reader hears of the button.
+/// Builds a row titled `title`. The Remove button at index `ix` asks for
+/// confirmation before removing `added`. Screen readers use `label` for the
+/// button.
 fn remove_row(
     this: &Entity<ExtensionsPage>,
     ix: usize,
@@ -535,8 +544,8 @@ fn remove_row(
     )
 }
 
-/// What Remove asks before removing what an agent added: its question and
-/// what removing does.
+/// Returns the confirmation question and the consequences of removing a
+/// server or skill added by an agent.
 fn remove_words(added: &Added) -> (String, &'static str) {
     match added {
         Added::Skill { path } => (
@@ -553,7 +562,7 @@ fn remove_words(added: &Added) -> (String, &'static str) {
     }
 }
 
-/// The sessions open in this app that take commands now.
+/// Returns open sessions in this app that can accept commands now.
 fn open_sessions(cx: &App) -> Vec<Entity<LiveSession>> {
     LiveSessions::all(cx)
         .into_iter()
@@ -561,12 +570,13 @@ fn open_sessions(cx: &App) -> Vec<Entity<LiveSession>> {
         .collect()
 }
 
-/// Sets a switch of what agents may add, as `/extensions` does in a
-/// session, off the UI thread, then `saved` runs. The git switch follows in
-/// the `.arko` folders of the projects of the sessions open in this app, or
-/// without one of the latest session's. The open sessions then read the
-/// switches again and send them to their web pages, with nothing in their
-/// transcripts.
+/// Updates an approval switch off the UI thread as `/extensions` does in a
+/// session, then calls `saved`. The Git switch applies to the `.arko`
+/// folder of each project with an open session in this app. If no open
+/// session has a project, it applies to the most recent session's project.
+///
+/// Open sessions reload the switches and send them to their web pages
+/// without adding anything to the transcripts.
 pub(super) fn set_switch(
     switch: store::Switch,
     on: bool,
@@ -658,8 +668,8 @@ fn skills_item(folder: &SkillFolder, home: Option<&Path>) -> SettingItem {
     .keywords(keywords)
 }
 
-/// Where the skills of a built-in skill's name that replace it are, if any
-/// do ("~/.claude/skills/pdf and ~/src/app/.skills/pdf").
+/// Lists the paths of any skills that override a built-in skill of the same
+/// name ("~/.claude/skills/pdf and ~/src/app/.skills/pdf").
 fn replaced_words(skill: &BuiltinSkill, home: Option<&Path>) -> Option<String> {
     let skills: Vec<String> = skill
         .replaced_by
@@ -669,11 +679,12 @@ fn replaced_words(skill: &BuiltinSkill, home: Option<&Path>) -> Option<String> {
     (!skills.is_empty()).then(|| skills.join(" and "))
 }
 
-/// A built-in skill's row, one line as Arko's /skills lists it: its name,
-/// its description cut to fit, in muted text what replaces it if a folder's
-/// skill does, else whether it's always loaded, and its switch.
+/// Builds a single-line row for a built-in skill as in Arko's `/skills`. The
+/// row shows the name, a truncated description, and a switch. Muted text
+/// identifies any replacement in a skill folder or indicates whether Arko
+/// always loads the skill.
 fn builtin_row(skill: &BuiltinSkill, home: Option<&Path>) -> SettingItem {
-    // (A skill that replaces it decides that.)
+    // A skill from a folder overrides the built-in skill's auto-load setting.
     let always = skill.auto_load && skill.replaced_by.is_empty();
     let name = SharedString::from(skill.name.clone());
     let description = SharedString::from(
@@ -763,7 +774,8 @@ fn builtin_row(skill: &BuiltinSkill, home: Option<&Path>) -> SettingItem {
     .keywords(keywords)
 }
 
-/// A row with a switch bound to a preference, with `id` for tests.
+/// Builds a row with a switch bound to a preference. Tests use `id` to find
+/// it.
 fn builtin_switch(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,

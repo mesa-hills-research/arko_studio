@@ -1,6 +1,6 @@
-//! The title bar: GPUI Kit's `TitleBar` with the menus (Windows and Linux),
-//! the open session's title and folder, which open its info, and the
-//! layout buttons at the right end.
+//! GPUI Kit's `TitleBar` shows the open session's title and folder.
+//! Clicking them opens Session info. Layout buttons sit on the right. On
+//! Windows and Linux the bar also contains the menus.
 
 use gpui_kit::component::{
     ActiveTheme as _, GlobalState, IconName, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
@@ -17,17 +17,17 @@ use crate::live::LiveSession;
 use crate::session_info::SessionInfo;
 use crate::{chrome, menus};
 
-/// The title bar of one window. It re-renders only when its own state
-/// changes, never with the transcript or the composer.
+/// A window's title bar. It redraws only when its own state changes,
+/// independently of the transcript and composer.
 pub struct AppTitleBar {
     menu_bar: Entity<AppMenuBar>,
     title: Option<SharedString>,
     folder: Option<SharedString>,
     sidebar_open: bool,
-    /// The workers panel's button: shown for a session that has or had
-    /// workers, and whether the panel shows.
+    /// The workers panel button appears for sessions with current or past
+    /// workers. Its value records whether the panel is visible.
     workers: Option<bool>,
-    /// The session's info, which the title opens.
+    /// The Session info popover opened from the title.
     info: Entity<SessionInfo>,
     info_open: bool,
     _menus: Subscription,
@@ -52,7 +52,7 @@ impl AppTitleBar {
         }
     }
 
-    /// The session whose title shows: its info opens from it.
+    /// Sets the session whose title opens Session info.
     pub fn set_live_session(
         &mut self,
         session: Option<Entity<LiveSession>>,
@@ -67,7 +67,7 @@ impl AppTitleBar {
         cx.notify();
     }
 
-    /// Opens the session's info (Session › Info), or closes it.
+    /// Toggles Session info (Session › Info).
     pub fn toggle_info(&mut self, cx: &mut Context<Self>) {
         let has_session = self.info.read(cx).session().is_some();
         self.set_info_open(!self.info_open && has_session, cx);
@@ -110,8 +110,8 @@ impl AppTitleBar {
         }
     }
 
-    /// Offers the workers panel's button (`Some`, with whether the panel
-    /// shows), or leaves it out.
+    /// Shows the workers panel button for `Some` and hides it for `None`.
+    /// The boolean indicates whether the panel is open.
     pub fn set_workers(&mut self, workers: Option<bool>, cx: &mut Context<Self>) {
         if self.workers != workers {
             self.workers = workers;
@@ -120,8 +120,8 @@ impl AppTitleBar {
     }
 }
 
-/// The narrowest the session's title gets, in rems, while the window has
-/// room for it (or as wide as the title is, when that is less).
+/// The minimum title width in rem when space allows. A shorter title uses
+/// only its actual width.
 const TITLE_FLOOR: f32 = 7.;
 /// The narrowest the folder's name gets before the title is cut short.
 const FOLDER_FLOOR: f32 = 4.;
@@ -161,9 +161,9 @@ impl AppTitleBar {
         } else {
             px(0.)
         };
-        // Besides the menus and the words, the bar holds the window's
-        // buttons, its inset, the room around the title and inside its
-        // button, and the layout buttons with their gaps.
+        // Allow for the window buttons and inset, the padding around the
+        // title and inside its button, and the layout buttons and their
+        // gaps in addition to the menus and text.
         let layout_buttons = if self.workers.is_some() { 2. } else { 1. };
         let fixed = window_buttons(window, cx) + BAR_INSET + rem * (3.5 + 1.625 * layout_buttons);
         let free = window.viewport_size().width - fixed;
@@ -179,9 +179,10 @@ impl AppTitleBar {
         }
     }
 
-    /// The title and the folder: plain text, or, for an open session, a
-    /// button that opens its info. The folder's name shrinks first, to its
-    /// floor, then the title, each with an ellipsis.
+    /// Displays the title and folder as plain text or a button that opens
+    /// Session info for an open session. The folder name shrinks to its
+    /// minimum first, then the title shrinks. Each truncates with an
+    /// ellipsis.
     fn render_title(&self, room: &Room, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let words = h_flex()
@@ -293,9 +294,9 @@ fn text_width(text: &str, window: &Window, cx: &App) -> Pixels {
         .ceil()
 }
 
-/// How wide the window's own buttons are in the bar. These are the caption
-/// buttons on Windows, the traffic lights' room on macOS, and on Linux the
-/// buttons the desktop leaves to the app.
+/// Returns the width reserved for window controls. This covers Windows
+/// caption buttons, macOS traffic lights, or the buttons the Linux desktop
+/// leaves to the app.
 fn window_buttons(window: &Window, cx: &App) -> Pixels {
     if cfg!(target_os = "windows") {
         return px(46.) * 3.;
@@ -332,19 +333,18 @@ impl Render for AppTitleBar {
         let room = self.room(window, cx);
         let title = self.render_title(&room, cx);
         TitleBar::new()
-            // GPUI Kit's Linux close button calls `window.remove_window()`, which
-            // skips the close check. This sends it through the check instead. Only
-            // Linux uses it: macOS and Windows close through the system.
+            // GPUI Kit's Linux close button calls `window.remove_window()` and
+            // skips the close check. Route it through the check here. macOS
+            // and Windows handle closing through the system.
             .on_close_window(|_, window, cx| chrome::close_window(window, cx))
             // The menus, on Windows and Linux (macOS has them in its menu bar).
             .when(!mac, |this| {
                 // They scroll sideways, in what the title leaves them.
                 this.child(title_bar_item(self.menu_bar.clone()).max_w(room.menus))
             })
-            // The session's title, centred on the window. It moves aside for
-            // the menus when they leave too little room, and is cut short
-            // when it doesn't fit between them and the layout buttons. The
-            // bar stays a drag area around it.
+            // Center the session title in the window. Shift it to make room
+            // for the menus and truncate it if it still won't fit before the
+            // layout buttons. Leave the surrounding bar draggable.
             .center(
                 h_flex()
                     .id("session-title")
@@ -402,21 +402,20 @@ fn layout_button(
         .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
 }
 
-/// Holds clickable title bar content: buttons, menus, tabs, search fields.
+/// Wraps clickable title bar content such as buttons, menus, tabs, and
+/// search fields.
 ///
-/// GPUI Kit's `TitleBar` makes the whole bar a drag area, and its buttons let
-/// presses through to it. Without `occlude()` a click turns into a window
-/// drag on Windows, and on macOS and Linux the window moves if the pointer
-/// moves during the click. `occlude()` keeps the drag area from seeing
-/// presses on this element. Text and empty space stay draggable.
+/// GPUI Kit's `TitleBar` makes the entire bar draggable. Button presses
+/// reach that drag area unless `occlude()` blocks them. Without it a
+/// click starts a drag on Windows. On macOS and Linux the window moves if
+/// the pointer moves during the click. Text and empty space remain
+/// draggable.
 pub fn title_bar_item(child: impl IntoElement) -> Div {
     h_flex().occlude().child(child)
 }
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use crate::Startup;
     use crate::tests::{act, open, row_of};
     use gpui_kit::test::TestWindowExt as _;
@@ -432,7 +431,7 @@ mod tests {
         cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
     }
 
-    /// The bounds of the title's button, of the menus (none on macOS) and of
+    /// The bounds of the title's button, of the menus (none on macOS), and of
     /// the first layout button.
     fn title_bar(
         cx: &mut TestAppContext,

@@ -1,5 +1,5 @@
-//! Editing, regenerating and branching on arko's real engine, its model
-//! answered by the mock server.
+//! Tests editing, regenerating, and branching with Arko's engine. The mock
+//! server supplies the model's replies.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -52,7 +52,8 @@ impl App {
         act(cx, self.window, |window, cx| window.press("enter", cx));
     }
 
-    /// The shown session's feed: each item's kind and text.
+    /// Returns the kind and text of each item in the displayed session's
+    /// feed.
     fn feed(&self, cx: &mut TestAppContext) -> Vec<(Kind, String)> {
         cx.read(|cx| {
             self.view
@@ -79,7 +80,7 @@ impl App {
         wait_until(cx, text, |cx| self.says(cx, text));
     }
 
-    /// Waits until the turn ended and the transcript caught up.
+    /// Waits for the turn to end and the transcript to catch up.
     fn wait_idle(&self, cx: &mut TestAppContext) {
         wait_until(cx, "the turn to end", |cx| {
             cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
@@ -96,7 +97,8 @@ impl App {
         });
     }
 
-    /// The id of the user's message `text` in the shown session's feed.
+    /// Returns the ID of the user's message `text` in the displayed
+    /// session's feed.
     fn message(&self, cx: &mut TestAppContext, text: &str) -> u64 {
         cx.read(|cx| {
             let feed = self
@@ -126,7 +128,8 @@ impl App {
         });
     }
 
-    /// Lets the timers that wait on typing (the draft's save) run out.
+    /// Advances timers that wait for a pause in typing, including the draft
+    /// save timer.
     fn rest(&self, cx: &mut TestAppContext) {
         for _ in 0..5 {
             cx.executor()
@@ -135,7 +138,7 @@ impl App {
         }
     }
 
-    /// The draft the shown session keeps.
+    /// Returns the saved draft for the displayed session.
     fn kept_draft(&self, cx: &mut TestAppContext) -> Option<String> {
         cx.read(|cx| {
             let session = self.view.read(cx).live_session()?;
@@ -155,7 +158,7 @@ impl App {
     }
 }
 
-/// The mock model answers each question it is asked last.
+/// Creates a mock model that answers the latest question.
 fn answers() -> Mock {
     Mock::start(|_, body| {
         let text = if body.contains("Count the apples.") {
@@ -179,10 +182,10 @@ fn editing_a_message_cuts_the_conversation_back_after_asking(cx: &mut TestAppCon
     app.send(cx, "And the plums?");
     app.wait_for(cx, "Three plums.");
     app.wait_idle(cx);
-    // A draft waits in the composer while the first message is edited.
+    // Start with an unsent draft in the composer.
     app.set_composer(cx, "a draft");
     let first = app.message(cx, "Count the pears.");
-    // (The hover actions take clicks while hidden.)
+    // The test can click hover actions even while they are hidden.
     act(cx, app.window, |window, cx| {
         window.click(("edit-message", first), cx)
     });
@@ -192,7 +195,7 @@ fn editing_a_message_cuts_the_conversation_back_after_asking(cx: &mut TestAppCon
     });
     app.set_composer(cx, "Count the apples.");
     act(cx, app.window, |window, cx| window.press("enter", cx));
-    // It asks first, saying what goes.
+    // The confirmation dialog explains which turns the edit would remove.
     act(cx, app.window, |window, _| {
         assert!(window.try_find("edit-dialog").is_some());
     });
@@ -213,7 +216,7 @@ fn editing_a_message_cuts_the_conversation_back_after_asking(cx: &mut TestAppCon
         !said.iter().any(|text| text.contains("And the plums?")),
         "{said:?}"
     );
-    // The draft is back, and Edit chosen with "Don't ask again" is kept.
+    // Studio restores the draft and remembers “Don't ask again” after Edit.
     assert_eq!(app.composer_text(cx), "a draft");
     assert!(!cx.read(|cx| crate::prefs::get(cx).sessions.ask_before_edit));
     let last = mock.bodies.lock().unwrap().last().cloned().unwrap();
@@ -230,13 +233,13 @@ fn alt_up_in_the_empty_composer_edits_the_last_message_and_esc_gives_it_back(
     app.send(cx, "Count the pears.");
     app.wait_for(cx, "Seven pears.");
     app.wait_idle(cx);
-    // ↑ walks the input history, as in a terminal: nothing is cut.
+    // ↑ navigates input history as in a terminal. It leaves the conversation
+    // intact.
     act(cx, app.window, |window, cx| window.press("up", cx));
     assert_eq!(app.composer_text(cx), "Count the pears.");
     assert!(!cx.read(|cx| app.view.read(cx).is_editing()));
     act(cx, app.window, |window, cx| window.press("down", cx));
     assert_eq!(app.composer_text(cx), "");
-    // Alt+↑ edits the last message.
     act(cx, app.window, |window, cx| window.press("alt-up", cx));
     assert_eq!(app.composer_text(cx), "Count the pears.");
     assert!(cx.read(|cx| app.view.read(cx).is_editing()));
@@ -300,8 +303,9 @@ fn branching_opens_a_new_session_with_the_conversation_before(cx: &mut TestAppCo
     act(cx, app.window, |window, cx| {
         window.click(("branch-message", second), cx)
     });
-    // The branch opens here, named after the session, with the message
-    // in its composer and the conversation before it.
+    // The branch opens in this window under a name based on the original
+    // session. Its composer contains the message and its transcript contains
+    // the conversation before that message.
     wait_until(cx, "the branch to open", |cx| {
         cx.read(|cx| {
             app.view.read(cx).live_session().is_some_and(|session| {
@@ -313,7 +317,8 @@ fn branching_opens_a_new_session_with_the_conversation_before(cx: &mut TestAppCo
     app.wait_for(cx, "Seven pears.");
     assert!(!app.says(cx, "Three plums."));
     assert_eq!(app.composer_text(cx), "And the plums?");
-    // The original keeps its conversation, and both are listed.
+    // Both sessions appear in the list. The original conversation stays
+    // intact.
     wait_until(cx, "both sessions listed", |cx| {
         cx.read(|cx| app.workspace.read(cx).sidebar().read(cx).sessions().len() == 2)
     });
@@ -335,7 +340,7 @@ fn branch_instead_goes_on_in_a_new_session_and_leaves_this_one(cx: &mut TestAppC
     act(cx, app.window, |window, cx| window.press("alt-up", cx));
     app.set_composer(cx, "Count the apples.");
     act(cx, app.window, |window, cx| window.press("enter", cx));
-    // "Don't ask again" ticked: it is kept with Edit only.
+    // Only Edit remembers the checked "Don't ask again" option.
     act(cx, app.window, |window, cx| {
         window.click("dont-ask-edit", cx)
     });
@@ -351,7 +356,8 @@ fn branch_instead_goes_on_in_a_new_session_and_leaves_this_one(cx: &mut TestAppC
     });
     assert!(app.says(cx, "Seven pears."));
     assert!(!app.says(cx, "Three plums."));
-    // The session it came from is as it was, and Edit still asks first.
+    // Branching leaves the original session and the Edit confirmation
+    // setting unchanged.
     let kept: Vec<String> = cx.read(|cx| {
         original
             .read(cx)
@@ -494,8 +500,9 @@ fn the_sidebar_branches_an_open_session_from_its_latest_message(cx: &mut TestApp
     app.close_all(cx);
 }
 
-/// While a message is edited, the draft the session keeps (what a quit, a
-/// closed window or a crash leaves) is the user's own, not the message.
+/// During an edit, the session saves the user's draft rather than the
+/// message being edited. The draft survives quitting, closing the window, or
+/// a crash.
 #[gpui_kit::test]
 fn the_draft_kept_while_editing_is_the_users_own(cx: &mut TestAppContext) {
     let mock = answers();
@@ -519,7 +526,7 @@ fn the_draft_kept_while_editing_is_the_users_own(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// The mock model of `answers`, slow to answer "Slow one".
+/// Creates the same mock as `answers` but delays the reply to "Slow one".
 fn answers_with_a_slow_one() -> Mock {
     Mock::start(|_, body| {
         if body.contains("Slow one") {
@@ -538,8 +545,8 @@ fn answers_with_a_slow_one() -> Mock {
     })
 }
 
-/// Sends `text` to the session as a message from elsewhere (the web page),
-/// which starts a turn, and waits for it to start.
+/// Sends `text` to the session as if from the web page and waits for the
+/// turn to start.
 fn turn_from_elsewhere(app: &App, cx: &mut TestAppContext, text: &str) {
     let session = cx.read(|cx| app.view.read(cx).live_session().cloned().unwrap());
     cx.update(|cx| {
@@ -559,9 +566,10 @@ fn turn_from_elsewhere(app: &App, cx: &mut TestAppContext, text: &str) {
     });
 }
 
-/// A turn that started while a message was edited: sending the edit says
-/// why it can't go yet instead of asking, and the edit stays. If the turn
-/// starts while the dialog asks, a refused Branch instead keeps the edit too.
+/// If a turn starts during an edit, Studio explains why the edit must wait
+/// instead of opening the confirmation dialog. If the dialog is already
+/// open, Arko refuses “Branch instead”. In both cases the edit stays in
+/// the composer.
 #[gpui_kit::test]
 fn an_edit_that_cant_go_yet_stays_in_the_composer(cx: &mut TestAppContext) {
     let mock = answers_with_a_slow_one();
@@ -574,8 +582,8 @@ fn an_edit_that_cant_go_yet_stays_in_the_composer(cx: &mut TestAppContext) {
     app.wait_idle(cx);
     let original = cx.read(|cx| app.view.read(cx).live_session().cloned().unwrap());
     let editing = |cx: &mut TestAppContext| cx.read(|cx| app.view.read(cx).is_editing());
-    // The dialog asks, then a turn starts from elsewhere: the branch is
-    // refused, and the edit is still there.
+    // Another client starts a turn after the dialog opens. The branch fails
+    // and the edit stays in place.
     act(cx, app.window, |window, cx| window.press("alt-up", cx));
     app.set_composer(cx, "The plums, carefully worded.");
     act(cx, app.window, |window, cx| window.press("enter", cx));
@@ -598,7 +606,8 @@ fn an_edit_that_cant_go_yet_stays_in_the_composer(cx: &mut TestAppContext) {
     }));
     assert_eq!(app.composer_text(cx), "The plums, carefully worded.");
     assert!(editing(cx));
-    // While the turn runs, sending the edit says why it waits: no dialog.
+    // During a turn, sending the edit explains the delay without opening a
+    // dialog.
     act(cx, app.window, |window, cx| window.press("enter", cx));
     act(cx, app.window, |window, cx| {
         assert!(!window.has_active_dialog(cx));
@@ -608,8 +617,7 @@ fn an_edit_that_cant_go_yet_stays_in_the_composer(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// Enter in the dialog does what its primary button does, as in the app's
-/// other dialogs.
+/// Enter activates the primary button here as in other Studio dialogs.
 #[gpui_kit::test]
 fn enter_in_the_edit_dialog_edits(cx: &mut TestAppContext) {
     let mock = answers();
@@ -629,8 +637,8 @@ fn enter_in_the_edit_dialog_edits(cx: &mut TestAppContext) {
     app.close_all(cx);
 }
 
-/// A turn stopped before it replied: its last line offers Regenerate, where
-/// the reply would be, and it sends the message again.
+/// When a turn stops before the reply, Regenerate appears on the turn's last
+/// line in place of the reply. It resends the message.
 #[gpui_kit::test]
 fn a_stopped_turn_offers_regenerate_on_its_last_line(cx: &mut TestAppContext) {
     let mock = Mock::start(move |index, _| {
@@ -654,14 +662,13 @@ fn a_stopped_turn_offers_regenerate_on_its_last_line(cx: &mut TestAppContext) {
                 .and_then(|transcript| transcript.read(cx).regenerate_entry())
         })
     };
-    // Not while the turn runs.
     assert_eq!(regenerate_entry(cx), None);
     act(cx, app.window, |window, cx| window.press("escape", cx));
     app.wait_idle(cx);
     let message = app.message(cx, "Name a fruit.");
     let end = regenerate_entry(cx).expect("the stopped turn offers Regenerate");
     act(cx, app.window, |window, _| {
-        // On the turn's footer, not on the message.
+        // Regenerate belongs on the turn footer rather than the message.
         assert!(window.try_find(("turn", end)).is_some());
         assert!(window.try_find(("regenerate", message)).is_none());
     });

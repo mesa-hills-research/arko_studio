@@ -1,34 +1,32 @@
-//! Dictation, speech typed into the message box and recognized on this
-//! computer by Arko's dictation service.
+//! Arko's dictation service recognizes speech locally and inserts the
+//! words in the message box. GPUI Kit's [`SpeechState`] manages each
+//! recording with [`SpeechButton`], [`SpeechWaveform`], and the kit's
+//! microphone.
 //!
-//! The kit's [`SpeechState`] runs each recording, with its [`SpeechButton`]
-//! and [`SpeechWaveform`], and captures from the kit's microphone. Its
-//! recognizer is Arko's service ([`ArkoRecognizer`]), whose settled words
-//! become the kit's committed phrases and whose tentative ones become its
-//! hypothesis. The box shows the words at the caret as they come, the
-//! tentative ones muted and underlined (the kit's tentative text), and the
-//! settled ones go in from there as the recognizer settles them. A recording
-//! never sends. While an input method composes, settled words wait in the
-//! recording's queue, in order, and the recording isn't over until they're
-//! in.
+//! The recognizer ([`ArkoRecognizer`]) passes final words to the kit as
+//! committed phrases and tentative words as a hypothesis. The field shows
+//! tentative text at the caret in a muted color with an underline. Final
+//! words replace it there. While an input method is composing, the
+//! recording queues final words in order. Recording ends only after the
+//! queue drains. Dictation never sends a message.
 //!
-//! A recording owns the words it put in for as long as nothing else changes
-//! the box's text, and Esc then takes them out. Once anything else changes
-//! the text (typing, a paste, undo), Esc ends the recording and leaves all
-//! of it, for undo to take out. Esc and the send key reach a recording before
-//! the keymap and the menus do ([`Dictation::intercept`]). The composer takes
-//! its text to send, or replaces it whole, only through calls that end or
-//! wait for the recording first.
+//! Esc removes dictated text unless something else changed the field
+//! during recording. After typing, pasting, or undoing an edit, Esc ends
+//! recording but leaves the text for Undo. Esc and the send key reach the
+//! recording before the keymap or menus ([`Dictation::intercept`]). The
+//! composer ends the recording or waits for it to finish before replacing
+//! all text or taking the message to send.
 //!
-//! The button starts recording on press. A short click keeps it recording
-//! until the next click, and a press held past [`HOLD`] records until it's
-//! released. The first recording without a model asks before downloading
-//! it, and the download runs beside the button without the microphone.
+//! Pressing the button starts recording. A short click records until the
+//! next click. Holding past [`HOLD`] records until release. If the first
+//! recording needs a model, Studio asks before downloading it by default.
+//! Progress appears beside the button and the microphone stays off during
+//! the download.
 //!
-//! Each recording favours the words of the session it types into, such as
-//! its identifiers, file names and models, which arko gathers on a thread of
-//! its own while the recording starts ([`favour_session_words`]), unless
-//! Arko's dictation settings turn session words off.
+//! Recordings favor words from the current session unless disabled in
+//! Arko's dictation settings. Arko gathers identifiers, file names, and
+//! model names on a separate thread as recording starts
+//! ([`favour_session_words`]).
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -59,38 +57,36 @@ use crate::live::{Link, LiveSession};
 use crate::transcript::SHIMMER_FPS;
 use crate::workers::curly;
 
-/// A press on the button held this long records until it's released.
+/// The minimum hold duration for recording until release.
 pub const HOLD: Duration = Duration::from_millis(300);
 
-/// The key context of the dictation's controls, which Esc and the send key
-/// reach a recording from, as they do from the composer's.
+/// The key context for dictation controls. Esc and the send key work here
+/// during a recording just as they do in the composer.
 const CONTEXT: &str = "Dictation";
 
-/// The rate the recognizer asks the kit's microphone for. It's most
-/// devices' own, so the kit passes their audio through and Arko's resampler
-/// converts it.
+/// The sample rate requested from the kit's microphone. Most devices use
+/// it natively, so the kit can pass their audio straight to Arko's
+/// resampler.
 const RATE: u32 = 48_000;
 
-/// How long the kit waits for the last words once recording stops, a guess.
-/// Arko's last pass covers the audio recognition hadn't caught up on, at
-/// most 30 s of it, so a computer that kept up while listening takes far
-/// less.
+/// An estimate of how long the kit should wait for the last words after
+/// recording stops. Arko makes a final pass over at most 30 seconds of
+/// unprocessed audio. It needs much less time on a computer that kept up
+/// during recording.
 const LAST_WORDS: Duration = Duration::from_secs(30);
 
-/// What the window says when the last words took longer than
-/// [`LAST_WORDS`].
+/// The message to show if the last words take longer than [`LAST_WORDS`].
 const TOO_SLOW: &str = "Dictation took too long to finish. The words so far stay in the box.";
 
-/// What macOS's refusal of the microphone says.
+/// The message to show when macOS denies microphone access.
 const MICROPHONE_DENIED: &str = "Arko Studio isn’t allowed to use the microphone. Allow it in System Settings › Privacy & Security › Microphone.";
 
-/// Arko's dictation service as recording uses it, the real one or a fake in
-/// tests.
+/// The recording interface to Arko's dictation service or a test double.
 pub trait Service: 'static {
-    /// Opens a dictation whose events go to `sink`, favouring the words of
-    /// the session `session` links to, if any. A model that isn't
-    /// downloaded is [`DictationError::NeedsDownload`], unless
-    /// `options.download`.
+    /// Starts dictation and sends events to `sink`. Favors words from the
+    /// linked `session`, if any. Returns
+    /// [`DictationError::NeedsDownload`] for a missing model unless
+    /// `options.download` is set.
     fn open(
         &self,
         options: DictationOptions,
@@ -98,15 +94,17 @@ pub trait Service: 'static {
         session: Option<&Link>,
     ) -> Result<Box<dyn Opened>, DictationError>;
 
-    /// Whether Arko's settings download the model without asking.
+    /// Returns whether Arko can download the model without asking.
     fn downloads_without_asking(&self) -> bool;
 }
 
-/// An open dictation, which takes the audio. Dropping it cancels it.
+/// An open dictation that accepts audio. Dropping it cancels the
+/// recording.
 pub trait Opened {
-    /// Mono audio at `rate` samples a second.
+    /// Accepts mono audio at `rate` samples per second.
     fn push(&self, samples: &[f32], rate: u32);
-    /// Ends the audio. The last words settle, then `Done` comes.
+    /// Ends the audio stream. The recognizer finalizes the last words
+    /// before sending `Done`.
     fn finish(&mut self);
 }
 
@@ -153,8 +151,8 @@ impl Service for Arko {
     }
 }
 
-/// What recordings use, Arko's service and the audio a test gives (the
-/// kit's microphone otherwise).
+/// Arko's dictation service and the audio source. Tests can supply audio
+/// instead of using the kit's microphone.
 #[derive(Clone)]
 pub struct Speech {
     pub service: Rc<dyn Service>,
@@ -163,7 +161,7 @@ pub struct Speech {
 
 impl Global for Speech {}
 
-/// Recordings use Arko's service for Arko's folder `root`.
+/// Initializes recordings with Arko's service for the data folder `root`.
 pub fn init(root: PathBuf, cx: &mut App) {
     cx.set_global(Speech {
         service: Rc::new(Arko { root }),
@@ -171,19 +169,19 @@ pub fn init(root: PathBuf, cx: &mut App) {
     });
 }
 
-/// What every dictation opens with. `download` says the user agreed to
+/// The options for each recording. Set `download` if the user agreed to
 /// download the model.
 fn options(download: bool) -> DictationOptions {
     DictationOptions { download }
 }
 
-/// The kit's recognizer on Arko's dictation service. Each event goes to the
-/// kit's state and to the [`Dictation`] whose recording it is.
+/// An adapter between the kit's recognizer and Arko's dictation service.
+/// Both the kit and the recording's [`Dictation`] receive each event.
 struct ArkoRecognizer {
     owner: WeakEntity<Dictation>,
     window: AnyWindowHandle,
-    /// The [`Dictation`]'s session, which it starts recordings for while it
-    /// updates.
+    /// The session for which [`Dictation`] starts a recording during an
+    /// update.
     session: Rc<RefCell<Option<WeakEntity<LiveSession>>>>,
 }
 
@@ -268,55 +266,57 @@ impl RecognitionSession for Session {
 
 /// The recording that's on.
 struct Recording {
-    /// The words it put in, while it still owns them.
+    /// The inserted words that canceling this recording would remove.
     owned: Option<Owned>,
-    /// Some of its words went in.
+    /// Whether the recording has inserted any words yet.
     wrote: bool,
-    /// The words after them that may still change.
+    /// The next words from the recognizer. They may still change.
     tentative: SharedString,
-    /// The box shows its latest words. They wait while an input method
-    /// composes.
+    /// Whether the box shows the latest words. Display waits for any
+    /// input method to finish composing.
     shown: bool,
-    /// The character before the caret that the shown words join, which
-    /// decides whether a space goes before them.
+    /// The character before the caret when the words appeared. It
+    /// determines whether they need a leading space.
     after: Option<char>,
-    /// Making the model ready, before it listens.
+    /// The model's progress before it starts listening.
     preparing: Option<Preparing>,
-    /// Settled words waiting to go in while an input method composes, in
-    /// the order they came. Only the front goes in, so none overtakes
-    /// another.
+    /// Finalized words waiting for the input method to finish composing.
+    /// Insert them in the order they arrived.
     queue: String,
-    /// The kit ended the recording, which is over once its queue is in.
+    /// How the kit ended the recording. The recording stays active until
+    /// the queued words have been inserted.
     ended: Option<Ended>,
 }
 
 /// How the kit ended a recording.
 enum Ended {
     Finished,
-    /// It failed, which is said once the queued words are in.
+    /// A failure to report after inserting the queued words.
     Failed(SpeechError),
 }
 
-/// Where a recording's words are in the box, in order, as its own
-/// insertions moved them. They hold while the text is as the last of those
-/// insertions left it, at `revision`.
+/// The ranges of text inserted by this recording in document order. Each
+/// insertion updates the ranges. They stay valid only while the text
+/// remains at the `revision` of the last insertion.
 struct Owned {
     ranges: Vec<Range<usize>>,
     revision: u64,
 }
 
-/// The models downloading for the recordings to come. Dropping it stops the
-/// download, and the next one resumes it.
+/// A model download for future recordings. Dropping it stops the
+/// download. The next download picks up where it left off.
 struct Download {
     _opened: Box<dyn Opened>,
     step: Preparing,
-    /// The speech model and the cleanup model came, as the steps said.
+    /// Whether the speech and cleanup models have each reported download
+    /// progress.
     came: (bool, bool),
     _events: Task<()>,
 }
 
 impl Download {
-    /// Bytes are still coming, which is when it can be cancelled.
+    /// Returns whether the transfer can still be canceled. Cancellation
+    /// is available only while bytes are downloading.
     fn is_downloading(&self) -> bool {
         matches!(self.step, Preparing::Downloading { .. })
     }
@@ -329,12 +329,13 @@ struct Press {
     _timer: Task<()>,
 }
 
-/// The composer's dictation, with the recording, the button and what shows
-/// beside it.
+/// The composer's recording, dictation button, and adjacent status
+/// display.
 pub struct Dictation {
     speech: Entity<SpeechState>,
     textarea: Entity<TextareaState>,
-    /// The session the box writes to, whose words recordings favour.
+    /// The session that receives the message. Recognition favors its
+    /// vocabulary.
     session: Rc<RefCell<Option<WeakEntity<LiveSession>>>>,
     recording: Option<Recording>,
     download: Option<Download>,
@@ -375,8 +376,8 @@ impl Dictation {
         let this = cx.weak_entity();
         let subscriptions = vec![
             cx.subscribe_in(&speech, window, Self::on_speech_event),
-            // A composition can end without a change to the text, as Enter
-            // ends one, so every redraw of the box may let the queue in.
+            // Enter can end composition without changing the text. Every
+            // redraw is a chance to insert the queued words.
             cx.observe_in(&textarea, window, |this, _, window, cx| {
                 this.drain(window, cx)
             }),
@@ -404,35 +405,35 @@ impl Dictation {
         &self.speech
     }
 
-    /// The session the box writes to, whose words recordings favour, or
-    /// none (a new session's box).
+    /// Sets the session whose words recordings favor. A new session's
+    /// message box has no session yet.
     pub fn set_session(&mut self, session: Option<WeakEntity<LiveSession>>) {
         *self.session.borrow_mut() = session;
     }
 
-    /// Whether a recording is on, from its start until its last words are in
-    /// the box, queued ones included.
+    /// Returns whether a recording is active. This includes the time it
+    /// takes to insert the last words and drain the queue.
     pub fn is_recording(&self, cx: &App) -> bool {
         self.recording.is_some() || self.speech.read(cx).status().is_active()
     }
 
-    /// Starts recording, unless one is on or the model downloads.
+    /// Starts recording unless a recording or model download is already
+    /// in progress.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         if self.download.is_none() && !self.is_recording(cx) {
             self.speech.update(cx, |speech, cx| speech.start(cx));
         }
     }
 
-    /// Stops recording, and lets the last words come.
+    /// Stops recording and lets the recognizer finish the last words.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.press = None;
         self.speech.update(cx, |speech, cx| speech.stop(cx));
     }
 
-    /// Ends the recording before the box's text is replaced whole (another
-    /// session's draft, a message to edit, the input history). The words it
-    /// put in stay with the text they were in, and those still to come go
-    /// nowhere, queued ones included.
+    /// Ends the recording before replacing all text with another draft, a
+    /// message to edit, or a history entry. Words already inserted stay
+    /// with the old text. Discards pending words, including queued ones.
     pub fn end(&mut self, cx: &mut Context<Self>) {
         self.clear_tentative(cx);
         self.recording = None;
@@ -440,9 +441,9 @@ impl Dictation {
         self.speech.update(cx, |speech, cx| speech.cancel(cx));
     }
 
-    /// Esc while recording. The recording ends at once, and the words it put
-    /// in leave the box while it still owns them. Once something else
-    /// changed the text they all stay. Its queued words never go in.
+    /// Cancels recording immediately on Esc and discards queued words.
+    /// Removes the words already inserted unless another edit changed the
+    /// text. In that case all inserted words stay.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.press = None;
         self.clear_tentative(cx);
@@ -460,11 +461,12 @@ impl Dictation {
         cx.notify();
     }
 
-    /// Esc and the send key while a recording is on, from the box or the
-    /// button, before the keymap (Vim's included) and the menus see them.
-    /// Esc cancels, and the send key stops the recording so its last words
-    /// come before anything goes. An input method that composes keeps its
-    /// keys.
+    /// Handles Esc and the send key during recording before the keymap
+    /// (including Vim) or menus see them. This applies to both the box
+    /// and the button unless an input method is composing.
+    ///
+    /// Esc cancels. The send key stops recording so the last words arrive
+    /// before the user can send the message.
     fn intercept(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_recording(cx) {
             return;
@@ -487,7 +489,7 @@ impl Dictation {
         cx.stop_propagation();
     }
 
-    /// Whether Enter with `modifiers` is a chord that sends.
+    /// Checks whether Enter with `modifiers` sends a message.
     fn sends(&self, modifiers: Modifiers, cx: &App) -> bool {
         let rest = Modifiers {
             shift: false,
@@ -501,14 +503,14 @@ impl Dictation {
                 .is_submit_chord(secondary, modifiers.shift)
     }
 
-    /// Whether an input method composes text in the box.
+    /// Checks whether an input method is composing text in the box.
     fn is_composing(&self, window: &mut Window, cx: &mut App) -> bool {
         self.textarea.update(cx, |textarea, cx| {
             textarea.marked_text_range(window, cx).is_some()
         })
     }
 
-    /// The button pressed. It starts a recording, or stops the one on.
+    /// Starts recording on a button press or stops the current recording.
     fn press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let speech = self.speech.read(cx);
         let (status, available) = (speech.status(), speech.is_available(cx));
@@ -541,8 +543,8 @@ impl Dictation {
         });
     }
 
-    /// The button released. A press held past [`HOLD`] stops the recording
-    /// it started, and a shorter one leaves it on.
+    /// Stops the recording on release if the press lasted longer than
+    /// [`HOLD`]. A shorter press leaves the recording on.
     fn release(&mut self, cx: &mut Context<Self>) {
         if self.press.take().is_some_and(|press| press.held) {
             self.stop(cx);
@@ -602,7 +604,7 @@ impl Dictation {
         cx.notify();
     }
 
-    /// An event of the recording's dictation, after the kit's state had it.
+    /// Handles a dictation event after the kit has processed it.
     fn heard(&mut self, event: &DictationEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(recording) = &mut self.recording else {
             return;
@@ -621,7 +623,7 @@ impl Dictation {
         cx.notify();
     }
 
-    /// The tentative words go from the box, and the recording's with them.
+    /// Clears tentative words from the box and the recording.
     fn clear_tentative(&mut self, cx: &mut Context<Self>) {
         if let Some(recording) = &mut self.recording {
             recording.tentative = SharedString::default();
@@ -630,16 +632,16 @@ impl Dictation {
             .update(cx, |textarea, cx| textarea.clear_tentative_text(cx));
     }
 
-    /// The character before the caret.
     fn before_caret(&self, cx: &App) -> Option<char> {
         let textarea = self.textarea.read(cx);
         textarea.text().chars_at(textarea.cursor()).prev()
     }
 
-    /// Shows the recording's latest words at the caret and puts its queue
-    /// in, unless an input method composes, and ends a recording the kit
-    /// ended once its queue is in. Words shown again join what's before the
-    /// caret now, which a move or a finished composition changed.
+    /// Shows the latest words at the caret and inserts the queued words
+    /// unless an input method is composing. If the caret moved or
+    /// composition finished, use the character now before the caret to
+    /// choose the spacing. Once the kit stops recording, finish inserting
+    /// queued words before ending the recording.
     fn drain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((queued, shown, after)) = self.recording.as_ref().map(|recording| {
             (
@@ -670,10 +672,9 @@ impl Dictation {
         }
     }
 
-    /// Shows the recording's queued and tentative words at the caret,
-    /// wherever it is, as the box's tentative text, and puts the queued ones
-    /// in from there. It keeps hold of what went in while nothing else
-    /// changed the text.
+    /// Shows queued and tentative words as tentative text at the current
+    /// caret. Commits the queued words and tracks the inserted ranges
+    /// until another edit changes the text.
     fn put_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((wrote, queue, tentative)) = self.recording.as_ref().map(|recording| {
             (
@@ -724,8 +725,8 @@ impl Dictation {
             });
     }
 
-    /// Says why a recording ended or couldn't start, in Arko's words. A
-    /// missing model asks to download it.
+    /// Reports why a recording ended or couldn't start in Arko's own
+    /// words. Offers to download a missing model.
     fn failed(
         &mut self,
         error: &SpeechError,
@@ -787,8 +788,8 @@ impl Dictation {
         });
     }
 
-    /// Downloads the models beside the box, then loads them, without
-    /// recording.
+    /// Downloads and loads the models without recording. Progress appears
+    /// beside the message box.
     fn download(
         &mut self,
         download: arko::dictation::Download,
@@ -870,9 +871,9 @@ impl Dictation {
         cx.notify();
     }
 
-    /// Stops the download, while bytes are coming. The next one resumes it.
-    /// Once they are in, the model is prepared and a click that was already
-    /// on its way does nothing.
+    /// Stops an active transfer. The next download resumes it. Once the
+    /// transfer finishes and model preparation starts, even a click
+    /// already in flight has no effect.
     pub(crate) fn cancel_download(&mut self, cx: &mut Context<Self>) {
         if self.download.as_ref().is_some_and(Download::is_downloading) {
             self.download = None;
@@ -880,7 +881,6 @@ impl Dictation {
         }
     }
 
-    /// The download's step or the model's, beside the button.
     fn step(&self) -> Option<Preparing> {
         if let Some(download) = &self.download {
             return Some(download.step);
@@ -888,8 +888,8 @@ impl Dictation {
         self.recording.as_ref()?.preparing
     }
 
-    /// What shows beside the button, the download's or the model's step.
-    /// The words heard show in the box.
+    /// Returns the download or model preparation step shown beside the
+    /// button. Recognized words appear in the message box.
     pub fn words(&self) -> Option<SharedString> {
         self.step().map(|step| step.label().into())
     }
@@ -969,9 +969,9 @@ impl Render for Dictation {
                 ),
                 Some(_) => this,
                 None if shown => this.child(
-                    // The kit's button, whose presses are handled here. A
-                    // press starts, a click toggles and a long press holds,
-                    // and its own click is left to the keyboard.
+                    // Handle pointer presses here. Start on press, toggle on click,
+                    // and record while held on a long press. Leave the kit's click
+                    // handler for keyboard activation.
                     div()
                         .id("dictate")
                         .test_support()
@@ -1002,8 +1002,8 @@ impl Render for Dictation {
     }
 }
 
-/// `text` with a space before it, where it's the recording's first and the
-/// box has a word right before the caret.
+/// Adds a leading space to the recording's first words if `text` would
+/// otherwise touch a non-whitespace character before the caret.
 fn spaced(before: Option<char>, wrote: bool, text: &str) -> String {
     let joins = !wrote
         && !text.starts_with(char::is_whitespace)
@@ -1015,9 +1015,9 @@ fn spaced(before: Option<char>, wrote: bool, text: &str) -> String {
     }
 }
 
-/// `ranges` after the recording put `len` bytes in at `at`. The ranges after
-/// that point move, one it went into grows, and the new words join any
-/// range they touch.
+/// Updates `ranges` after the recording inserts `len` bytes at `at`.
+/// Shifts later ranges, extends the range containing the insertion, and
+/// merges any ranges that touch the new words.
 fn own(ranges: &mut Vec<Range<usize>>, at: usize, len: usize) {
     for range in ranges.iter_mut() {
         if range.start >= at {

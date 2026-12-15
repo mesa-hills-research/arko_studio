@@ -1,5 +1,5 @@
-//! What a line of work says and opens to, what the find reads of it, and
-//! how an open thought, an open count and Messages' live line behave.
+//! Tests work line text and details, Find matches, expanded thoughts and
+//! turn counts, and the live line in Messages.
 
 use std::collections::HashMap;
 
@@ -74,9 +74,10 @@ fn height(cx: &mut TestAppContext, window: AnyWindowHandle, key: RowKey) -> f32 
     .unwrap()
 }
 
-/// A Quiet row says only that its call failed, so it opens to why, even
-/// where the reason is short enough for Full's line to say it whole: a
-/// file that isn't there, an edit whose text isn't found.
+/// Checks that a failed Quiet row expands to explain why the call failed
+/// even when Full can show the whole error on one line. Quiet indicates only
+/// failure. Cases include a missing file and an edit that can't find the
+/// specified text.
 #[gpui_kit::test]
 fn a_failed_quiet_row_opens_to_why_it_failed(cx: &mut TestAppContext) {
     start(cx);
@@ -266,8 +267,8 @@ fn the_find_marks_a_quiet_rows_own_words(cx: &mut TestAppContext) {
     });
 }
 
-/// Quiet. The find lands on a word in the reason an edit failed and opens
-/// its row, which shows what the reader's own click shows, the diff too.
+/// Checks that Find opens a Quiet row when a match is in an edit error. The
+/// row shows the same details as a click, including the diff.
 #[gpui_kit::test]
 fn the_find_opens_an_edits_row_as_the_reader_does(cx: &mut TestAppContext) {
     start(cx);
@@ -297,8 +298,8 @@ fn the_find_opens_an_edits_row_as_the_reader_does(cx: &mut TestAppContext) {
     assert_eq!(by_find, height(cx, other, RowKey::Group(id)));
 }
 
-/// A turn whose count is open, with a thought and a read that say the
-/// word looked for.
+/// Opens the count for a turn with a thought and a read that both contain
+/// the search term.
 fn open_count(cx: &mut TestAppContext) -> (Feed, AnyWindowHandle, Entity<TranscriptView>) {
     start(cx);
     set_view(cx, View::Messages);
@@ -322,8 +323,8 @@ fn open_count(cx: &mut TestAppContext) -> (Feed, AnyWindowHandle, Entity<Transcr
     (feed, window, view)
 }
 
-/// Messages. The find covers what a count the reader opened shows, its
-/// thought and its rows.
+/// Checks that Find in Messages searches thoughts and rows under a count the
+/// reader opened.
 #[gpui_kit::test]
 fn the_find_covers_what_an_open_count_shows(cx: &mut TestAppContext) {
     let (feed, window, view) = open_count(cx);
@@ -334,8 +335,8 @@ fn the_find_covers_what_an_open_count_shows(cx: &mut TestAppContext) {
     assert_eq!(status.total, 2, "the thought and the row's words");
 }
 
-/// Messages. An open count shows its turn's work as Quiet does, and the
-/// turn's footer, which Messages leaves out, stays out.
+/// Checks that an open count in Messages shows the turn's work in Quiet
+/// format but still omits the footer.
 #[gpui_kit::test]
 fn an_open_count_leaves_the_footer_to_messages(cx: &mut TestAppContext) {
     let (_, _, view) = open_count(cx);
@@ -418,8 +419,8 @@ fn is_open(cx: &mut TestAppContext, view: &Entity<TranscriptView>, thought: u64)
         .any(|key| matches!(key, RowKey::Block { id, .. } if *id == thought))
 }
 
-/// Show all, under a long code block of an open thought, shows the code
-/// whole and leaves the thought open.
+/// Checks that Show all below a long code block reveals the entire block
+/// without closing the thought.
 #[gpui_kit::test]
 fn show_all_in_an_open_thought_keeps_it_open(cx: &mut TestAppContext) {
     let code: String = (1..=60).map(|n| format!("line {n}\n")).collect();
@@ -519,9 +520,9 @@ struct Frames {
 }
 
 impl Frames {
-    /// Draws, and checks that each call shows only in the row it first
-    /// showed in, and that one line at the end says the agent works (the
-    /// row of a call that runs, or "Working…").
+    /// Draws the transcript and checks that calls stay in their initial
+    /// rows. One line at the end indicates activity with a running call or
+    /// "Working…".
     fn frame(&mut self, cx: &mut TestAppContext, what: &str) -> Vec<RowKey> {
         settle(cx, self.window);
         let (rows, calls, running) = cx.read(|cx| {
@@ -597,10 +598,10 @@ impl Frames {
     }
 }
 
-/// Played call by call, as a session feeds them, each call shows only in
-/// the row it stays in. One that waits to join the Quiet row before it
-/// shows nowhere first, alone or beside another call of its kind, and one
-/// line at the end says the agent works meanwhile.
+/// Replays calls in feed order and checks that each appears only in its
+/// final row. A call waiting to join the preceding Quiet row stays hidden
+/// even alongside another call of the same kind. One line at the end
+/// indicates activity in the meantime.
 #[gpui_kit::test]
 fn a_call_shows_only_in_the_row_it_stays_in(cx: &mut TestAppContext) {
     start(cx);
@@ -634,10 +635,10 @@ fn a_call_shows_only_in_the_row_it_stays_in(cx: &mut TestAppContext) {
     assert_eq!(words, "Ran 4 commands (ls, rg, sed and 1 more)");
 }
 
-/// The line at the end says what a call does where its row doesn't, in
-/// Messages, which counts it, and below rows that came after the call's
-/// row. While a long call may still join the Quiet row before it, it says
-/// only that the agent works, as before the call came.
+/// Checks that the last line describes a running call when Messages counts
+/// it or later rows follow its row. If a long call could still join the
+/// preceding Quiet row, the line continues to indicate only that the agent
+/// is working.
 #[gpui_kit::test]
 fn the_line_at_the_end_says_what_a_call_does_once_its_row_is_known(cx: &mut TestAppContext) {
     start(cx);
@@ -716,8 +717,8 @@ fn streamed_text_makes_the_rows_again_only_for_new_blocks(cx: &mut TestAppContex
     assert!(made(cx) > before);
 }
 
-/// What the reader opens as a view opens, before its history comes, stays
-/// open once it comes: a Quiet row, and a call's details.
+/// Checks that a Quiet row and call details opened before the view receives
+/// its history stay open when the history arrives.
 #[gpui_kit::test]
 fn what_is_opened_before_the_history_comes_stays_open(cx: &mut TestAppContext) {
     use gpui_kit::{Bounds, Point, WindowBounds, WindowOptions, px, size};
@@ -756,7 +757,6 @@ fn expand_thinking(cx: &mut TestAppContext) {
     cx.update(|cx| prefs::update(cx, |prefs| prefs.appearance.expand_thinking = true));
 }
 
-/// A turn that thinks `thought`, reads a file and ends.
 fn thought_then_read(thought: &str) -> Feed {
     let feed = Feed::new("main");
     feed.user("Look", Source::App, Delivery::Turn);
@@ -804,8 +804,8 @@ fn a_thought_shows_whole_once_a_narrower_window_cuts_its_line(cx: &mut TestAppCo
     assert!(is_open(cx, &view, thought));
 }
 
-/// Full with Expand thinking on. The find lands on a word of a thought
-/// that is its one line, opens it and marks the word in its text.
+/// Checks Find in Full with Expand thinking enabled. A match in a thought
+/// shown as a single line opens the thought and highlights the word.
 #[gpui_kit::test]
 fn the_find_opens_a_thought_shown_as_its_line(cx: &mut TestAppContext) {
     start(cx);
@@ -863,10 +863,10 @@ fn each_open_thought_clicked_closes(cx: &mut TestAppContext) {
     assert!(thoughts.iter().all(|id| !is_open(cx, &view, *id)));
 }
 
-/// A worker's call carries the worker's ID in the main transcript, and not
-/// in the worker's own view, whose header names it. Its line counts the ID
-/// only where it shows, so in its own view it cuts its words no sooner than
-/// the main agent's would.
+/// Checks that a worker's call shows its ID only in the main transcript. The
+/// worker view names the worker in the header. The line reserves space for
+/// the ID only when visible so a call in the worker view fits as many words
+/// as the main agent's own call.
 #[gpui_kit::test]
 fn a_workers_own_view_leaves_its_id_off_its_calls(cx: &mut TestAppContext) {
     start(cx);

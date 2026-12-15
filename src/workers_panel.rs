@@ -1,15 +1,16 @@
-//! The workers panel: the session's workers, opened on demand at the right
-//! (docked on wide windows, a sheet on narrower ones). It never opens by
-//! itself.
+//! The workers panel opens on request to the right of the session. It
+//! docks in wide windows and opens as a sheet in narrower ones. It never
+//! opens automatically.
 //!
-//! The list shows the workers that run or wait, and those that ended in the
-//! last five minutes, then a collapsed "Finished" group with the rest. Each
-//! row gives the worker's state, task, cost and time over all its runs, then
-//! its setup when it isn't the usual one, its last action, its context and
-//! its calls, the figures right-aligned in tabular figures so they line up.
-//! A worker's workers stand under it, joined to it by tree lines. Choosing a
-//! worker shows its own transcript, with Stop and Message. While the
-//! worker's view has the focus, the composer writes to that worker.
+//! The list shows running and waiting workers and workers that finished
+//! in the last five minutes. A collapsed "Finished" group holds the rest.
+//! Tree lines connect each worker to its children below.
+//!
+//! Each row shows state, task, cost, and total time across runs. It also
+//! lists any nondefault setup, the last action, context, and calls.
+//! Numbers use right-aligned tabular figures. Selecting a worker opens
+//! its transcript with Stop and Message. While that view has focus, the
+//! composer sends messages to the worker.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -66,10 +67,10 @@ actions!(
     ]
 );
 
-/// Makes Back and Forward, from the keys and from a mouse's side buttons,
-/// step through `panel`'s views wherever in `element` they're pressed. The
-/// panel takes them itself (it may be a sheet, outside the window's
-/// panes), and the window takes them everywhere else.
+/// Routes Back and Forward keys and mouse side buttons anywhere in
+/// `element` through the views of `panel`. The panel handles its own
+/// input because a sheet can sit outside the window panes. The window
+/// handles input elsewhere.
 pub fn step_through_views<E: InteractiveElement>(element: E, panel: &Entity<WorkersPanel>) -> E {
     let go = |forward: bool| {
         let panel = panel.downgrade();
@@ -101,8 +102,8 @@ pub fn step_through_views<E: InteractiveElement>(element: E, panel: &Entity<Work
         )
 }
 
-/// The panel's views the user left, the list (`None`) or a worker's, for
-/// Back and Forward.
+/// The views available through Back and Forward. Each entry represents
+/// the list (`None`) or a worker.
 #[derive(Debug, Default)]
 struct ViewHistory {
     back: Vec<Option<SharedString>>,
@@ -133,38 +134,39 @@ impl ViewHistory {
     }
 }
 
-/// What the panel asks of the window.
+/// An action the panel asks the window to perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorkersPanelEvent {
     /// Send this command line to the session (`/stop-workers r1`).
     Command(String),
-    /// Message a worker: the composer takes the focus, writing to it until
-    /// the user goes back to Arko (the chip's ×, Esc) or another session.
+    /// Focus the composer and address messages to this worker. The chip's
+    /// × or Esc switches back to Arko. Changing sessions also ends this
+    /// mode.
     Message(SharedString),
-    /// Esc in the list: the keyboard goes back to the composer.
+    /// Return focus to the composer (Esc in the list).
     Leave,
-    /// The header's close button: the panel closes, docked or a sheet.
+    /// Close the panel from its header button whether docked or open as a
+    /// sheet.
     Close,
 }
 
-/// What the panel shows of the session: its workers, their times and
-/// contexts, and the feed their transcripts come from.
+/// Session data for the panel, including workers, times, contexts, and the
+/// transcript feed.
 #[derive(Clone, Default)]
 pub struct PanelSource {
     pub workers: Vec<WorkerSummary>,
     pub agents: Vec<AgentStatus>,
     pub feed: Option<Feed>,
     pub images: Option<arko::images::Images>,
-    /// The running calls that can move to the background, by item.
+    /// Running calls that can move to the background, indexed by item.
     pub movable: Vec<u64>,
-    /// What workers start with unless told otherwise, which the rows and
-    /// the cards in a worker's transcript name only when a worker runs
-    /// another.
+    /// The default worker setup. Rows and transcript cards in the worker
+    /// view show settings that differ from it.
     pub usual: workers::Usual,
-    /// The workers whose model is billed per token, by id.
+    /// IDs of workers billed per token.
     pub billed_per_token: HashSet<String>,
-    /// Changes when the session (or its opening) changes: the transcripts
-    /// kept are another feed's then.
+    /// The session and opening attempt. A change invalidates cached
+    /// transcripts because they belong to a different feed.
     pub key: Option<(EntityId, u64)>,
 }
 
@@ -219,10 +221,10 @@ pub struct WorkersPanel {
     open: Option<SharedString>,
     /// The views before and after the one that shows.
     history: ViewHistory,
-    /// The transcripts made, the latest last.
+    /// The transcripts in creation order, oldest first.
     transcripts: Vec<Shown>,
     finished_open: bool,
-    /// The workers the user opened: a failure stays in sight until then.
+    /// The workers the user has opened. Failures stay visible until then.
     seen: HashSet<String>,
     /// Each worker's row, by its id.
     row_views: HashMap<String, Entity<WorkerRow>>,
@@ -232,8 +234,8 @@ pub struct WorkersPanel {
     clock: Clock,
     /// Draws again while a time on show goes on.
     ticker: Option<Task<()>>,
-    /// The handover sizes set for workers or their models, by worker id,
-    /// which the session's details give and its status doesn't.
+    /// Handover sizes set by worker or model and indexed by worker ID.
+    /// The session reports them in its details but not its status.
     handover: HashMap<String, HandoverSize>,
     _session: Option<Subscription>,
     /// Reads the session's details again while the panel shows
@@ -283,7 +285,7 @@ impl WorkersPanel {
         }
     }
 
-    /// Shows the workers of `session` (none when `None`).
+    /// Shows workers for `session` or clears the list for `None`.
     pub fn set_session(&mut self, session: Option<Entity<LiveSession>>, cx: &mut Context<Self>) {
         if self.session.as_ref().map(Entity::entity_id) == session.as_ref().map(Entity::entity_id) {
             return;
@@ -292,8 +294,8 @@ impl WorkersPanel {
         self.follow(cx);
     }
 
-    /// Says whether the panel shows: it follows its session's workers only
-    /// then.
+    /// Sets the panel's visibility. It tracks the session's workers only
+    /// while visible.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown != shown {
             self.shown = shown;
@@ -320,15 +322,15 @@ impl WorkersPanel {
         }
     }
 
-    /// Reads what the session's details say of its workers now and every
-    /// [`DETAILS_EVERY`](crate::live::DETAILS_EVERY), for the handover sizes
-    /// set for a worker or its model, which a command changes without the
-    /// status or the feed saying so.
+    /// Reads worker and model handover sizes from session details now and
+    /// every [`DETAILS_EVERY`](crate::live::DETAILS_EVERY). Commands can
+    /// change these sizes without updating the session status or feed.
     fn follow_details(&mut self, session: &Entity<LiveSession>, cx: &mut Context<Self>) {
         let session = session.downgrade();
         self._details = Some(cx.spawn(async move |this, cx| {
             loop {
-                // (The opening read for, whose workers alone it may tell of.)
+                // Apply the results only if the same session is still open on the
+                // same attempt.
                 let Ok(details) = session.update(cx, |session, cx| {
                     let key = Some((cx.entity_id(), session.opening()));
                     session.link().map(|link| (key, link.details.clone()))
@@ -355,8 +357,9 @@ impl WorkersPanel {
         }));
     }
 
-    /// Takes the handover sizes set for workers or their models, by worker
-    /// id, from the session's details or given (tests and screenshots).
+    /// Sets the handover sizes for workers or their models by worker ID.
+    /// Values come from session details or directly from tests and
+    /// screenshots.
     #[doc(hidden)]
     pub fn set_handover_sizes(
         &mut self,
@@ -376,12 +379,12 @@ impl WorkersPanel {
         self.set_source(source, cx);
     }
 
-    /// Shows `source`'s workers: from the session, or given (tests and
-    /// screenshots).
+    /// Shows workers from the session or a supplied `source` for tests
+    /// and screenshots.
     #[doc(hidden)]
     pub fn set_source(&mut self, source: PanelSource, cx: &mut Context<Self>) {
         if source.key != self.source.key {
-            // Another session: its workers and transcripts are others.
+            // A different session needs its own workers and transcripts.
             self.transcripts.clear();
             self.open = None;
             self.history = ViewHistory::default();
@@ -418,8 +421,8 @@ impl WorkersPanel {
         }
     }
 
-    /// Reads the time from `clock` instead of the system's: for tests and
-    /// screenshots, whose times must not change.
+    /// Uses `clock` instead of the system clock so times remain fixed in
+    /// tests and screenshots.
     #[doc(hidden)]
     pub fn set_clock(&mut self, clock: impl Fn() -> i64 + 'static, cx: &mut Context<Self>) {
         self.clock = Rc::new(clock);
@@ -431,14 +434,14 @@ impl WorkersPanel {
         (self.clock)()
     }
 
-    /// The worker whose transcript shows.
+    /// Returns the worker whose transcript is open.
     pub fn open_worker(&self) -> Option<&SharedString> {
         self.open.as_ref()
     }
 
-    /// The list's rows at `now`: the current workers in the order they
-    /// started, each followed by the workers it started, then the "Finished"
-    /// group. A family moves to the group together.
+    /// Builds the rows at `now`. Current workers appear in start order
+    /// with children below their parents. The "Finished" group comes
+    /// last. Each family moves to that group together.
     pub fn rows(&self, now: i64) -> Vec<PanelRow> {
         let workers = &self.source.workers;
         let tree = workers::tree(workers);
@@ -477,13 +480,13 @@ impl WorkersPanel {
         rows
     }
 
-    /// Where each worker shows at `now`: a failure stays until opened, and a
-    /// worker's workers stay with it.
+    /// Groups workers into sections at `now`. Failures stay visible until
+    /// opened, and workers stay with their children.
     fn sections(&self, tree: &[workers::Placed], now: i64) -> Vec<Section> {
         workers::family_sections(&self.source.workers, tree, now, |id| self.seen.contains(id))
     }
 
-    /// How many workers of the "Finished" group failed.
+    /// Counts failed workers in the "Finished" group.
     pub fn finished_failures(&self, now: i64) -> usize {
         let tree = workers::tree(&self.source.workers);
         let sections = self.sections(&tree, now);
@@ -499,8 +502,8 @@ impl WorkersPanel {
         self.source.workers.iter().find(|worker| worker.id == id)
     }
 
-    /// Shows the worker `id`'s own transcript. Back returns to the view
-    /// before.
+    /// Shows the transcript for worker `id`. Back returns to the previous
+    /// view.
     pub fn show_worker(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if self.source.feed.is_some() && self.open.as_ref() != Some(&id) {
             self.history.leave(self.open.clone());
@@ -508,7 +511,8 @@ impl WorkersPanel {
         self.open_transcript(id, window, cx);
     }
 
-    /// Shows the worker `id`'s own transcript, making it unless it's kept.
+    /// Opens the transcript for worker `id`. Reuses the existing
+    /// transcript if available.
     fn open_transcript(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let Some(feed) = self.source.feed.clone() else {
             return;
@@ -547,9 +551,9 @@ impl WorkersPanel {
         cx.notify();
     }
 
-    /// Moves a worker's call to the background, stops its job or opens a
-    /// worker, as its transcript's row asks. The card of a worker it started
-    /// opens that worker's transcript.
+    /// Handles a request from a worker's transcript to move a call to the
+    /// background, stop a job, or open a worker. A child worker's card
+    /// opens that child's transcript.
     fn on_transcript_event(
         &mut self,
         _: &Entity<TranscriptView>,
@@ -575,7 +579,7 @@ impl WorkersPanel {
         }
     }
 
-    /// The transcript of the worker shown.
+    /// Returns the current worker's transcript.
     pub fn transcript(&self) -> Option<&Entity<TranscriptView>> {
         let open = self.open.as_ref()?;
         self.transcripts
@@ -584,7 +588,7 @@ impl WorkersPanel {
             .map(|shown| &shown.view)
     }
 
-    /// Back to the list.
+    /// Returns to the list.
     pub fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.open.take() {
             self.history.leave(Some(open));
@@ -593,10 +597,10 @@ impl WorkersPanel {
         }
     }
 
-    /// Shows the view the panel showed before this one (after it,
-    /// `forward`), while the panel shows. A worker that is gone shows the
-    /// list. The keyboard stays where it is, unless it was in the panel,
-    /// where it goes to the view shown.
+    /// Navigates to the previous view or the next one if `forward` is
+    /// true. Only navigates while the panel is visible. Falls back to the
+    /// list for a missing worker. If focus was in the panel it moves to
+    /// the new view. Otherwise focus stays put.
     pub fn go(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.shown {
             return;
@@ -617,8 +621,8 @@ impl WorkersPanel {
         }
     }
 
-    /// Gives the panel the keyboard: the worker's view when one shows, else
-    /// the list, on its first row unless it was on one.
+    /// Focuses the worker view if open, otherwise the list. Returns to
+    /// the last focused row or starts on the first row.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.is_some() {
             self.worker_focus.focus(window, cx);
@@ -631,8 +635,8 @@ impl WorkersPanel {
         }
     }
 
-    /// Opens the worker `id` and gives its view the keyboard. The composer
-    /// goes on writing to Arko: only Message writes to a worker.
+    /// Opens worker `id` and focuses its view. The composer still
+    /// addresses Arko. Only Message directs it to the worker.
     fn enter_worker(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.show_worker(id, window, cx);
         self.worker_focus.focus(window, cx);
@@ -886,9 +890,8 @@ impl WorkersPanel {
             .into_any_element()
     }
 
-    /// A worker's row: the frame, which shows the keyboard's place and the
-    /// pointer's, around the worker's own view, with the tree `lines` that
-    /// join it to its family.
+    /// Draws a frame around the worker's view to indicate focus and
+    /// hover. The tree `lines` connect the worker to its family.
     fn render_row(
         &self,
         index: usize,
@@ -952,9 +955,9 @@ impl WorkersPanel {
         }
     }
 
-    /// The setup that sets `worker` apart in its row, when it isn't the one
-    /// workers usually run ([`workers::card_setup`]), and "API" for a model
-    /// billed per token, as the model lists say it.
+    /// Shows any setup that differs from the usual one
+    /// ([`workers::card_setup`]). Adds "API" for a model billed per token
+    /// to match the model lists.
     fn chip(&self, worker: &WorkerSummary) -> Option<String> {
         let parts: Vec<String> = workers::card_setup(worker, &self.source.usual)
             .into_iter()
@@ -966,10 +969,10 @@ impl WorkersPanel {
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
-    /// What the pointer resting on worker `id`'s row shows, a line each for
-    /// its state, its setup in full, the handover size set for it or its
-    /// model, what it cost alone and with its workers, and why it failed or
-    /// stopped.
+    /// Builds the tooltip for worker `id`. Separate lines show the state,
+    /// full setup, handover size set for the worker or its model, and
+    /// costs with and without its workers. A final line explains a
+    /// failure or stop.
     fn row_tip(&self, id: &str) -> Option<String> {
         let worker = self.worker(id)?;
         let mut lines = vec![workers::state_label(worker.state).to_string()];
@@ -986,9 +989,9 @@ impl WorkersPanel {
         Some(lines.join("\n"))
     }
 
-    /// `worker`'s setup in a few words ([`workers::setup_label`]), and
-    /// `billed` for a model billed per token: "billed per token" as Arko's
-    /// list of workers says it, or "API" where room is short.
+    /// Summarizes the setup ([`workers::setup_label`]) and appends
+    /// `billed` for models billed per token. Use "billed per token" to
+    /// match Arko's worker list or "API" when space is tight.
     fn setup(&self, worker: &WorkerSummary, billed: &str) -> Option<String> {
         let parts: Vec<String> = workers::setup_label(worker)
             .into_iter()
@@ -1001,9 +1004,9 @@ impl WorkersPanel {
         self.source.billed_per_token.contains(&worker.id)
     }
 
-    /// A worker's row as a screen reader names it ([`workers::row_label`]),
-    /// then its setup, "billed per token" for a model billed per token, and
-    /// what it cost, which the row shows in part.
+    /// Builds the screen reader label from [`workers::row_label`], the
+    /// setup, and costs that the row shows only in part. Includes "billed
+    /// per token" when applicable.
     fn row_label(&self, worker: &WorkerSummary) -> String {
         let mut parts = vec![workers::row_label(worker)];
         parts.extend(workers::setup_words(worker));
@@ -1015,8 +1018,8 @@ impl WorkersPanel {
         parts.join(", ")
     }
 
-    /// Brings the workers' rows up to date: a row whose facts changed draws
-    /// again, the others keep what they drew.
+    /// Updates the worker rows and redraws only those whose contents
+    /// changed.
     fn sync_rows(&mut self, cx: &mut Context<Self>) {
         let now = self.now();
         let tree = workers::tree(&self.source.workers);
@@ -1081,8 +1084,9 @@ impl WorkersPanel {
             .into_any_element()
     }
 
-    /// What a worker's view says of it: "Running · under r1 · sol · high · 4 m
-    /// · 18 calls · 88k / 200k · $0.12 · $0.42 with its workers".
+    /// Formats the details in a worker view ("Running · under r1 · sol ·
+    /// high · 4 m · 18 calls · 88k / 200k · $0.12 · $0.42 with its
+    /// workers").
     pub fn facts(&self, id: &str, now: i64) -> String {
         let mut facts: Vec<String> = Vec::new();
         let worker = self.worker(id);
@@ -1105,14 +1109,14 @@ impl WorkersPanel {
         facts.join(" · ")
     }
 
-    /// The handover size set for worker `id` or its model, as Arko's list of
-    /// workers says it, on a line of its own under the worker's facts and in
-    /// its row's tooltip.
+    /// Formats the handover size for worker `id` or its model as in
+    /// Arko's worker list. The line appears below the worker details and
+    /// in the row tooltip.
     pub(crate) fn handover_line(&self, id: &str) -> Option<String> {
         self.handover.get(id).map(|size| size.words())
     }
 
-    /// "88k / 200k": the worker's context, when known.
+    /// Formats the worker's context usage when known ("88k / 200k").
     fn context_label(&self, id: &str) -> Option<String> {
         let agent = self.source.agents.iter().find(|agent| agent.id == id)?;
         let tokens = agent.context_tokens?;
@@ -1170,8 +1174,8 @@ impl WorkersPanel {
             .flex_1()
             .min_h_0()
             .child(
-                // The title stands midway between the worker's ID and the
-                // close button's X, measured from what each draws.
+                // Center the title between the worker ID and the close button's X
+                // using the visible edges of both.
                 between(
                     h_flex()
                         .gap_2()
@@ -1225,10 +1229,10 @@ impl WorkersPanel {
                 .border_color(theme.sidebar_border),
             )
             .child(
-                // Every space here runs from ink: 12 px above the facts'
-                // capitals and below the last line's baseline, 8 px between
-                // the lines and between the facts and each button's label.
-                // The buttons' labels end under the X.
+                // Measure spacing from the ink. Leave 12 px above the capitals and
+                // below the final baseline. Leave 8 px between lines and between
+                // the facts and button labels. Align the ends of the labels under
+                // the X.
                 v_flex()
                     .flex_none()
                     .pl_3()
@@ -1295,9 +1299,9 @@ impl WorkersPanel {
                                     }),
                             ),
                     )
-                    // On a line of its own under the facts and the buttons,
-                    // as Arko's list of workers has it, so the size shows
-                    // at the panel's narrowest.
+                    // Put the handover size on its own line below the facts and
+                    // buttons as in Arko's worker list. It stays visible even in the
+                    // narrowest panel.
                     .when_some(handover, |this, handover| {
                         this.child(
                             div()
@@ -1338,9 +1342,9 @@ fn icon_button_size(window: &Window) -> Size<Pixels> {
     size(side, side)
 }
 
-/// How far `icon`'s strokes sit inside an `xsmall` icon button's box, as
-/// [`Button::trim_to_ink`] lays the button out.
-/// `None` where the icon can't be measured, and the button keeps its box.
+/// Measures the insets from the edges of an `xsmall` button to the
+/// strokes of `icon` for [`Button::trim_to_ink`]. Returns `None` if the
+/// icon can't be measured so the button keeps its full box.
 fn icon_button_ink(icon: Icon, window: &Window, cx: &mut App) -> Option<Edges<Pixels>> {
     let margin = rems((ICON_BUTTON - BUTTON_ICON) / 2.).to_pixels(window.rem_size());
     let insets = icon.xsmall().ink(window, cx)?;
@@ -1352,8 +1356,8 @@ fn icon_button_ink(icon: Icon, window: &Window, cx: &mut App) -> Option<Edges<Pi
     ))
 }
 
-/// The padding at the right of a worker's view that leaves the close
-/// button's box where the list's header has it, measured to its X.
+/// Calculates the right padding from the X to the edge of the worker view
+/// so the close button aligns with the one in the list header.
 fn close_inset(window: &Window, cx: &mut App) -> Pixels {
     // The list's header pads it by a quarter of a rem (`pr_1`).
     rems(0.25).to_pixels(window.rem_size())
@@ -1361,8 +1365,8 @@ fn close_inset(window: &Window, cx: &mut App) -> Pixels {
             .map_or(Pixels::ZERO, |ink| ink.right)
 }
 
-/// The close button of the panel's headers. The panel asks to close, as a
-/// sheet isn't in the window's way to the workspace.
+/// Builds the close button for both headers. The panel sends a close
+/// request because events from a sheet don't pass through the workspace.
 fn close_button(cx: &mut Context<WorkersPanel>) -> Button {
     Button::new("close-workers")
         .ghost()
@@ -1374,8 +1378,7 @@ fn close_button(cx: &mut Context<WorkersPanel>) -> Button {
         .on_click(cx.listener(|_, _, _, cx| cx.emit(WorkersPanelEvent::Close)))
 }
 
-/// A row of the list: a frame that shows the keyboard's place and the
-/// pointer's.
+/// Builds the row frame that shows focus and hover.
 fn row_base(
     id: impl Into<ElementId>,
     selected: bool,
@@ -1400,8 +1403,8 @@ fn row_base(
         })
 }
 
-/// The tree lines beside a worker's row, which join it to the worker that
-/// started it and to that worker's other workers, as in a file tree.
+/// Lines beside a worker's row connect it to its parent and siblings as
+/// in a file tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct TreeLines {
     /// How many workers the row's worker is under.
@@ -1416,13 +1419,13 @@ struct TreeLines {
     starts: bool,
 }
 
-/// The tree lines of each row of a list of rows `levels` deep, in the order
-/// they show, each worker followed by its workers. `None` is a row that isn't
-/// a worker's, such as a group's header, which no line crosses.
+/// Computes tree lines from the depth of each row in display order.
+/// Workers precede their children. A `None` entry marks a non-worker row
+/// like a group header. No lines cross it.
 fn tree_lines(levels: &[Option<usize>]) -> Vec<TreeLines> {
     let mut lines = vec![TreeLines::default(); levels.len()];
-    // Seen from the row reached, going up the list: for each level, whether a
-    // row of that level lies further down with no row less deep in between.
+    // Walk up the list. At each level, track whether another row at that
+    // depth appears below without a shallower row in between.
     let mut below: Vec<bool> = Vec::new();
     let mut next: Option<usize> = None;
     for (index, level) in levels.iter().enumerate().rev() {
@@ -1446,10 +1449,9 @@ fn tree_lines(levels: &[Option<usize>]) -> Vec<TreeLines> {
     lines
 }
 
-/// Where a row's tree lines go in its frame, measured from inside the
-/// frame's border.
+/// Tree line positions relative to the inside of the row's border.
 struct LineGeometry {
-    /// How far a level stands in, a mark's width.
+    /// One mark width of indentation per level.
     indent: Pixels,
     /// Half a mark's width and height.
     half: Pixels,
@@ -1460,8 +1462,8 @@ struct LineGeometry {
     /// How far a line goes on above the frame to meet the row above, across
     /// the frame's border and the gap between rows.
     above: Pixels,
-    /// How far a line goes on below the frame, across its border, where the
-    /// next row's line takes over.
+    /// The distance a line extends below the frame to cross the border
+    /// and meet the next row's line.
     below: Pixels,
     /// The curve where an edge leaves its line.
     radius: Pixels,
@@ -1500,7 +1502,7 @@ impl LineGeometry {
 }
 
 impl TreeLines {
-    /// The lines, as 1 px strokes placed in the row's frame.
+    /// Draws tree lines as 1 px strokes in the row's frame.
     fn guides(&self, geometry: &LineGeometry) -> Vec<Div> {
         let g = geometry;
         let stroke = px(1.);
@@ -1515,8 +1517,8 @@ impl TreeLines {
             .collect();
         if self.level > 0 {
             let x = column(self.level);
-            // Down from the row above, then across to the left of the mark,
-            // turning in a small curve.
+            // Continue down from the previous row and curve toward the left
+            // edge of the mark.
             guides.push(
                 div()
                     .absolute()
@@ -1547,8 +1549,8 @@ fn tabular_figures() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// A figure at the end of a row, in tabular figures: right-aligned rows of
-/// them line up.
+/// Uses tabular figures so right-aligned numbers at the ends of rows line
+/// up.
 fn figures(text: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
@@ -1556,8 +1558,8 @@ fn figures(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// `text` in a cell at least `width` wide, at its `right` or left side: the
-/// cells of every row are as wide, so what is in them lines up.
+/// Aligns `text` to the left or `right` in a cell at least `width` wide.
+/// Rows share column widths to keep their contents aligned.
 fn cell(text: impl Into<SharedString>, width: Pixels, right: bool) -> Div {
     h_flex().flex_none().min_w(width).child(
         div()
@@ -1567,7 +1569,7 @@ fn cell(text: impl Into<SharedString>, width: Pixels, right: bool) -> Div {
     )
 }
 
-/// How wide `text` is among a row's figures: `text_xs`, in tabular figures.
+/// Measures `text` in `text_xs` with tabular figures.
 fn figures_width(text: &'static str, window: &Window) -> Pixels {
     let mut style = window.text_style();
     style.font_size = rems(0.75).into();
@@ -1577,7 +1579,7 @@ fn figures_width(text: &'static str, window: &Window) -> Pixels {
         .text_system()
         .shape_line(text.into(), size, &[style.to_run(text.len())], None)
         .width
-        // As a line of text lays itself out: in whole pixels.
+        // Round to whole pixels to match text layout.
         .ceil()
 }
 
@@ -1596,9 +1598,9 @@ fn calls(count: u32, window: &Window) -> Div {
         ))
 }
 
-/// A worker's state as a mark: a spinner while it runs, a ring while it
-/// waits, a filled circle once it ended (in `success` when it finished, in
-/// `danger` when it failed). The row's tooltip names it.
+/// Shows a spinner for a running worker, a ring for a waiting one, and a
+/// filled circle when the worker ends. The circle uses `success` for
+/// completion and `danger` for failure. The tooltip names the state.
 fn state_mark(state: WorkerState, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let dot = |color: Hsla| div().size_2().rounded_full().bg(color);
@@ -1637,18 +1639,17 @@ struct RowFacts {
     /// What its model calls cost, beside its time.
     cost: Option<String>,
     last: String,
-    /// Its setup, when it isn't the one workers usually run, before its last
-    /// action.
+    /// A nondefault setup or API billing label before the last action.
     chip: Option<String>,
     context: Option<String>,
     calls: u32,
-    /// How many workers' workers it is: it stands in that far.
+    /// The worker's depth in the tree determines the row's indentation.
     level: usize,
 }
 
-/// A worker's row, as a view of its own: it draws again only when what it
-/// shows changes. A running worker's spinner turns as it paints, so it draws
-/// no row again.
+/// A separate view for each worker. Only changes to the row's contents
+/// cause a redraw. The spinner animates at paint time without redrawing
+/// the row.
 struct WorkerRow {
     facts: RowFacts,
 }
@@ -1661,8 +1662,8 @@ impl WorkerRow {
         }
     }
 
-    /// The heights of its lines: the title's, in `text_sm`, and the
-    /// figures', in `text_xs`.
+    /// Returns the line heights for the title (`text_sm`) and figures
+    /// (`text_xs`).
     fn lines(window: &Window) -> (Pixels, Pixels) {
         let rem = window.rem_size();
         let line = |size: Rems| {
@@ -1675,7 +1676,8 @@ impl WorkerRow {
         (title, line(rems(0.75)))
     }
 
-    /// Its height: a cached view is laid out at a set size, not measured.
+    /// Calculates a fixed row height because layout doesn't measure
+    /// cached views.
     fn height(window: &Window) -> Pixels {
         let (title, figures) = Self::lines(window);
         title + rems(0.125).to_pixels(window.rem_size()) + figures
@@ -1698,7 +1700,7 @@ impl Render for WorkerRow {
         v_flex()
             .size_full()
             .gap_0p5()
-            // A worker's workers stand in under it, a mark's width a level.
+            // Indent children by one mark width per level.
             .pl(rems(facts.level as f32))
             .child(
                 h_flex()
@@ -1768,11 +1770,9 @@ impl Render for WorkerRow {
                                     .child(chip)
                             }))
                             .child(
-                                // The context, then the calls, go down to
-                                // a line out of sight, each whole, when
-                                // the last action would have less than a
-                                // few words' room. It takes the room they
-                                // leave.
+                                // Keep room for a few words of the last action. Wrap the context
+                                // and then the call count onto a hidden line without splitting
+                                // either. The action uses the freed space.
                                 give_way(figures_line)
                                     .id("worker-figures")
                                     .test_support()
@@ -1841,7 +1841,8 @@ impl Render for WorkersPanel {
         self.tick(now, cx);
         let theme = cx.theme();
         let (background, foreground) = (theme.sidebar, theme.sidebar_foreground);
-        // A worker of another session, or one gone: back to the list.
+        // Return to the list if this worker disappeared or belongs to
+        // another session.
         if self
             .open
             .as_ref()

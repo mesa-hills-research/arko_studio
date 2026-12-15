@@ -1,9 +1,11 @@
-//! Closing sessions, one or all of them (quitting the app). What would stop
-//! is asked about first, in one dialog for every session: the background
-//! jobs (they stop for good) and the workers (the agent can continue them
-//! when the session resumes). Sessions with nothing running close at once.
-//! If the engine finds more running than the user agreed to stop, it asks
-//! again for that session.
+//! Closing a session or quitting the app can stop background jobs and
+//! workers. A single dialog asks about work in all affected sessions.
+//! Jobs stop permanently, but the agent can continue workers when the
+//! session resumes.
+//!
+//! Sessions with nothing running close immediately. If the engine finds
+//! more work than the user agreed to stop, it asks again for that
+//! session.
 
 use std::time::Duration;
 
@@ -14,40 +16,42 @@ use crate::live::{LiveEvent, LiveSession, LiveSessions};
 use crate::prefs;
 use crate::prompts::{self, Work};
 
-/// How long quitting waits for the sessions to shut down (the crew waits
-/// up to 12 s for its workers).
+/// The shutdown timeout for sessions when quitting. The crew waits up to
+/// 12 s for its workers.
 pub const QUIT_WAIT: Duration = Duration::from_secs(15);
 
-/// The closes under way, kept until they finish.
+/// Pending close operations. Keep them until they finish.
 #[derive(Default)]
 struct Closings(Vec<Entity<Closing>>);
 
 impl Global for Closings {}
 
-/// Whether any session of this app runs (and would have to close).
+/// Returns whether the app has any running sessions to close.
 pub fn any_running(cx: &App) -> bool {
     LiveSessions::all(cx)
         .iter()
         .any(|session| session.read(cx).is_running())
 }
 
-/// Quits the app: every session closes first, asking about what runs.
+/// Closes all sessions before quitting the app. Asks about work still in
+/// progress.
 pub fn quit(window: &mut Window, cx: &mut App) {
     close(LiveSessions::all(cx), true, window, cx);
 }
 
-/// What runs in a window.
+/// A callback that runs in a window.
 type InWindow = Box<dyn FnOnce(&mut Window, &mut App)>;
 
-/// What runs once a close finished, in the window that started it.
+/// An action to run in the original window after closing the sessions.
 struct Then {
     run: InWindow,
-    /// What the window says didn't happen when the sessions don't close in
-    /// time ("It wasn’t deleted.").
+    /// The message to show if the sessions don't close in time ("It
+    /// wasn’t deleted.").
     not_done: &'static str,
 }
 
-/// Closes `sessions`, and with `quitting` quits the app once they all ended.
+/// Closes `sessions` and quits the app once they all end if `quitting` is
+/// true.
 pub fn close(
     sessions: Vec<Entity<LiveSession>>,
     quitting: bool,
@@ -57,10 +61,10 @@ pub fn close(
     close_and(sessions, quitting, None, window, cx);
 }
 
-/// Closes `sessions` and runs `then` once they all ended. A close the user
-/// cancels drops `then`, so nothing is left waiting for a later close. So
-/// does one that doesn't finish within [`QUIT_WAIT`], and the window then
-/// says which session didn't close, and `not_done`.
+/// Closes `sessions` and runs `then` once all have ended. Cancellation
+/// drops `then` so a later close won't run it. If a session hasn't closed
+/// within [`QUIT_WAIT`], drops `then` and shows the session name and
+/// `not_done` in the window.
 pub fn close_then(
     sessions: Vec<Entity<LiveSession>>,
     not_done: &'static str,
@@ -143,11 +147,12 @@ fn start(
     closing.update(cx, |closing, cx| closing.check(cx));
 }
 
-/// Sessions closing, and whether the app quits after.
+/// The sessions being closed and whether to quit afterward.
 struct Closing {
     sessions: Vec<Entity<LiveSession>>,
     quitting: bool,
-    /// Runs once every session ended. Dropped when the user keeps one.
+    /// An action to run once all sessions end. Discard it when the user
+    /// keeps a session open.
     then: Option<Then>,
     window: AnyWindowHandle,
     _subscriptions: Vec<Subscription>,
@@ -227,7 +232,8 @@ impl Closing {
         }
     }
 
-    /// Done once every session ended: the app quits, if that was the aim.
+    /// Checks whether every session has ended and quits the app if
+    /// requested.
     fn check(&mut self, cx: &mut Context<Self>) {
         self.sessions
             .retain(|session| session.read(cx).is_running());
@@ -249,9 +255,10 @@ impl Closing {
         }
     }
 
-    /// [`QUIT_WAIT`] passed with sessions still running. Quitting quits
-    /// anyway. What waited for the close doesn't run, and the window says
-    /// which session didn't close.
+    /// Handles sessions still running after [`QUIT_WAIT`]. If the user
+    /// asked to quit, quit anyway. Otherwise skip the action that
+    /// depended on closing the sessions and report which session didn't
+    /// close.
     fn gave_up(&mut self, cx: &mut Context<Self>) {
         self.sessions
             .retain(|session| session.read(cx).is_running());

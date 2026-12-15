@@ -1,6 +1,6 @@
-//! Code runs (`run_code`) in the transcript: the code stays beside the
-//! result, what the calls of the code did shows under it, in Full and in
-//! Quiet, and find reaches the code.
+//! Tests `run_code` in the transcript. Full and Quiet keep the code beside
+//! its result and show what the script's calls did below the code. Find also
+//! searches the code.
 
 use std::collections::HashMap;
 
@@ -28,8 +28,8 @@ type Nested = (
     Option<(NestedCallOutcome, &'static str)>,
 );
 
-/// Sends `feed` a run of `code` for `purpose` as the main agent's, the calls
-/// its code made and its result, if it has one yet.
+/// Adds a run of `code` for `purpose` by the main agent to `feed`. Includes
+/// nested calls and the result if available.
 fn run(feed: &Feed, purpose: &str, code: &str, calls: &[Nested], result: Option<&str>) {
     let send = |event_: AgentEvent| feed.event(&event("main", event_), None);
     let id = Uuid::new_v4();
@@ -145,7 +145,8 @@ fn a_code_run_keeps_its_code_beside_its_result(cx: &mut TestAppContext) {
     assert!(shows(window, cx, ("code-copy", id)));
 }
 
-/// In Quiet, the run opens to its code and what its calls did in a line.
+/// Checks that an expanded run in Quiet shows the code and a single line
+/// summarising its calls.
 #[gpui_kit::test]
 fn a_quiet_code_run_opens_to_its_code_and_what_its_calls_did(cx: &mut TestAppContext) {
     start(cx);
@@ -188,9 +189,9 @@ fn line(text: &str, status: CallStatus, failed: &str) -> CallLine {
     }
 }
 
-/// Quiet says what the calls that went well did where the first of them
-/// ended, and each call that failed or was refused in a line of its own,
-/// in the order they came, as Arko's terminal and page do.
+/// Checks that Quiet summarizes successful calls at the first success and
+/// lists each failure or refusal on a separate line in call order. Arko's
+/// terminal and web page use the same order.
 #[test]
 fn quiet_says_what_the_calls_did_in_the_order_they_came() {
     let said = |calls: &Calls| -> Vec<String> {
@@ -257,8 +258,8 @@ fn quiet_says_what_the_calls_did_in_the_order_they_came() {
     assert!(code_run::calls_show(&running, true));
 }
 
-/// A run's Quiet row says how it runs, its count of calls and the call that
-/// runs, in the room its words leave, the call first to give way.
+/// Checks that the call count and current call fit in the space after the
+/// Quiet summary. The current call disappears first when space runs out.
 #[gpui_kit::test]
 fn a_running_code_runs_row_says_how_it_runs_where_there_is_room(cx: &mut TestAppContext) {
     use gpui_kit::{Bounds, Point, WindowBounds, WindowOptions, px, size};
@@ -368,8 +369,9 @@ fn code_takes_the_colours_of_the_theme_it_is_drawn_in() {
     assert_eq!(code_run::styles(&code, &light), before);
 }
 
-/// A call's Full line keeps its mark, its outcome giving way first, then a
-/// file's folders a whole folder at a time, keeping the file's name.
+/// Checks that a Full line keeps its status mark. The outcome disappears
+/// before the path loses any folders. The path drops one folder at a time
+/// and keeps the file name.
 #[test]
 fn a_calls_line_keeps_its_mark_and_its_files_name() {
     let path = "src/generated/languages/queries/keep_this.rs";
@@ -400,7 +402,8 @@ fn a_calls_line_keeps_its_mark_and_its_files_name() {
         vec![name_shown]
     );
     assert!(fitted.shown(5..9).is_empty(), "the folders it left out");
-    // A line of no file keeps its mark, its words cut at a word's end.
+    // Checks that a line without a file keeps the status mark and truncates
+    // text at a word boundary.
     let command = CallLine {
         text: "$ cargo test --workspace --all-features".into(),
         path: None,

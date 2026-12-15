@@ -1,6 +1,6 @@
-//! Settings › Web page: whether sessions serve their web page as they
-//! open, where they serve it, what it allows, and the pages served now,
-//! each with its links, QR code, New key and Stop sharing.
+//! Settings › Web page controls whether sessions start sharing on open,
+//! where they serve their pages, and what the pages allow. Each shared page
+//! has links, a QR code, and the actions New key and Stop sharing.
 
 use std::net::IpAddr;
 
@@ -15,8 +15,7 @@ use crate::web_page::WebPagePanel;
 
 pub use crate::web_page::WHAT_IT_ALLOWS;
 
-/// A session sharing its web page, as the page lists it: the session, its
-/// title, its page, and the devices that wait to be let in.
+/// A sharing session with its title, web page, and devices awaiting approval.
 type Shared = (
     Entity<LiveSession>,
     SharedString,
@@ -24,22 +23,22 @@ type Shared = (
     Vec<arko::remote::DeviceRequest>,
 );
 
-/// The page's state: the address and port typed in, and the open sessions
-/// it hears from (their pages start and stop).
+/// The address and port fields and the open sessions monitored for changes
+/// in sharing.
 pub struct WebPageSettings {
     address: TextSetting<String>,
     port: TextSetting<u16>,
     /// The preferences as the page last showed them.
     seen: prefs::Prefs,
-    /// The sessions sharing their page, as last shown, and how many times
-    /// they changed.
+    /// The last list of sessions sharing a page and the number of changes to
+    /// that list.
     shared: Vec<Shared>,
     shared_revision: u64,
     _subscriptions: Vec<Subscription>,
     _sessions: Vec<Subscription>,
 }
 
-/// The open sessions sharing their web page now.
+/// Returns the open sessions currently sharing a web page.
 fn shared_now(cx: &App) -> Vec<Shared> {
     LiveSessions::all(cx)
         .into_iter()
@@ -96,7 +95,7 @@ impl WebPageSettings {
                 this.sync_shared(cx);
             }),
         ];
-        // Settings closed while typing: what's typed is saved.
+        // Closing Settings saves pending edits.
         cx.on_release(|this, cx| {
             this.address.commit(cx);
             this.port.commit(cx);
@@ -115,7 +114,8 @@ impl WebPageSettings {
         this
     }
 
-    /// Hears from each open session, whose page may start or stop.
+    /// Subscribes to each open session to track when sharing starts and
+    /// stops.
     fn hear_sessions(&mut self, cx: &mut Context<Self>) {
         self._sessions = LiveSessions::all(cx)
             .iter()
@@ -123,10 +123,10 @@ impl WebPageSettings {
             .collect();
     }
 
-    /// Draws again when a session's page started or stopped, or changed, or
-    /// a device that waits came or was answered: not on the sessions' other
-    /// changes (a reply streaming in). A device's card draws itself again
-    /// once it can be answered.
+    /// Redraws when sharing starts, stops, or changes and when a device
+    /// requests access or receives an answer. Other session changes such as
+    /// streaming replies don't trigger a redraw. Each device card redraws
+    /// itself when the request can be answered.
     fn sync_shared(&mut self, cx: &mut Context<Self>) {
         let shared = shared_now(cx);
         if shared != self.shared {
@@ -136,7 +136,8 @@ impl WebPageSettings {
         }
     }
 
-    /// Why the address and the port typed aren't saved, if they aren't.
+    /// Returns any validation errors that prevent saving the address and
+    /// port.
     pub fn errors(&self) -> [Option<SharedString>; 2] {
         [self.address.error(), self.port.error()]
     }
@@ -221,8 +222,8 @@ impl WebPageSettings {
     }
 }
 
-/// An IP address as the page is served on: empty, or the default's, for
-/// the default (every network this computer is on).
+/// Parses the IP address for the web page. An empty field or the default
+/// address selects all networks connected to this computer.
 pub fn parse_address(text: &str) -> Result<Option<String>, String> {
     let text = text.trim();
     if text.is_empty() {
@@ -237,7 +238,7 @@ pub fn parse_address(text: &str) -> Result<Option<String>, String> {
     Ok((ip != DEFAULT_WEB_PAGE_ADDRESS).then_some(ip))
 }
 
-/// A port: empty for arko's.
+/// Parses a port number. An empty field uses Arko's default.
 pub fn parse_port(text: &str) -> Result<Option<u16>, String> {
     let text = text.trim();
     if text.is_empty() {

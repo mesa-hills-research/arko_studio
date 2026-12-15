@@ -1,11 +1,11 @@
-//! The main column: the transcript's reading column and the composer under
-//! it, for the session the window shows, or a new one before its first
-//! message.
+//! The main column shows the transcript's reading column with a composer
+//! below it. It can show the window's current session or a new session
+//! waiting for its first message.
 //!
-//! The composer is a view of its own (typing draws only it). This view
-//! decides what a sent message is: a new session's first message, a
-//! message, a note while a turn runs, the answer to the agent's question,
-//! or a command the app runs itself.
+//! The composer has its own view so typing redraws only the composer. The
+//! session view distinguishes the first message of a new session from an
+//! ordinary message, a note during a turn, an answer to the agent, or a
+//! command handled by the app.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -44,26 +44,27 @@ const RECENT_FOLDERS: usize = 8;
 
 /// How long typing rests before the draft is kept.
 const DRAFT_REST: std::time::Duration = std::time::Duration::from_millis(300);
-/// How long after the last key the user still counts as typing: questions
-/// that come then wait in a chip instead of opening the answer panel.
+/// The interval after a keystroke that still counts as typing. New
+/// questions wait in a chip during this interval instead of opening the
+/// answer panel.
 const TYPING_REST: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// A new session, before its first message: how it will work, where and on
-/// which model.
+/// The mode, folder, and model for a new session before its first message.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Draft {
     pub mode: Mode,
-    /// The folder chosen with Change…. `None` follows the most recent one.
+    /// The folder selected with Change…. `None` uses the most recent
+    /// folder.
     pub folder: Option<PathBuf>,
-    /// The model chosen in the chip's popover. `None`: the default.
+    /// The model chosen in the chip's popover. `None` uses the default.
     pub model: Option<String>,
     pub effort: Option<String>,
 }
 
-/// What the main column asks of the window.
+/// An action the main column asks the window to perform.
 #[derive(Debug, Clone)]
 pub enum SessionViewEvent {
-    /// A new session started with its first message: the window shows it.
+    /// A new session started with its first message. The window shows it.
     Created(Entity<LiveSession>),
     /// Open Settings › Models & accounts, on what the group of models named
     /// here needs ("OpenAI, with your API key"), if one is.
@@ -75,25 +76,25 @@ pub enum SessionViewEvent {
     /// A message went to the worker named here. It shows in that worker's
     /// transcript only.
     SentToWorker(SharedString),
-    /// A branch of the session was made: the window opens it.
+    /// A new branch for the window to open.
     OpenBranch(Box<Branched>),
 }
 
-/// A branch of a session, to open.
+/// A new session branch to open.
 #[derive(Debug, Clone)]
 pub struct Branched {
-    /// It lists with this until the list is read again.
+    /// The entry shown until the next session list refresh.
     pub entry: SessionEntry,
-    /// Its first message, sent as it opens.
+    /// The first message to send when the branch opens.
     pub first: Option<arko::Message>,
-    /// What its composer shows.
+    /// The draft to show in the composer.
     pub draft: Option<String>,
 }
 
 /// The find bar at the top of the transcript (Mod+F).
 struct FindBar {
     input: Entity<InputState>,
-    /// Where the keyboard was: it goes back there when the bar closes.
+    /// The previous keyboard focus to restore when the bar closes.
     before: Option<FocusHandle>,
     status: FindStatus,
     _input: Subscription,
@@ -102,12 +103,13 @@ struct FindBar {
 /// The key context of the find bar.
 pub const FIND_CONTEXT: &str = "FindBar";
 
-/// The key context of the chip's popover, Chat or Agent and the models.
+/// The key context for choosing Chat or Agent and a model in the chip's
+/// popover.
 const MODE_CHOICE_CONTEXT: &str = "ModeChoice";
 
-/// Enter and Space press the button that has the keyboard in the chip's
-/// popover. GPUI Kit's popover binds them to close itself, which would
-/// close the list without choosing.
+/// Binds Enter and Space to activate the focused button in the chip's
+/// popover. GPUI Kit normally closes the popover on either key without
+/// selecting an item.
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", NoAction, Some(MODE_CHOICE_CONTEXT)),
@@ -122,13 +124,13 @@ struct Editing {
     /// What the composer held before, given back when the edit ends.
     draft: String,
     images: Vec<Attached>,
-    /// How many of the message's images the session no longer keeps: the
-    /// edit goes without them.
+    /// Counts images no longer stored by the session. The edit proceeds
+    /// without them.
     lost_images: usize,
 }
 
-/// "1 image is no longer kept": what an edit or a resend says of the
-/// message's images the session dropped.
+/// Reports missing images for an edit or resend ("1 image is no longer
+/// kept").
 fn images_not_kept(count: usize) -> Option<String> {
     (count > 0).then(|| {
         format!(
@@ -138,8 +140,8 @@ fn images_not_kept(count: usize) -> Option<String> {
     })
 }
 
-/// How many sessions' transcripts the window keeps ready: switching back to
-/// one of them shows it at once, where it was.
+/// The number of recent transcripts cached by the window. Switching back
+/// restores a cached transcript immediately at its previous position.
 const KEPT_TRANSCRIPTS: usize = 4;
 
 /// A session's answer panel, with what is filled in.
@@ -166,20 +168,22 @@ struct KeptTranscript {
 
 impl EventEmitter<SessionViewEvent> for SessionView {}
 
-/// What the main column shows: a session, or a new one not started yet.
+/// The main column for an open session or a new session that hasn't
+/// started yet.
 pub struct SessionView {
     /// How many times it has drawn (for tests and measurements).
     renders: usize,
     session: Option<Entity<LiveSession>>,
     draft: Draft,
-    /// The folders of recent agent sessions, the latest first.
+    /// Folders of recent agent sessions in reverse chronological order.
     recent_folders: Vec<PathBuf>,
-    /// The user's home folder, the last place a new session falls back on.
+    /// The user's home folder. New sessions use it as a last resort.
     home: Option<PathBuf>,
     /// The models a new session can start on, by the folder they were
     /// listed for (none for a chat).
     models: Loaded<Option<PathBuf>, ModelChoices>,
-    /// The model and effort Settings set for new sessions, as last drawn.
+    /// The model and effort from Settings for new sessions at the last
+    /// render.
     defaults_shown: (Option<String>, Option<String>),
     composer: Entity<Composer>,
     composer_empty: bool,
@@ -187,20 +191,18 @@ pub struct SessionView {
     /// The status bar's Web page popover shows, with the device that waits
     /// in it, so the card above the message box gives way.
     web_page_open: bool,
-    /// Each session's answer panel, while it has open questions: what is
-    /// filled in waits there while the window shows another session.
+    /// Answer panels for sessions with open questions. Each panel keeps
+    /// partially entered answers when the window switches sessions.
     panels: Vec<KeptPanel>,
-    /// Each session's approval tray, for as long as the session lives. What
-    /// is checked waits there while the window shows another session, and
-    /// Include message follows the session's message box through times
-    /// when no request waits.
+    /// Approval trays retained for the lifetime of each session. Checked
+    /// requests stay checked when the user switches sessions. Include
+    /// message tracks the composer even without a pending request.
     trays: Vec<KeptTray>,
     /// Whether the answer panel shows.
     panel_open: bool,
-    /// The view shows in its window, where Settings can take its place.
+    /// Whether the window shows the session view rather than Settings.
     presented: bool,
-    /// Where the keyboard was before Alt+Q gave it to the panel: it goes
-    /// back there when the panel closes.
+    /// The focus to restore when the panel closes after Alt+Q.
     panel_return: Option<FocusHandle>,
     /// When the user last changed the composer's text.
     last_key: Option<std::time::Instant>,
@@ -211,13 +213,12 @@ pub struct SessionView {
     target: Option<SharedString>,
     /// The message the composer edits.
     editing: Option<Editing>,
-    /// What the user's draft held when the window last took or kept its
-    /// session's draft, with the words given back since, and which draft
-    /// that was. It never holds another window's words this one wasn't
-    /// given.
+    /// The key and contents of the last draft this window loaded or saved,
+    /// including any text returned since then. Excludes edits from other
+    /// windows unless this window received them.
     synced: Option<(String, Outgoing)>,
-    /// Words given back while the composer recorded, which it takes once the
-    /// recording ends. They're the user's draft meanwhile.
+    /// Text restored during a recording. It belongs to the draft until
+    /// the composer can accept it at the end of the recording.
     held: Option<Outgoing>,
     find: Option<FindBar>,
     model_filter: Entity<InputState>,
@@ -230,27 +231,29 @@ pub struct SessionView {
     _session: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
     _draft: Option<Task<()>>,
-    /// The transcripts of the sessions shown last, the latest last.
+    /// Recently displayed transcripts with the newest last.
     transcripts: Vec<KeptTranscript>,
-    /// Its window closed: it shows nothing and keeps no more drafts.
+    /// Whether the window has closed. A closed window displays nothing
+    /// and stops saving drafts.
     closed: bool,
     /// What the model list knows of OpenRouter.
     openrouter: OpenRouterSeen,
     /// The read of what the model list knows of OpenRouter, while it runs.
     reading_openrouter: Option<Task<()>>,
-    /// The effort each model last ran at, as arko keeps it, by model. A
-    /// model's is read again once the model list opens after a session ran.
+    /// The last effort Arko recorded for each model. After a session
+    /// runs, opening the model list refreshes the stored effort.
     last_efforts: std::collections::HashMap<String, Loaded<(), Option<String>>>,
-    /// The models the open session can switch to, listed off the UI thread
-    /// (it may run `claude`) for its status's models as they were then.
+    /// Models available for switching in the open session based on its
+    /// status at lookup time. Listing them may run `claude`, so it runs
+    /// off the UI thread.
     session_models: Loaded<arko::remote::Models, ModelChoices>,
-    /// Once the conversation has started, the model list is the new
-    /// workers' (`true`) or the main agent's.
+    /// Whether the list shows models for new workers instead of the main
+    /// agent after the conversation starts.
     lists_worker_models: bool,
 }
 
-/// What a send took from the composer, and whom it went to, which comes
-/// back to the composer should Arko refuse it.
+/// The submitted composer contents and recipient to restore if Arko
+/// refuses the send.
 struct Unsent {
     /// The text it took, all the composer held.
     text: String,
@@ -262,14 +265,16 @@ struct Unsent {
     to_worker: bool,
     /// The questions it answered.
     answers: Vec<String>,
-    /// What the composer held once the send took its part. The draft comes
-    /// back over that only, so it never takes the place of what came since.
+    /// The composer contents immediately after sending. Restore a draft
+    /// in place only if these contents haven't changed, to avoid
+    /// replacing later edits.
     left: Left,
-    /// Include message as the send took the text, which comes back with it.
+    /// The Include message setting to restore with the submitted text.
     message: Option<arko::approvals::MessageSwitch>,
 }
 
-/// What the composer holds: its text, and its images by identity.
+/// The text left in the composer and the identities of the remaining
+/// images.
 struct Left {
     text: String,
     images: Vec<Attached>,
@@ -292,8 +297,7 @@ impl Left {
     }
 }
 
-/// What a send took from the window, which comes back should Arko refuse
-/// it.
+/// Window state to restore if Arko refuses a send.
 enum Given {
     /// What the composer held.
     Message(Unsent),
@@ -322,10 +326,9 @@ impl Given {
     }
 }
 
-/// Whom a send's verdict is for: the view that waits for it, the session
-/// it went to and the attempt to open the session that took it. The
-/// verdict, and any question it asks, acts only while the view shows that
-/// attempt of that session.
+/// The view waiting for a send result, the destination session, and the
+/// opening attempt that accepted the send. The result and any resulting
+/// prompt apply only while the view shows that attempt of that session.
 #[derive(Clone)]
 struct Owner {
     session: Entity<LiveSession>,
@@ -340,9 +343,9 @@ impl Owner {
     }
 }
 
-/// Why a new session wouldn't take `text` with the images `composer`
-/// holds as its first message: a mistyped command, or images its model
-/// can't take.
+/// Returns the reason a new session would reject `text` and the images in
+/// `composer` as a first message. Possible causes are a mistyped command
+/// or images the model doesn't support.
 fn new_session_refusal(text: &str, composer: &Entity<Composer>, cx: &App) -> Option<String> {
     if let Some(why) = arko::commands::unknown(text, crate::composer::offered_commands()) {
         return Some(why);
@@ -353,8 +356,8 @@ fn new_session_refusal(text: &str, composer: &Entity<Composer>, cx: &App) -> Opt
     ))
 }
 
-/// The draft a session's unsent words belong to, its id's, or the new
-/// session's before it has one.
+/// Returns the draft key for the session ID or the new session key if
+/// there's no ID yet.
 fn draft_of(session: &Entity<LiveSession>, cx: &App) -> String {
     match session.read(cx).id() {
         Some(id) => id.0.clone(),
@@ -362,10 +365,9 @@ fn draft_of(session: &Entity<LiveSession>, cx: &App) -> String {
     }
 }
 
-/// Gives `back`, the words of a send to a session that didn't go, back to
-/// the session's draft `key`, after what it holds, whichever window sent
-/// them. Each window that shows the session takes them in, after what its
-/// composer holds, except `skip`, the view that gives them back.
+/// Appends `back` from a failed send to the session draft `key`
+/// regardless of which window sent it. Every window showing the session
+/// appends it to its composer except `skip`, the view restoring the text.
 fn give_back(key: &str, back: &Outgoing, skip: Option<EntityId>, cx: &mut App) {
     drafts::give_back(key, back, cx);
     let views: Vec<_> = crate::notify::workspaces(cx)
@@ -392,8 +394,8 @@ fn give_back(key: &str, back: &Outgoing, skip: Option<EntityId>, cx: &mut App) {
     }
 }
 
-/// What `given` took from a window that's gone goes back to `session`, when
-/// it didn't go (`verdict` refused or unknown).
+/// Restores `given` to `session` after the sending window closes if
+/// `verdict` indicates refusal or an unknown outcome.
 fn give_back_unsent(
     session: &Entity<LiveSession>,
     given: Given,
@@ -410,14 +412,14 @@ fn give_back_unsent(
     give_back(&key, &Outgoing { text, images }, None, cx);
 }
 
-/// Whether `text`, as typed, reads as a command, one of Arko's or a
-/// mistyped one, which Arko then refuses.
+/// Returns whether Arko treats `text` as a command. This includes
+/// mistyped commands that Arko rejects.
 fn reads_as_command(text: &str) -> bool {
     arko::commands::find(text).is_some()
         || arko::commands::unknown(text, arko::commands::of_session()).is_some()
 }
 
-/// Where the effort a new session starts with comes from.
+/// The source of a new session's initial effort level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffortFrom {
     /// Chosen in the model list or with `/model`.
@@ -433,9 +435,9 @@ pub enum EffortFrom {
 /// Arko's efforts, lowest first.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The effort of `efforts` (lowest first) a model runs at when `wanted`
-/// is asked for, as arko fits it: `wanted` when it's there, else the
-/// highest below it, else the lowest.
+/// Chooses an effort level as Arko does. Given `efforts` in ascending
+/// order, uses `wanted` if supported. Otherwise chooses the highest level
+/// below it or the lowest available level if none are lower.
 pub fn fit_effort(efforts: &[String], wanted: &str) -> Option<String> {
     if efforts.iter().any(|effort| effort == wanted) {
         return Some(wanted.to_string());
@@ -450,9 +452,9 @@ pub fn fit_effort(efforts: &[String], wanted: &str) -> Option<String> {
         .cloned()
 }
 
-/// What the model list knows of OpenRouter: the models picked lately and
-/// the catalog arko keeps, for their details and the search, and the
-/// routing settings in a few words.
+/// OpenRouter data for model lists. Recent selections and Arko's cached
+/// catalog supply model details and search results. The list also shows a
+/// summary of routing settings.
 #[derive(Default)]
 struct OpenRouterSeen {
     recent: Vec<crate::backend::Listed>,
@@ -462,8 +464,8 @@ struct OpenRouterSeen {
     read_at: Option<std::time::Instant>,
 }
 
-/// How long the model list goes before it reads OpenRouter's catalog
-/// again (arko fetches it only when what it keeps is stale).
+/// The interval between checks of OpenRouter's catalog in the model list.
+/// Arko fetches the catalog only if the cached copy is stale.
 const OPENROUTER_REREAD: std::time::Duration = std::time::Duration::from_secs(30);
 /// How many of OpenRouter's models a search in the model list adds.
 pub const OPENROUTER_FOUND: usize = 5;
@@ -483,9 +485,9 @@ impl SessionView {
                 this.sync_defaults(cx);
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.sync_expanded(window, cx)),
-            // What reaches the models changed: a key or a login in
-            // Settings. Coming back to the window, the terminal app may
-            // have changed them.
+            // Refresh the model list after a key or login changes in Settings.
+            // Check again on activation in case the terminal app changed
+            // credentials.
             cx.observe_global::<crate::backend::AccountsSeen>(|this, cx| {
                 this.session_models.mark_stale();
                 this.list_models_again(cx)
@@ -501,8 +503,8 @@ impl SessionView {
                 }
             }),
             cx.observe(&model_filter, |_, _, cx| cx.notify()),
-            // OpenRouter's settings, saved in Settings: the gear's tooltip
-            // says so.
+            // Update the gear's tooltip when the user saves OpenRouter
+            // settings.
             cx.observe_global::<crate::backend::OpenRouterSaved>(|this, cx| {
                 if let Some(saved) = cx.global::<crate::backend::OpenRouterSaved>().settings() {
                     this.openrouter.summary = saved.summary();
@@ -512,7 +514,6 @@ impl SessionView {
             }),
             cx.on_release(|this, cx| this.window_closed(cx)),
         ];
-        // Alt+↑ in the empty composer edits the latest message, when it can.
         let view = cx.entity().downgrade();
         composer.update(cx, |composer, _| {
             composer.set_edits_last(move |cx| {
@@ -620,8 +621,8 @@ impl SessionView {
         cx.notify();
     }
 
-    /// The main agent's model, which the composer's images go to: the shown
-    /// session's, or the one a new session would start on.
+    /// Returns the main agent's model for attached images. Uses the
+    /// current session's model or the starting model for a new session.
     fn image_model(&self, cx: &App) -> Option<String> {
         match &self.session {
             Some(session) => {
@@ -639,7 +640,7 @@ impl SessionView {
             .update(cx, |composer, cx| composer.set_image_model(model, cx));
     }
 
-    /// The folders Change… offers, from the sessions in the sidebar.
+    /// Sets the folders offered by Change… from sessions in the sidebar.
     pub fn set_recent_folders(&mut self, folders: Vec<PathBuf>, cx: &mut Context<Self>) {
         if self.recent_folders != folders {
             let before = self.draft_folder();
@@ -652,8 +653,8 @@ impl SessionView {
         }
     }
 
-    /// Where the new agent session will run: the folder chosen, else the
-    /// most recent one, else the home folder.
+    /// Returns the folder for a new agent session. Prefers the selected
+    /// folder, then the most recent folder, then the home folder.
     pub fn draft_folder(&self) -> Option<PathBuf> {
         self.draft
             .folder
@@ -662,7 +663,8 @@ impl SessionView {
             .or_else(|| self.home.clone())
     }
 
-    /// The folder whose `.env` files the new session reads: an agent's.
+    /// Returns the folder containing the `.env` files for a new agent
+    /// session.
     fn models_folder(&self) -> Option<PathBuf> {
         match self.draft.mode {
             Mode::Agent => self.draft_folder(),
@@ -679,9 +681,10 @@ impl SessionView {
         }
     }
 
-    /// Lists the models a new session can start on again, in the
-    /// background: what reaches them may have changed (a key added in
-    /// Settings or in the terminal app). The list shown stays until then.
+    /// Refreshes available models for a new session in the background.
+    /// Access may have changed if a key was added in Settings or in the
+    /// terminal app. Keeps the current list visible until the refresh
+    /// finishes.
     fn list_models_again(&mut self, cx: &mut Context<Self>) {
         let folder = self.models_folder();
         let backend = cx.global::<SharedBackend>().clone();
@@ -703,9 +706,9 @@ impl SessionView {
         });
     }
 
-    /// Reads what the model list shows of OpenRouter, in the background:
-    /// the settings and what arko keeps at once, then the catalog fetched
-    /// again when it is stale. Once in a while, as the list opens.
+    /// Periodically refreshes OpenRouter data in the background when the
+    /// model list opens. Loads settings and cached data first, then
+    /// fetches the catalog again if stale.
     fn see_openrouter(&mut self, cx: &mut Context<Self>) {
         let due = self
             .openrouter
@@ -751,10 +754,10 @@ impl SessionView {
             .or_else(|| self.openrouter.catalog.get(name))
     }
 
-    /// The model a new session would start on: the one chosen in the chip's
-    /// popover, else the one Settings set, else the one arko would choose.
-    /// Settings are read as they are now, since they can change while the
-    /// window is open.
+    /// Returns the starting model for a new session. Prefers the choice
+    /// in the chip's popover, then the choice in Settings, then Arko's
+    /// selection. Reads the current settings because they can change
+    /// while the window is open.
     pub fn draft_model(&self, cx: &App) -> Option<String> {
         self.draft
             .model
@@ -767,8 +770,8 @@ impl SessionView {
             })
     }
 
-    /// The effort the chip names for a new session: the one it starts
-    /// with, unless that's merely the default.
+    /// Returns the initial effort for the new session's chip. Omits the
+    /// default.
     pub fn draft_effort(&self, cx: &App) -> Option<String> {
         let model = self.draft_model(cx)?;
         self.effort_for(&model, cx)
@@ -776,10 +779,10 @@ impl SessionView {
             .map(|(effort, _)| effort)
     }
 
-    /// The effort a new session on `model` starts with, and where it comes
-    /// from: the one chosen, else the one the model last ran at, else the
-    /// one Settings set, else xhigh, each as near as the model takes it.
-    /// `None` for a model that doesn't reason.
+    /// Returns the initial effort for `model` and its source. Prefers the
+    /// user's choice, then the last effort used with the model, then
+    /// Settings, then xhigh. Adjusts each to a level the model supports.
+    /// Returns `None` for models without reasoning.
     pub fn effort_for(&self, model: &str, cx: &App) -> Option<(String, EffortFrom)> {
         let efforts =
             arko::commands::dynamic_choices(&arko::remote::Reading::default(), "/model", &[model]);
@@ -835,9 +838,9 @@ impl SessionView {
         });
     }
 
-    /// Lists the models the open session can switch to, in the background,
-    /// unless they're listed for `models` already. Those listed before
-    /// show meanwhile.
+    /// Lists the models available to the open session in the background
+    /// unless the list is already current for `models`. Keep the previous
+    /// list visible while waiting.
     fn see_session_models(&mut self, models: &arko::remote::Models, cx: &mut Context<Self>) {
         if !self.session_models.want(models) {
             return;
@@ -860,8 +863,8 @@ impl SessionView {
         });
     }
 
-    /// Reads the models' last efforts again from now on: a session ran
-    /// since, here or elsewhere.
+    /// Invalidates cached effort levels so the next lookup reflects
+    /// sessions run here or elsewhere.
     fn forget_last_efforts(&mut self, cx: &mut Context<Self>) {
         self.last_efforts.values_mut().for_each(Loaded::mark_stale);
         self.see_last_effort(cx);
@@ -880,8 +883,8 @@ impl SessionView {
         }
     }
 
-    /// The line the empty transcript of a new session shows: "New agent
-    /// session in ~/src/arko", or "New chat". `None` once a session is open.
+    /// Returns the empty transcript label ("New agent session in
+    /// ~/src/arko" or "New chat"). Returns `None` once a session opens.
     pub fn draft_line(&self) -> Option<String> {
         if self.session.is_some() {
             return None;
@@ -902,7 +905,7 @@ impl SessionView {
         self.session.as_ref()
     }
 
-    /// The open session's entry, for the window's title and tests.
+    /// Returns the open session's entry for the window title and tests.
     pub fn session(&self, cx: &App) -> Option<SessionEntry> {
         let session = self.session.as_ref()?.read(cx);
         Some(SessionEntry {
@@ -931,9 +934,9 @@ impl SessionView {
         }
     }
 
-    /// Its window closed: the session it showed is no longer shown (and a
-    /// turn that ends gives it news from then on), and what was typed is
-    /// kept.
+    /// Saves the draft when the window closes and marks the session as no
+    /// longer visible here. Turns that end out of sight now count as
+    /// unseen activity.
     fn window_closed(&mut self, cx: &mut App) {
         self.keep_draft(None, cx);
         self.closed = true;
@@ -943,8 +946,8 @@ impl SessionView {
         }
     }
 
-    /// The user's draft, which is the composer's, or the one put aside while
-    /// a message is edited, with the words held for a recording.
+    /// Returns the composer draft or the draft set aside during an edit.
+    /// Includes text held during recording.
     fn users_draft(&self, cx: &App) -> Outgoing {
         let draft = match &self.editing {
             Some(editing) => Outgoing {
@@ -978,11 +981,11 @@ impl SessionView {
         self.synced = Some((key, draft));
     }
 
-    /// Puts `back`, words given back to the session it shows, after what the
-    /// user's draft holds unless it holds them already ([`drafts::with_back`]).
-    /// That's the composer, or the draft an edit put aside, which the
-    /// composer gets back when the edit ends. A composer that records takes
-    /// them once the recording ends, and holds what it had meanwhile.
+    /// Appends `back` to the session draft unless the text is already
+    /// there ([`drafts::with_back`]). During an edit the text goes into
+    /// the draft the composer will restore after editing. During
+    /// recording the composer keeps its current contents and takes the
+    /// text once recording ends.
     fn take_back(&mut self, back: &Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.users_draft(cx);
         let draft = drafts::with_back(own.clone(), back);
@@ -1021,8 +1024,8 @@ impl SessionView {
         }
     }
 
-    /// Puts `draft`, the user's with the words held for a recording, in the
-    /// composer, or in the draft an edit put aside.
+    /// Stores `draft` including text held during recording. Updates the
+    /// composer or the draft set aside during an edit.
     fn put_draft(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         self.held = None;
         match &mut self.editing {
@@ -1052,8 +1055,8 @@ impl SessionView {
         self.synced = key.map(|key| (key, self.users_draft(cx)));
     }
 
-    /// Shows `session`, or a new session when `None`. The composer keeps
-    /// the draft of the one it leaves and brings back the one it shows.
+    /// Shows `session` or a new session for `None`. The composer saves
+    /// the previous draft and restores the draft for the new selection.
     pub fn set_session(
         &mut self,
         session: Option<Entity<LiveSession>>,
@@ -1097,8 +1100,9 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Makes the shown session's transcript ready: the one kept for it, or a
-    /// new one once its feed is there (and again when it opens anew).
+    /// Prepares the displayed session's transcript. Reuses the cached
+    /// transcript or creates one when the feed becomes available.
+    /// Reopening the session creates a new transcript.
     fn sync_transcript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Sessions that ended don't come back.
         self.transcripts.retain(|kept| {
@@ -1162,7 +1166,8 @@ impl SessionView {
         }
     }
 
-    /// The transcript the window shows, once the session's feed is there.
+    /// Returns the displayed transcript once the session feed is
+    /// available.
     pub fn transcript(&self, cx: &App) -> Option<&Entity<TranscriptView>> {
         let session = self.session.as_ref()?;
         let opening = session.read(cx).opening();
@@ -1180,8 +1185,9 @@ impl SessionView {
         }
     }
 
-    /// Says whether the status bar's Web page popover shows, which shows a
-    /// device that waits in place of the card above the message box.
+    /// Sets whether the status bar's Web page popover is open. When open
+    /// it shows pending device requests instead of the card above the
+    /// message box.
     pub fn set_web_page_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.web_page_open != open {
             self.web_page_open = open;
@@ -1189,17 +1195,17 @@ impl SessionView {
         }
     }
 
-    /// How many times the view has drawn (for tests and measurements).
+    /// Counts how often this view has drawn for tests and measurements.
     pub fn render_count(&self) -> usize {
         self.renders
     }
 
-    /// The composer.
+    /// Returns the composer.
     pub fn composer(&self) -> &Entity<Composer> {
         &self.composer
     }
 
-    /// The model list's search field (tests).
+    /// Returns the model list search field for tests.
     #[cfg(test)]
     pub fn model_filter(&self) -> &Entity<InputState> {
         &self.model_filter
@@ -1210,15 +1216,15 @@ impl SessionView {
         textarea.update(cx, |textarea, cx| textarea.focus(window, cx));
     }
 
-    /// The mode the composer's chip shows: the open session's, or the
-    /// new session's.
+    /// Returns the mode shown on the composer chip for the open or new
+    /// session.
     fn mode(&self, cx: &App) -> Mode {
         self.session
             .as_ref()
             .map_or(self.draft.mode, |session| session.read(cx).mode())
     }
 
-    /// The answer panel while it shows (tests and screenshots).
+    /// Returns the answer panel while visible (tests and screenshots).
     #[doc(hidden)]
     pub fn answer_panel(&self) -> Option<&Entity<AnswerPanel>> {
         self.panel().filter(|_| self.panel_open)
@@ -1233,8 +1239,8 @@ impl SessionView {
             .map(|kept| &kept.view)
     }
 
-    /// The open questions attached to the composer, which the next message
-    /// answers.
+    /// Returns open questions attached to the composer for the next
+    /// message to answer.
     fn attached(&self, cx: &App) -> Vec<String> {
         self.session
             .as_ref()
@@ -1242,8 +1248,9 @@ impl SessionView {
             .unwrap_or_default()
     }
 
-    /// The open questions neither attached nor in the panel, which a chip
-    /// above the composer stands for, and whether one of them is new.
+    /// Returns open questions that are neither attached nor in the panel
+    /// and whether any are new. A chip above the composer represents
+    /// these questions.
     fn waiting_questions(&self, cx: &App) -> (Vec<arko::questions::AgentQuestion>, bool) {
         let Some(session) = &self.session else {
             return (Vec::new(), false);
@@ -1264,8 +1271,8 @@ impl SessionView {
         (waiting, new)
     }
 
-    /// Whether the user is typing: the composer has text, or had a key a
-    /// moment ago.
+    /// Checks whether the composer contains text or received a recent
+    /// keystroke. Either counts as typing.
     fn typing(&self, cx: &App) -> bool {
         let now = cx.background_executor().now();
         !self.composer_empty
@@ -1275,8 +1282,8 @@ impl SessionView {
                 .is_some_and(|key| now.saturating_duration_since(key) < TYPING_REST)
     }
 
-    /// Follows the session's open questions: the panel shows them, and opens
-    /// by itself for new ones while the user isn't typing.
+    /// Updates the answer panel to show open questions. Opens it
+    /// automatically for new questions unless the user is typing.
     fn sync_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The panels of sessions that ended go with them.
         self.panels.retain(|kept| {
@@ -1299,8 +1306,8 @@ impl SessionView {
             .answer_panel()
             .and_then(|panel| panel.read(cx).focused_question(window, cx))
             .filter(|id| !open.iter().any(|question| question.id == *id));
-        // Settled elsewhere (another front end, or the agent), not by what
-        // was just sent here: the typing doesn't move to another question.
+        // Another client or the agent answered this question. Keep the
+        // user in the field they're typing in instead of advancing.
         let elsewhere = left.as_ref().is_some_and(|id| {
             !session
                 .read(cx)
@@ -1332,8 +1339,8 @@ impl SessionView {
             }
         };
         panel.update(cx, |panel, cx| panel.set_questions(open, window, cx));
-        // While questions are attached to the message box, a new one waits
-        // in the chip, so the next message still answers only those.
+        // The next message answers only the questions already attached.
+        // Keep new questions in the chip until then.
         let attached = !session.read(cx).attached_questions().is_empty();
         if !self.panel_open
             && !session.read(cx).unseen_questions().is_empty()
@@ -1349,14 +1356,14 @@ impl SessionView {
         }
     }
 
-    /// Opens the answer panel, or gives it the keyboard (Alt+Q).
+    /// Opens or focuses the answer panel (Alt+Q).
     pub fn answer_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_panel(None, window, cx);
     }
 
-    /// Opens the answer panel on the open questions of the card `item`
-    /// (its line in the transcript was clicked), or on the first question,
-    /// and gives it the keyboard.
+    /// Opens and focuses the answer panel at the open questions for
+    /// transcript card `item` after a click on its heading. Falls back to
+    /// the first question.
     pub(crate) fn open_panel(
         &mut self,
         item: Option<u64>,
@@ -1409,9 +1416,9 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Closes the panel and attaches the open questions to the composer,
-    /// which the next message answers ("Answer in chat", Esc). The keyboard
-    /// goes to the composer, wherever the panel was opened from.
+    /// Closes the panel and attaches open questions to the composer's
+    /// next message ("Answer in chat" or Esc). Always moves focus to the
+    /// composer regardless of where the panel opened.
     fn answer_in_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(session) = &self.session {
             session.update(cx, |session, cx| session.attach_questions(cx));
@@ -1454,7 +1461,8 @@ impl SessionView {
         }
     }
 
-    /// The approval tray while requests wait in it (tests and screenshots).
+    /// Returns the approval tray while it has pending requests (tests and
+    /// screenshots).
     #[doc(hidden)]
     pub fn approval_tray(&self, cx: &App) -> Option<&Entity<ApprovalTray>> {
         self.kept_tray()
@@ -1470,8 +1478,8 @@ impl SessionView {
             .map(|kept| &kept.view)
     }
 
-    /// Follows the requests waiting in the session's approval tray: the
-    /// tray shows them, and hides when none wait.
+    /// Updates the approval tray with pending requests and hides it when
+    /// none remain.
     fn sync_approvals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The trays of sessions that ended go with them.
         self.trays.retain(|kept| {
@@ -1522,14 +1530,15 @@ impl SessionView {
         }
     }
 
-    /// Settings shows in the view's place (`false`), or the view is back.
+    /// Sets whether this view is visible. Pass `false` while Settings
+    /// replaces it.
     pub fn set_presented(&mut self, presented: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.presented = presented;
         self.sync_exposure(window, cx);
     }
 
-    /// The shown session's approval tray can be seen while the view shows
-    /// in the active window, which its reading guard counts on.
+    /// Updates the approval reading guard. The tray is visible only when
+    /// the active window shows this session view.
     fn sync_exposure(&self, window: &Window, cx: &mut App) {
         let exposed = self.presented && window.is_window_active();
         if let Some(tray) = self.kept_tray().cloned() {
@@ -1537,7 +1546,8 @@ impl SessionView {
         }
     }
 
-    /// Whether the message box has words, which an approval answer can take.
+    /// Checks whether the message box has text to include in an approval
+    /// answer.
     fn composer_has_text(&self, cx: &App) -> bool {
         !self.composer.read(cx).text(cx).trim().is_empty()
     }
@@ -1559,11 +1569,13 @@ impl SessionView {
         Some(session.read(cx).message_switch().clone())
     }
 
-    /// Answers every request in the approval tray (Mod+Shift+A approves
-    /// those checked and rejects the others, Mod+Shift+R rejects them all).
-    /// What the message box holds goes with the answer, and the box
-    /// empties. A message being edited or written to a worker stays, and so
-    /// does the box while a recording is on.
+    /// Answers requests that have been visible for at least half a
+    /// second. Mod+Shift+A approves the checked requests and rejects the
+    /// rest. Mod+Shift+R rejects all eligible requests.
+    ///
+    /// With Include message on, sends the message text with the answer
+    /// and clears the text. Leaves it in place during recording, while
+    /// editing a message, or while writing to a worker.
     pub fn answer_approvals(&mut self, approve: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(session), Some(tray)) = (self.session.clone(), self.approval_tray(cx).cloned())
         else {
@@ -1574,8 +1586,8 @@ impl SessionView {
             window.push_notification("Requests show for half a second before you can answer.", cx);
             return;
         }
-        // (Words a recording put in may have come without an edit, which
-        // this reads too.)
+        // Dictation can add words without an edit event. Read the current
+        // text too.
         let message = self.message_switch(cx);
         let takes_words = self.editing.is_none()
             && self.target.is_none()
@@ -1636,8 +1648,7 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Gives the approval tray the keyboard, or gives it back to the
-    /// message box (Alt+A).
+    /// Moves focus between the approval tray and the message box (Alt+A).
     pub fn focus_approvals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tray) = self.approval_tray(cx).cloned() else {
             window.push_notification("No approvals wait.", cx);
@@ -1668,8 +1679,8 @@ impl SessionView {
         }
     }
 
-    /// "Not now": the questions the chip stands for are dismissed, and the
-    /// agent goes on with its defaults.
+    /// Dismisses the questions represented by the chip ("Not now"). The
+    /// agent continues with its defaults.
     fn dismiss_questions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (shown, _) = self.waiting_questions(cx);
         let ids: Vec<String> = shown.into_iter().map(|question| question.id).collect();
@@ -1685,7 +1696,7 @@ impl SessionView {
         cx.notify();
     }
 
-    /// What the composer says while empty.
+    /// Returns the placeholder for an empty composer.
     pub fn placeholder(&self, cx: &App) -> SharedString {
         let Some(session) = &self.session else {
             return "Message Arko".into();
@@ -1706,13 +1717,13 @@ impl SessionView {
         }
     }
 
-    /// The worker the composer writes to, if any.
+    /// Returns the worker receiving messages from the composer, if any.
     pub fn target(&self) -> Option<&SharedString> {
         self.target.as_ref()
     }
 
-    /// Makes the composer write to the worker `target` (`/message r1 …`),
-    /// or to the main agent again (`None`).
+    /// Directs the composer to worker `target` (`/message r1 …`) or back
+    /// to the main agent (`None`).
     pub fn set_target(
         &mut self,
         target: Option<SharedString>,
@@ -1720,8 +1731,8 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) {
         if self.target != target {
-            // Writing to a worker and editing a message are two modes Esc
-            // ends: one at a time.
+            // Esc cancels either a worker message or an edit. Only one mode
+            // can be active.
             if target.is_some() {
                 self.end_edit(window, cx);
             }
@@ -1731,8 +1742,8 @@ impl SessionView {
         }
     }
 
-    /// Gives the composer the session's state: its placeholder, what the
-    /// slash menu completes, whether Esc stops a turn.
+    /// Updates the composer's placeholder, slash menu completions, and Esc
+    /// behavior for stopping a turn based on session state.
     fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = self.placeholder(cx);
         let (reading, working) = match &self.session {
@@ -1773,11 +1784,10 @@ impl SessionView {
             .update(cx, |composer, _| composer.set_mention_folder(folder));
     }
 
-    /// What the transcript keeps of its height ([`TRANSCRIPT_LEAST`]), but
-    /// less in a window too short for it beside the composer's least and
-    /// the room the answer panel, a device's card and the approval tray
-    /// need to bring a whole row or button into sight, so those stay within
-    /// reach.
+    /// Returns the minimum transcript height ([`TRANSCRIPT_LEAST`]).
+    /// Reduces it in short windows to leave the composer at its minimum
+    /// and keep a complete row or button accessible in the answer panel,
+    /// device card, and approval tray.
     fn transcript_least(&self, window: &Window, cx: &App) -> Pixels {
         let rem = window.rem_size();
         let least = rem * TRANSCRIPT_LEAST;
@@ -1787,16 +1797,16 @@ impl SessionView {
         stack_room(window).clamp(px(0.), least)
     }
 
-    /// Whether the answer panel, a device's card or the approval tray
-    /// stands above the composer.
+    /// Checks whether the answer panel, device card, or approval tray is
+    /// above the composer.
     fn stacked(&self, cx: &App) -> bool {
         self.answer_panel().is_some()
             || self.approval_tray(cx).is_some()
             || self.device_card_shows(cx)
     }
 
-    /// Whether a device's card stands above the composer: one waits, and
-    /// the Web page popover doesn't show it in its place.
+    /// Checks whether a device is waiting and its card belongs above the
+    /// composer rather than in the Web page popover.
     fn device_card_shows(&self, cx: &App) -> bool {
         !self.web_page_open
             && self
@@ -1805,11 +1815,11 @@ impl SessionView {
                 .is_some_and(|session| crate::devices::DeviceCard::shows(session, cx))
     }
 
-    /// The composer's height follows the Expand setting: about 45% of the
-    /// window, or growing with its text. While the answer panel or the
-    /// approval tray shows above it, it takes at most a quarter, and no more
-    /// than leaves the transcript what it keeps and the panel and the tray
-    /// room to show a whole row and its buttons, down to one line.
+    /// Sizes the expanded composer to about 45% of the window. Otherwise
+    /// it grows with its text. With a panel, device card, or approval tray
+    /// above it, the expanded composer uses at most a quarter of the
+    /// window. Both modes can shrink to one line to leave room for the
+    /// transcript and a complete row or buttons above the composer.
     fn sync_expanded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let stacked = self.stacked(cx);
         let rem = f32::from(window.rem_size());
@@ -1872,7 +1882,7 @@ impl SessionView {
                     self.composer_empty = empty;
                     cx.notify();
                 }
-                // (Sending empties it, which isn't typing.)
+                // Clearing the composer on send doesn't count as typing.
                 if !empty {
                     self.last_key = Some(cx.background_executor().now());
                 }
@@ -1885,11 +1895,10 @@ impl SessionView {
         }
     }
 
-    /// Esc in the composer, in a mode Esc ends: the edit ends, or the
-    /// composer writes to the main agent again.
+    /// Handles Esc in a cancellable composer mode by ending the edit or
+    /// switching the recipient back to the main agent.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The answer panel over the composer closes first, as Esc in it
-        // does.
+        // Close the answer panel first to match Esc inside the panel.
         if self.panel_open {
             self.answer_in_chat(window, cx);
         } else if self.editing.is_some() {
@@ -1932,7 +1941,7 @@ impl SessionView {
         }
     }
 
-    /// Exports the conversation shown as Markdown, to a file the user
+    /// Exports the displayed conversation as Markdown to a file the user
     /// chooses (Export as Markdown…).
     pub fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self
@@ -2033,8 +2042,8 @@ impl SessionView {
         .detach();
     }
 
-    /// The save dialog couldn't open (on Linux, without a desktop portal):
-    /// asks whether to save the export as `path` instead.
+    /// Offers to save the export at `path` if the save dialog couldn't
+    /// open, for example on Linux without a desktop portal.
     pub(crate) fn offer_export_to(
         &mut self,
         export: Export,
@@ -2064,8 +2073,7 @@ impl SessionView {
         });
     }
 
-    /// The keyboard goes to the transcript's rows, or from them back to the
-    /// composer (F6).
+    /// Moves focus between transcript rows and the composer (F6).
     pub fn focus_transcript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(transcript) = self.transcript(cx).cloned() else {
             return;
@@ -2081,8 +2089,8 @@ impl SessionView {
         }
     }
 
-    /// Opens the find bar at the top of the transcript, or gives it the
-    /// keyboard again with its words selected.
+    /// Opens the find bar above the transcript or refocuses it with the
+    /// search text selected.
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.transcript(cx).is_none() {
             return;
@@ -2108,8 +2116,8 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Closes the find bar: the highlights go, and the keyboard goes back
-    /// where it was.
+    /// Closes the find bar, removes highlights, and restores the previous
+    /// focus.
     pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(find) = self.find.take() else {
             return;
@@ -2124,13 +2132,15 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Whether the find bar shows, and where its find is.
+    /// Returns whether the find bar is open and the current match
+    /// position.
     pub fn find_status(&self) -> Option<FindStatus> {
         self.find.as_ref().map(|find| find.status)
     }
 
-    /// The next match (`forward`) or the previous one, from anywhere in
-    /// the window (F3, Shift+F3). Find opens when it isn't open.
+    /// Finds the next match (`forward`) or the previous match from
+    /// anywhere in the window (F3 or Shift+F3). Opens the find bar if
+    /// necessary.
     pub fn find_again(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_some() {
             self.find_next(forward, cx);
@@ -2139,7 +2149,8 @@ impl SessionView {
         }
     }
 
-    /// The next match down the transcript (`forward`), or the previous.
+    /// Moves to the next match down the transcript (`forward`) or the
+    /// previous match.
     pub fn find_next(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(transcript) = self.transcript(cx).cloned() else {
             return;
@@ -2175,8 +2186,8 @@ impl SessionView {
         }
     }
 
-    /// The find bar: the words, where the find is, previous and next, and
-    /// close.
+    /// Draws the find bar with the query, match position, previous and
+    /// next buttons, and close button.
     fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let theme = cx.theme();
@@ -2247,8 +2258,8 @@ impl SessionView {
                                 .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                                 .child(status),
                         )
-                        // A match past the lines its call's details show:
-                        // the whole output opens at it.
+                        // Open the full output at matches beyond the lines in the call
+                        // details.
                         .when(find.status.in_full_output, |this| {
                             this.child(
                                 Button::new("find-show-full")
@@ -2324,13 +2335,14 @@ impl SessionView {
         )
     }
 
-    /// Whether the composer edits a message.
+    /// Returns whether the user is editing a message in the composer.
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
     }
 
-    /// Whether Alt+↑ in the empty composer edits the latest message now: the
-    /// session is between turns, no worker runs, and there is one.
+    /// Checks whether Alt+↑ in an empty composer can edit the latest
+    /// message. Requires a message, a session between turns, and no
+    /// running workers.
     fn edits_last(&self, cx: &App) -> bool {
         let idle = self
             .session
@@ -2344,8 +2356,8 @@ impl SessionView {
             })
     }
 
-    /// The images `images` of the session's store, as the composer takes
-    /// them: those it still keeps. Also how many it no longer keeps.
+    /// Loads the images in `images` that the session still stores for the
+    /// composer. Also returns the number no longer available.
     fn stored_images(&self, images: &[arko::images::ImageRef], cx: &App) -> (Vec<Attached>, usize) {
         let store = self
             .session
@@ -2365,9 +2377,9 @@ impl SessionView {
         (kept, lost)
     }
 
-    /// Puts the user's message `item` in the composer to edit: sending it
-    /// cuts the conversation back to just before the message and sends the
-    /// new text. Esc gives back what the composer held.
+    /// Loads the user's message `item` into the composer for editing.
+    /// Sending truncates the conversation just before that message and
+    /// sends the new text. Esc restores the previous composer contents.
     pub fn edit_message(&mut self, item: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(transcript) = self.transcript(cx).cloned() else {
             return;
@@ -2412,8 +2424,8 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Edits a message whose text is `text`, as [`Self::edit_message`] does
-    /// one the transcript shows (tests).
+    /// Edits a message with `text` in tests as [`Self::edit_message`]
+    /// does for a message in the transcript.
     #[cfg(test)]
     pub fn edit_for_tests(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
@@ -2429,7 +2441,7 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Ends the edit: the composer gets back what it held.
+    /// Ends the edit and restores the previous composer contents.
     pub fn end_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.take() else {
             return;
@@ -2442,14 +2454,14 @@ impl SessionView {
         cx.notify();
     }
 
-    /// Sends the edited message: after asking (unless the user said not to)
-    /// whether to cut the conversation back or branch instead.
+    /// Sends an edited message. Unless the user disabled confirmation,
+    /// asks whether to truncate the conversation or branch instead.
     fn send_edit(&mut self, outgoing: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.editing.as_ref().map(|editing| editing.item) else {
             return;
         };
-        // A turn that started meanwhile (from the web page, the workers'
-        // news): the edit waits in the composer, and the user knows why.
+        // A web message or worker update may have started a turn. Leave
+        // the edit in the composer and explain why.
         if let Some(busy) = self
             .transcript(cx)
             .and_then(|transcript| transcript.read(cx).busy_reason())
@@ -2514,7 +2526,8 @@ impl SessionView {
                 .detach();
             }
             Choice::Branch => {
-                // The edit ends once the branch exists: refused, it stays.
+                // End the edit only after branching succeeds. Keep it open on
+                // refusal.
                 self.branch(
                     session,
                     Some(item),
@@ -2528,17 +2541,16 @@ impl SessionView {
         }
     }
 
-    /// The edit was taken: the history keeps it, and the composer gets back
-    /// what it held before.
+    /// Adds an accepted edit to the history and restores the previous
+    /// composer contents.
     fn edited(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.sent(text, window, cx));
         self.end_edit(window, cx);
     }
 
-    /// Regenerate: sends the user's last message again for a new reply,
-    /// after asking (unless the user said not to) whether to branch
-    /// instead.
+    /// Resends the user's last message to generate a new reply. Asks
+    /// whether to branch instead unless the user disabled the prompt.
     pub fn regenerate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(transcript) = self.transcript(cx).cloned() else {
             return;
@@ -2623,9 +2635,9 @@ impl SessionView {
         }
     }
 
-    /// Branch: a new session with the conversation before the user's
-    /// message `before` (or all of it), which the window opens. Branching
-    /// from a message puts its text in the new session's composer.
+    /// Opens a new session with the conversation up to but excluding the
+    /// user's message `before`, or with the full conversation. Branching
+    /// at a message puts its text in the new composer.
     pub fn branch_from(
         &mut self,
         before: Option<u64>,
@@ -2646,10 +2658,10 @@ impl SessionView {
         self.branch(session, before, None, draft, None, window, cx);
     }
 
-    /// Branches `session` before the message `before` (or all of it), and
-    /// opens the branch, with `first` as its first message or `draft` in its
-    /// composer. `edit` is the edited text the branch goes on with: the
-    /// edit ends once the branch exists, and stays if it can't be made.
+    /// Creates and opens a branch of `session` before message `before` or
+    /// after the entire conversation. Starts it with `first` or puts
+    /// `draft` in the composer. If the branch continues from edited text
+    /// (`edit`), ends the edit only once branch creation succeeds.
     #[allow(clippy::too_many_arguments)]
     fn branch(
         &mut self,
@@ -2688,10 +2700,10 @@ impl SessionView {
         self.composer.update(cx, |composer, cx| composer.send(cx));
     }
 
-    /// Sends `text`: runs the app's own commands, starts a new session with
-    /// it, or gives it to the open session as a message, a note or an
-    /// answer. The composer empties once it is taken, and the text comes
-    /// back should Arko refuse it.
+    /// Handles `text` as an app command, the first message in a new
+    /// session, or a message, note, or answer in the open session. Clears
+    /// the composer once the submission is accepted and restores the text
+    /// if Arko later refuses it.
     pub fn send(&mut self, outgoing: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         self.send_as(outgoing, false, window, cx);
     }
@@ -2726,18 +2738,18 @@ impl SessionView {
                 }
             }
         }
-        // An open session says what it doesn't take. Before a new one
-        // starts, the composer does, so a message it would refuse starts no
-        // session, and stays to put right.
+        // An open session reports its own errors. Before starting a
+        // session, validate the message in the composer. Leave a rejected
+        // message there for correction without starting the session.
         if self.session.is_none()
             && let Some(why) = new_session_refusal(&text, &self.composer, cx)
         {
             window.push_notification(why, cx);
             return;
         }
-        // A line that reads as a command goes as typed, from a worker's view
-        // too, so Arko runs it or says why not, as from its web page. Other
-        // text to a worker goes as `/message r1 …` typed in the terminal.
+        // Send commands as typed even from a worker view. Arko runs them
+        // or explains why it can't, just as on the web page. Send other
+        // text to the worker as the terminal command `/message r1 …`.
         let command = reads_as_command(&text);
         let worker = self.session.as_ref().and(self.target.clone());
         let to_worker = worker.is_some() && !command;
@@ -2797,9 +2809,9 @@ impl SessionView {
         }
     }
 
-    /// Waits for what became of `sent`, a command or the like sent to
-    /// `session` that took nothing from the window, and says why Arko
-    /// refused it while the window shows the attempt it went to.
+    /// Tracks `sent` for a command or other input to `session` that took
+    /// nothing from the window. Reports the reason for refusal only while
+    /// the window still shows the same attempt.
     pub fn track(
         &mut self,
         session: Entity<LiveSession>,
@@ -2810,8 +2822,8 @@ impl SessionView {
         self.follow(session, sent, Given::Nothing, window, cx);
     }
 
-    /// Waits for what became of `sent`, sent to `session`, which took
-    /// `given` from the window, and takes it for its [`Owner`].
+    /// Waits for the result of `sent` to `session` and applies it to the
+    /// [`Owner`] of the submitted window state `given`.
     fn follow(
         &mut self,
         session: Entity<LiveSession>,
@@ -2844,14 +2856,15 @@ impl SessionView {
         .detach();
     }
 
-    /// Takes what became of a send that took `given` (`None` when Arko
-    /// stopped before it said, so it may have gone). A refused send, or one
-    /// whose outcome isn't known, gives back what it took. While its owner
-    /// is current, the window says why, or asks with Arko's words when
-    /// sending it again needs the user's agreement. Otherwise the words go
-    /// back to their session wherever the window is now, and a window that
-    /// shows another session names the one they were for, unless that
-    /// session's opening failed, which the window said already.
+    /// Handles the send result for `given`. `None` means Arko stopped
+    /// before reporting the outcome and the send may have succeeded. A
+    /// refusal or unknown result restores what the send took.
+    ///
+    /// If the owner is current, shows the reason or asks for confirmation
+    /// in Arko's words before retrying when required. Otherwise restores
+    /// the text to its original session. A window showing another session
+    /// names the intended session unless it already reported that the
+    /// session failed to open.
     fn take_verdict(
         &mut self,
         owner: Owner,
@@ -2923,9 +2936,9 @@ impl SessionView {
         }
     }
 
-    /// Gives back what a send took: a message to the composer, answers to
-    /// the answer panel, and the tray's checks to its requests, while the
-    /// session shows them open again. Gives back the message that returned.
+    /// Restores message text to the composer, answers to the panel, and
+    /// checkbox states to the tray for questions and requests that are
+    /// open again. Returns the restored message.
     fn give_back(
         &mut self,
         given: Given,
@@ -2965,14 +2978,12 @@ impl SessionView {
         }
     }
 
-    /// Puts back the message a send to `session` took that didn't go, or
-    /// may not have, text and images, after what is there now. The words go
-    /// to the session's draft, and from there into this window's composer
-    /// while it shows the session (or into the draft an edit put aside,
-    /// which comes back when the edit ends), and into every other window
-    /// that shows it. A session that never had an id keeps them in the new
-    /// session's draft. Returns whether they went where this window doesn't
-    /// show them.
+    /// Restores the text and images of a failed or unconfirmed send to
+    /// `session`. Appends them to the current draft and updates every
+    /// window displaying the session. During an edit this updates the
+    /// draft the composer will restore when the edit ends. Sessions
+    /// without an ID use the new session draft. Returns whether the
+    /// restored message is out of view in this window.
     fn send_home(
         &mut self,
         session: &Entity<LiveSession>,
@@ -2993,13 +3004,12 @@ impl SessionView {
         !shown
     }
 
-    /// Asks, with Arko's `warning`, before `outgoing` continues `worker`, a
-    /// finished worker whose prompt cache expired or isn't known. It stays
-    /// in the composer meanwhile. Continue sends it while `owner`, the
-    /// refused send's, is current and the composer still holds it for the
-    /// same worker. Otherwise nothing goes, since the question was about
-    /// another message, or another attempt of the session. Nothing goes
-    /// while a recording is on either.
+    /// Shows Arko's `warning` before `outgoing` continues a finished
+    /// `worker` with an expired or unknown prompt cache. The message
+    /// stays in the composer. Continue sends it only if the refused
+    /// send's `owner` is current, the composer holds the same message for
+    /// the same worker and recording is off. A different message or
+    /// opening attempt needs its own confirmation.
     fn ask_continue(
         &mut self,
         owner: &Owner,
@@ -3037,12 +3047,11 @@ impl SessionView {
             .is_some_and(|session| session.read(cx).is_reporting())
     }
 
-    /// Puts `unsent` back in the composer, to whom it went and with the
-    /// questions it answered, while the composer holds just what the send
-    /// left in it and no message is being edited. Gives back what
-    /// returned. Otherwise its words join what came since, and nothing
-    /// returns whole. Either way the session's draft and its other windows
-    /// get the words too.
+    /// Restores `unsent` with its recipient and questions and returns the
+    /// restored message. This requires an unchanged composer since
+    /// sending and no edit in progress. Otherwise append the returned
+    /// text after any new text and return `None`. In either case the
+    /// session's draft and other windows receive the returned text too.
     fn restore_unsent(
         &mut self,
         unsent: Unsent,
@@ -3084,9 +3093,10 @@ impl SessionView {
         Some(back)
     }
 
-    /// Runs Arko's command `name` as if typed: at once when it takes no
-    /// arguments and a session is open, else it waits in the composer for
-    /// its words (or for the new session's first message).
+    /// Runs Arko command `name` as if typed. Runs it immediately if a
+    /// session is open and the command takes no arguments. Otherwise
+    /// leaves it in the composer for arguments or the new session's first
+    /// message.
     pub fn run_slash(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let takes_words = arko::commands::find(&format!("{name} x")).is_some();
         if self.session.is_some() && !takes_words {
@@ -3136,9 +3146,9 @@ impl SessionView {
                 window.dispatch_action(Box::new(menus::OpenSettings), cx);
                 Ok(true)
             }
-            // A new session's model, before it starts: one of those listed,
-            // by its name or its alias, once the list is known, or any of
-            // OpenRouter's by its slug.
+            // Before starting a session, accept a listed model name or alias,
+            // or any OpenRouter slug. Defer validation until the model list is
+            // available.
             (Some("/model"), Some(model), effort)
                 if self.session.is_none() && model != "worker" =>
             {
@@ -3188,9 +3198,9 @@ impl SessionView {
                 .map(|(effort, _)| effort),
         };
         remember_mode(new.mode, cx);
-        // (A sample session doesn't run, and one that didn't start says why.)
-        // Should it not open, the first message comes back to the new
-        // session's composer, as what its failed attempt took.
+        // Sample sessions don't run. Failed starts report a reason. If the
+        // session can't open, restore the first message that the failed
+        // attempt took from the new session's composer.
         let (session, sent) = LiveSession::create(new, arko::Input::Message(message), cx);
         drafts::set(drafts::NEW_SESSION, &Outgoing::default(), cx);
         self.draft.model = None;
@@ -3217,9 +3227,9 @@ impl SessionView {
         }
     }
 
-    /// Moves the main agent's running call to the background, a long one
-    /// that can move, such as a shell command or an MCP tool's call
-    /// (Ctrl+B).
+    /// Moves an eligible long-running call by the main agent to the
+    /// background (Ctrl+B). Examples include shell commands and MCP tool
+    /// calls.
     pub fn move_to_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = &self.session else {
             return;
@@ -3241,8 +3251,8 @@ impl SessionView {
         }
     }
 
-    /// Attach: images go with the message; in an agent session other files
-    /// go in the text as their paths.
+    /// Attaches images to the message. For other files in an agent
+    /// session, inserts their paths in the text.
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let agent = self.mode(cx) == Mode::Agent;
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -3265,8 +3275,9 @@ impl SessionView {
         .detach();
     }
 
-    /// The chip's text: the mode, and the model where there's room ("Agent
-    /// · Opus 5.5 · high"), on narrow windows the model alone.
+    /// Formats the chip with mode, model, and effort when available
+    /// ("Agent · Opus 5.5 · high"). Narrow windows show only the model if
+    /// known.
     pub fn chip_label(&self, cx: &App) -> String {
         let mode = self.mode(cx).label();
         let (model, effort) = match &self.session {
@@ -3297,8 +3308,8 @@ impl SessionView {
         }
     }
 
-    /// The chip's popover: Chat or Agent, then the models by the way they
-    /// are reached, then the effort of the chosen one.
+    /// Draws the chip popover with the mode (Chat or Agent), models
+    /// grouped by access method, and effort for the chosen model.
     fn render_mode_chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let opening = view.clone();
@@ -3347,10 +3358,10 @@ impl SessionView {
         let view = cx.entity().downgrade();
         let filter = self.model_filter.read(cx).value().to_lowercase();
 
-        // The models: the new session's, or the open session's from its
-        // status. Once its conversation has started, the list is the main
-        // agent's, where another model starts a new conversation, or the
-        // new workers'.
+        // Use the model list for a new session or the status of the open
+        // session. Once a conversation starts, the picker can change the
+        // model for new workers or for the main agent. Changing the main
+        // agent's model starts a new conversation.
         let session_models = self
             .session
             .as_ref()
@@ -3419,8 +3430,8 @@ impl SessionView {
                     })
                     .cloned()
                     .collect();
-                // A search also looks in OpenRouter's catalog: the first
-                // few models found that aren't rows already join the group.
+                // Search OpenRouter's catalog too. Add the first few new matches
+                // to its group without duplicating existing rows.
                 let (found, unlisted, matching) = if openrouter && !filter.trim().is_empty() {
                     let catalog = &self.openrouter.catalog.models;
                     let matching = crate::openrouter::search(catalog, &filter);
@@ -3448,8 +3459,8 @@ impl SessionView {
                 let usable = group.needs.is_none();
                 let needs = group.needs.clone();
                 let muted = theme.muted_foreground;
-                // Opens OpenRouter's catalog on `query`, choosing for this
-                // list's agent.
+                // Open the OpenRouter catalog at `query` for the agent this list
+                // targets.
                 let browse = {
                     let (view, popover, needs) = (view.clone(), popover.clone(), needs.clone());
                     let current = current.clone();
@@ -3542,8 +3553,8 @@ impl SessionView {
                         })
                         .children(models.into_iter().enumerate().map(|(ix, model)| {
                             let checked = current.as_deref() == Some(model.name.as_str());
-                            // An OpenRouter model's name as OpenRouter has
-                            // it, and its context and prices in its tooltip.
+                            // Use OpenRouter's model name and show context and prices in its
+                            // tooltip.
                             let known = openrouter
                                 .then(|| self.openrouter_model(&model.name))
                                 .flatten();
@@ -3553,20 +3564,19 @@ impl SessionView {
                             let details = known
                                 .map(|known| known.details())
                                 .filter(|details| !details.is_empty());
-                            // How a model billed per token is billed, at the
-                            // row's end, as the terminal's picker and the
-                            // Settings lists show it.
+                            // Show per-token billing at the end of the row to match the
+                            // terminal picker and Settings.
                             let billing = choices.billing(&model.name);
-                            // What a screen reader hears: as in the Settings
-                            // lists, then what its tooltip says.
+                            // Append the tooltip text to the screen reader label used in
+                            // Settings.
                             let spoken = crate::model_select::spoken_row(
                                 &label,
                                 &group.name,
                                 billing.as_deref(),
                                 usable,
                             );
-                            // What to know before choosing it, in the row's
-                            // tooltip, marked by an (i) after its name.
+                            // The (i) after the name marks a tooltip with details to check
+                            // before choosing the model.
                             let note = arko::models::note(&model.name);
                             let name = model.name.clone();
                             let view = view.clone();
@@ -3616,9 +3626,9 @@ impl SessionView {
                                 .label(label)
                                 .on_click(move |_, window, cx| {
                                     let name = name.clone();
-                                    // With its efforts to choose from, the
-                                    // list stays open on them. After the
-                                    // start, the switch asks for its effort.
+                                    // Keep the list open for effort selection when the model offers
+                                    // it. After the session starts, the switch dialog asks for effort
+                                    // instead.
                                     let stays = !started && reasons(&name);
                                     // Closed first, so a dialog that asks
                                     // gives the keyboard back to the chip.
@@ -3809,9 +3819,8 @@ impl SessionView {
                                 .child("Effort"),
                         )
                         .children(efforts.into_iter().map(move |effort| {
-                            // The one chosen is filled. One the session would
-                            // start with unless another is chosen is outlined,
-                            // saying why.
+                            // Fill the chosen effort. Outline the effort the session would
+                            // otherwise use and explain why.
                             let from = chosen
                                 .as_ref()
                                 .filter(|(shown, _)| *shown == effort)
@@ -3857,9 +3866,9 @@ impl SessionView {
             .into_any_element()
     }
 
-    /// Main agent | New workers, once the conversation has started: whose
-    /// models the list shows. It looks and works as Chat | Agent does, a
-    /// group of radio buttons whose ←/→ choose while it has focus.
+    /// Switches the model list between Main agent and New workers after
+    /// the conversation starts. Like Chat | Agent, this is a radio group.
+    /// While it has focus, ← and → change the selection.
     fn render_model_for(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let workers = self.lists_worker_models;
         let focused = self.model_for_focus.is_focused(window) && window.last_input_was_keyboard();
@@ -3921,8 +3930,10 @@ impl SessionView {
             .child(segment(true, "model-for-workers", "New workers"))
     }
 
-    /// Chat or Agent: a new session just switches, an open one asks first
-    /// (what changes, what it costs, the folder), between turns.
+    /// Switches a new session directly between Chat and Agent. An open
+    /// session can switch only between turns. By default Studio explains
+    /// the change and its cost and asks for confirmation. Switching to
+    /// Agent also asks for a folder.
     pub fn choose_mode(&mut self, to: Mode, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {
             self.set_draft_mode(to, cx);
@@ -3935,16 +3946,16 @@ impl SessionView {
             window.push_notification("Wait for the turn to end.", cx);
             return;
         }
-        // The folder an agent works in: where the session worked before,
-        // else the recent ones.
+        // Put the session's previous working folder first so the dialog
+        // selects it by default. Add recent folders and home without duplicates.
         let mut folders: Vec<PathBuf> = session.read(cx).workspace().cloned().into_iter().collect();
         for folder in self.recent_folders.iter().chain(self.home.iter()) {
             if !folders.contains(folder) {
                 folders.push(folder.clone());
             }
         }
-        // Told not to ask, a switch to Chat just happens, and one to Agent
-        // still asks where the agent works.
+        // With confirmation off, switch to Chat immediately. Agent mode
+        // still needs a folder.
         let ask = prefs::get(cx).sessions.ask_before_switch;
         if !ask && to == Mode::Chat {
             self.switch_mode(session, to, None, window, cx);
@@ -4041,9 +4052,10 @@ impl SessionView {
         }
     }
 
-    /// Once the conversation has started, the main agent moves to `model`
-    /// at `effort` (none: the one arko fits) in a new conversation that
-    /// carries the current one over. Settings say whether to ask first.
+    /// Moves the main agent to `model` at `effort` after the conversation
+    /// starts. Arko chooses a supported effort if none is given. The
+    /// switch starts a new conversation that carries over the current
+    /// one. Settings control whether to ask first.
     fn switch_model(
         &mut self,
         session: Entity<LiveSession>,
@@ -4072,8 +4084,8 @@ impl SessionView {
             );
             return;
         }
-        // Another model's effort is chosen in the dialog, from the one the
-        // conversation runs at, as arko would fit it.
+        // Start the effort selector at the current conversation's effort
+        // adjusted by Arko for the new model.
         let efforts = if keeps_model {
             Vec::new()
         } else {
@@ -4107,7 +4119,7 @@ impl SessionView {
         );
     }
 
-    /// Sends a command line to the session, as the terminal would.
+    /// Sends a command line to the session as the terminal does.
     fn run_command(
         &mut self,
         session: Entity<LiveSession>,
@@ -4299,12 +4311,12 @@ impl SessionView {
             })
     }
 
-    /// What the transcript's place shows while there is no transcript: a new
-    /// session's line, or the session's state.
+    /// Displays the new session label or session state in place of a
+    /// missing transcript.
     fn render_state(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let Some(session) = &self.session else {
-            // The first choice of a new session: Chat or Agent, then where.
+            // Choose Chat or Agent first. Agent also needs a folder.
             let view = cx.entity().downgrade();
             return v_flex()
                 .w_full()
@@ -4341,10 +4353,10 @@ impl SessionView {
             .into_any_element()
     }
 
-    /// The chip above the composer for open questions neither attached nor
-    /// in the panel: "Arko asks 2 questions" for new ones, which came while
-    /// the user typed, else a quiet "2 open questions". It opens the panel,
-    /// and "Not now" dismisses them.
+    /// Draws the chip for open questions that are neither attached nor in
+    /// the panel. New questions received while typing show "Arko asks 2
+    /// questions". Otherwise the chip shows a muted "2 open questions".
+    /// Clicking opens the panel and "Not now" dismisses the questions.
     fn render_questions_chip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (waiting, new) = self.waiting_questions(cx);
         if waiting.is_empty() {
@@ -4398,8 +4410,8 @@ impl SessionView {
         )
     }
 
-    /// "Replying to 2 questions ×": the questions the next message answers,
-    /// and the way to send it without answering them.
+    /// Shows which questions the next message answers ("Replying to 2
+    /// questions ×") and lets the user send without answering them.
     fn render_replying(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         h_flex()
@@ -4465,8 +4477,9 @@ impl SessionView {
         )
     }
 
-    /// The strip above the composer while the old model writes its report
-    /// for a switch: a message to the main agent waits meanwhile.
+    /// Displays a strip above the composer while the old model writes a
+    /// report for a switch. Messages to the main agent wait until it
+    /// finishes.
     fn render_reporting(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.is_reporting(cx) {
             return None;
@@ -4534,8 +4547,8 @@ impl SessionView {
         )
     }
 
-    /// "To r1 ×": the worker the composer writes to, and the way back to
-    /// the main agent.
+    /// Shows the worker receiving composer messages ("To r1 ×") and lets
+    /// the user switch back to the main agent.
     fn render_target(&self, target: SharedString, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         h_flex()
@@ -4658,11 +4671,12 @@ impl SessionView {
                     .child(chip)
                     .children(target)
                     .children(replying)
-                    // Dictation's button left of Send, its words and
-                    // waveform taking the room before it.
+                    // Put the dictation button left of Send and use the space before
+                    // it for words and the waveform.
                     .child(self.composer.read(cx).dictation().clone())
                     .map(|this| {
-                        // The tooltips name the keys: Esc stops, the send key sends.
+                        // Name the shortcuts in the tooltips. Esc stops the turn and the
+                        // send key sends the message.
                         let (label, chord) = if working {
                             ("Stop", Keystroke::parse("escape").ok())
                         } else {
@@ -4696,10 +4710,10 @@ impl SessionView {
                         )
                     }),
             );
-        // The approval tray right above the message box, whose words go
-        // with its answer. It grows less under the answer panel.
-        // (Never less than it gives way to, so the column it scrolls in
-        // measures all of it.)
+        // The tray sits just above the composer so users can include a
+        // message with an answer. Reduce its maximum height under the
+        // answer panel, but preserve the minimum so the scrolling column
+        // measures the whole tray.
         let tallest = (window.viewport_size().height
             * if panel.is_some() {
                 crate::approvals::MAX_HEIGHT_UNDER_PANEL
@@ -4731,15 +4745,15 @@ impl SessionView {
                         .inset(px(SHADOW_ROOM)),
                 )
             });
-        // In a short window the panel and the tray give way, down to what
-        // the transcript keeps (TRANSCRIPT_LEAST) and the composer. Each
-        // scrolls what it holds down to its heading and its buttons, and
-        // below that the two scroll together, with a device's card between
-        // them, so their buttons stay within reach and the composer in sight.
+        // Reserve room for the composer and at least TRANSCRIPT_LEAST for
+        // the transcript. The panel and tray first scroll their contents
+        // down to their headings and buttons. If space gets tighter,
+        // scroll them together with the device card between them. This
+        // keeps the buttons reachable and the composer visible.
         let stacked = panel.is_some() || device.is_some() || tray.is_some();
         let scroll = || {
-            // (Room for the shadows, which the scroll would cut, that the
-            // margins take back so nothing moves.)
+            // Pad the scroll area to avoid clipping shadows. Negative margins
+            // cancel the extra space.
             let room = px(SHADOW_ROOM);
             v_flex()
                 .id("composer-above")
@@ -4753,9 +4767,9 @@ impl SessionView {
                 .children(device)
                 .children(tray)
         };
-        // Where the window has no room for the composer and a whole row or
-        // button above it even with the transcript gone, the composer
-        // scrolls with them, so all of it can be brought into sight.
+        // If even hiding the transcript leaves too little room for the
+        // composer and one complete row or button, scroll the composer
+        // too. The user can still bring each control into view.
         if stacked && stack_room(window) < px(0.) {
             return v_flex()
                 .relative()
@@ -4791,8 +4805,8 @@ fn browse(view: WeakEntity<SessionView>, cx: &mut App) {
     .detach();
 }
 
-/// Keeps `mode` as the last one a session started or switched to, which
-/// Last used starts the next new session in.
+/// Saves `mode` after a session starts or switches modes. Last used
+/// applies it to the next new session.
 fn remember_mode(mode: Mode, cx: &mut App) {
     let mode = match mode {
         Mode::Chat => prefs::NewSessionMode::Chat,
@@ -4803,8 +4817,8 @@ fn remember_mode(mode: Mode, cx: &mut App) {
     }
 }
 
-/// How a new session works until the user picks: as Settings › Models &
-/// accounts says, or as the last session started for Last used.
+/// Returns the mode in Settings › Models & accounts until the user
+/// chooses one. Last used selects the previous session's mode.
 fn default_mode(cx: &App) -> Mode {
     match prefs::get(cx).new_sessions.starting_mode() {
         prefs::NewSessionMode::Chat => Mode::Chat,
@@ -4826,8 +4840,8 @@ fn reasons(model: &str) -> bool {
         .is_empty()
 }
 
-/// The main agent's model Settings set for new sessions, as the backend
-/// takes it.
+/// Returns the main agent model from Settings for new sessions in the
+/// backend's format.
 fn settings_model(cx: &App) -> Option<String> {
     prefs::get(cx)
         .new_sessions
@@ -4836,7 +4850,7 @@ fn settings_model(cx: &App) -> Option<String> {
         .filter(|model| !model.trim().is_empty())
 }
 
-/// The effort Settings set for new sessions, when arko takes it.
+/// Returns the effort set for new sessions if Arko accepts it.
 fn settings_effort(cx: &App) -> Option<String> {
     prefs::get(cx)
         .new_sessions
@@ -4845,8 +4859,8 @@ fn settings_effort(cx: &App) -> Option<String> {
         .filter(|effort| effort.parse::<arko::Effort>().is_ok())
 }
 
-/// The folders of `sessions` that ran agents, the most recently active
-/// first, each once.
+/// Lists distinct folders from agent sessions in `sessions` in order of
+/// most recent activity.
 pub fn recent_folders(sessions: &[SessionEntry]) -> Vec<PathBuf> {
     let mut agents: Vec<&SessionEntry> = sessions
         .iter()
@@ -4866,12 +4880,12 @@ pub fn recent_folders(sessions: &[SessionEntry]) -> Vec<PathBuf> {
     folders
 }
 
-/// The user's home folder, as the app found it at start-up.
+/// The user's home folder at startup.
 pub struct HomeFolder(pub Option<PathBuf>);
 
 impl Global for HomeFolder {}
 
-/// The user's home folder, from the environment.
+/// Reads the user's home folder from the environment.
 pub fn home_from_env() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(name)
@@ -4882,8 +4896,8 @@ pub fn home_from_env() -> Option<PathBuf> {
 /// Hears the mode picked on a Chat | Agent switch.
 type PickMode = Rc<dyn Fn(Mode, &mut Window, &mut App)>;
 
-/// What `mode` does, as the line under the Chat | Agent switch says it,
-/// and for a `started` conversation what switching costs.
+/// Describes `mode` below the Chat | Agent switch. Includes the cost of
+/// switching if the conversation has `started`.
 pub fn mode_description(mode: Mode, started: bool) -> String {
     let what = match mode {
         Mode::Chat => "Chat has no tools.",
@@ -4896,8 +4910,8 @@ pub fn mode_description(mode: Mode, started: bool) -> String {
     }
 }
 
-/// `folder` as people read it: under the home folder as `~/…` on macOS and
-/// Linux, in full on Windows.
+/// Formats `folder` with `~/…` for paths under the home folder on macOS
+/// and Linux. Uses full paths on Windows.
 pub fn shown_folder(folder: &Path, home: Option<&Path>) -> String {
     shown_folder_from(folder, home.filter(|_| !cfg!(windows)))
 }
@@ -4915,29 +4929,29 @@ pub fn not_yet(what: &str, window: &mut Window, cx: &mut App) {
     window.push_notification(format!("{what} comes with a later version."), cx);
 }
 
-/// The least the transcript keeps of its height, in rem, so its newest
-/// lines stay in sight while the answer panel, the approval tray and a tall
-/// composer share a short window. The panel and the tray give way first.
+/// The minimum transcript height in rem. It keeps the latest lines
+/// visible in a short window with a tall composer, answer panel, and
+/// approval tray. The panel and tray shrink first.
 const TRANSCRIPT_LEAST: f32 = 4.;
 
-/// The least room, in rem, the composer leaves the answer panel and the
-/// approval tray in a short window, where they scroll together: a whole
-/// row or a line of buttons, with some of what is around it.
+/// The minimum height in rem reserved above the composer for the answer
+/// panel and approval tray. They scroll together in short windows. A
+/// whole row or line of buttons fits with some surroundings visible.
 const STACKED_LEAST: f32 = 4.;
 
-/// How far the answer panel's and the approval tray's shadows reach past
-/// them, in pixels, which the scroll they share keeps room for.
+/// The space in pixels reserved in the shared scroll area for shadows
+/// extending beyond the answer panel and approval tray.
 const SHADOW_ROOM: f32 = 12.;
 
-/// The window's height besides the transcript, the panel, the tray and the
-/// composer's lines, in rem: the title bar and the status bar, and the
-/// composer's frame, its buttons and the space around it.
+/// The height in rem of the title and status bars plus the composer's
+/// frame, buttons, and surrounding space. Excludes the transcript, panel,
+/// tray, and lines of composer text.
 const AROUND_THE_TEXT: f32 = 8.5;
 
-/// The window's height left for the transcript once the composer has one
-/// line and the answer panel and the approval tray the room they need to
-/// show a whole row or button ([`STACKED_LEAST`]), below zero where even
-/// that doesn't fit.
+/// Returns the window height remaining for the transcript after reserving
+/// one composer line and a complete row or button for the answer panel
+/// and approval tray ([`STACKED_LEAST`]). A negative value means even
+/// that won't fit.
 fn stack_room(window: &Window) -> Pixels {
     let rem = window.rem_size();
     // (One line of the composer's text.)
@@ -4953,9 +4967,9 @@ impl Render for SessionView {
         let editing = self.render_editing(cx);
         let reporting = self.render_reporting(cx);
         let find = self.render_find(window, cx);
-        // The transcript spans the column (its rows centre themselves, so
-        // the wheel and the scrollbar work across it), and draws again only
-        // when it changes.
+        // Let the transcript fill the column so the wheel and scrollbar
+        // work across its width. Center the rows inside it and redraw only
+        // when the transcript changes.
         let transcript = self.transcript(cx).map(TranscriptView::cached);
         let state = transcript.is_none().then(|| self.render_state(window, cx));
         let least = self.transcript_least(window, cx);
@@ -4996,8 +5010,8 @@ impl Render for SessionView {
                     })),
             )
             .child(
-                // The composer's column: centred and at most ~46 rem wide, full
-                // width on narrow windows.
+                // Center the composer column and cap it at about 46 rem. Narrow
+                // windows use the full width.
                 v_flex()
                     .w_full()
                     .min_h_0()
@@ -5013,7 +5027,7 @@ impl Render for SessionView {
     }
 }
 
-/// What the find bar says of where its find is.
+/// Formats the search status and current match position for the find bar.
 fn find_status_text(status: FindStatus, has_words: bool) -> String {
     match (status.current, status.total) {
         _ if !has_words => String::new(),
@@ -5029,15 +5043,15 @@ fn find_status_text(status: FindStatus, has_words: bool) -> String {
     }
 }
 
-/// A conversation exported as Markdown, ready to write.
+/// A Markdown conversation export ready to write.
 pub(crate) struct Export {
     pub text: String,
     /// It starts partway through the conversation.
     pub starts_partway: bool,
 }
 
-/// What the strip above the composer says while it edits a message, and how
-/// Esc cancels (in Vim's normal mode, with its keys).
+/// Returns the editing prompt above the composer. It explains that Esc
+/// cancels the edit (in normal mode with Vim keys).
 fn editing_words(vim: bool) -> &'static str {
     if vim {
         "Editing message. Esc in normal mode cancels."
@@ -5046,7 +5060,7 @@ fn editing_words(vim: bool) -> &'static str {
     }
 }
 
-/// What the notification says of an export written to `path`.
+/// Formats the notification for a completed export to `path`.
 fn exported_words(path: &Path, starts_partway: bool) -> String {
     let tail = if starts_partway {
         ", without the earliest messages."
@@ -5056,9 +5070,9 @@ fn exported_words(path: &Path, starts_partway: bool) -> String {
     format!("Exported to {}{tail}", path.display())
 }
 
-/// Writes `export` to `path` off the UI thread, and says how it went. It
-/// goes to a file beside `path` first, which then takes its name, so a
-/// failed write leaves a file that was there whole.
+/// Writes `export` to `path` off the UI thread and reports the result.
+/// Writes to a neighboring file first and renames it to `path` so a
+/// failed write leaves the original file intact.
 fn write_export(export: Export, path: PathBuf, window: &mut Window, cx: &mut App) {
     let written = cx.background_spawn({
         let path = path.clone();
@@ -5086,8 +5100,6 @@ fn write_export(export: Export, path: PathBuf, window: &mut Window, cx: &mut App
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{
         FindStatus, editing_words, exported_words, find_status_text, images_not_kept,
         mode_description, recent_folders, shown_folder_from,

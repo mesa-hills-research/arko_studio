@@ -1,4 +1,4 @@
-//! What tool a call used, by the tool's name or by the call's line.
+//! Identifies the tool used for a call by name or by its transcript line.
 
 use arko::remote::Item;
 
@@ -20,9 +20,9 @@ pub(crate) enum Tool {
 }
 
 impl Tool {
-    /// The tool of the call `item`: by the tool's name, or, for an item
-    /// without one (the feed keeps names for the latest calls only), by its
-    /// line ("read src/main.rs:1-40", "cargo test").
+    /// Identifies the tool for `item` by name. The feed keeps names only for
+    /// recent calls, so older calls use the line instead ("read
+    /// src/main.rs:1-40", "cargo test").
     pub fn of(item: &Item) -> Self {
         match item.tool.as_deref() {
             Some(name) => Self::named(name),

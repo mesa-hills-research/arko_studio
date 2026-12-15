@@ -1,10 +1,10 @@
-//! The context menu of a reply's text. A right-click on it, or the Menu key
-//! or Shift+F10 in the text, shows the menu every selectable text has, with
-//! Copy and Select All, and View source under them.
+//! Right-click a reply or press Menu or Shift+F10 in its text to open the
+//! standard menu for selectable text. View source appears below Copy and
+//! Select All.
 //!
-//! The kit draws the one menu all selectable text in the app shares, and it
-//! doesn't say which text it opened on. So the menu finds the reply by where
-//! it opened, among the transcripts of the window.
+//! The kit shares one menu across all selectable text in the app and doesn't
+//! identify the text that opened it. The menu uses its position to find the
+//! reply among the window's transcripts.
 
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::text::{TextSelectionMenu, TextSelectionMenuTarget};
@@ -16,13 +16,13 @@ use super::TranscriptView;
 use super::model::RowKey;
 use super::row::source_label;
 
-/// The transcripts that exist, for the menu to look through.
+/// Registered transcripts the menu can search.
 #[derive(Default)]
 struct Transcripts(Vec<WeakEntity<TranscriptView>>);
 
 impl Global for Transcripts {}
 
-/// Notes a new transcript.
+/// Registers a new transcript.
 pub(super) fn register(view: WeakEntity<TranscriptView>, cx: &mut App) {
     let transcripts = cx.default_global::<Transcripts>();
     transcripts.0.retain(|other| other.upgrade().is_some());
@@ -39,7 +39,7 @@ pub struct ToggleReplySource {
     reply: u64,
 }
 
-/// Sets the menu of selectable text up, once for the app.
+/// Sets up the menu for selectable text once per app.
 pub(super) fn init(cx: &mut App) {
     cx.on_action(|action: &ToggleReplySource, cx| {
         let views = cx
@@ -57,7 +57,7 @@ pub(super) fn init(cx: &mut App) {
     TextSelectionMenu::set_builder(build, cx);
 }
 
-/// Copy and Select All, and over a reply's text, View source.
+/// Builds the Copy and Select All menu with View source for reply text.
 fn build(
     menu: NativeMenu,
     target: &TextSelectionMenuTarget,
@@ -74,8 +74,8 @@ fn build(
     }
 }
 
-/// The transcript and the reply under `position` in the window, and whether
-/// the reply shows its source.
+/// Finds the transcript and reply under `position` in the window and returns
+/// whether the reply shows its source.
 fn reply_at(position: Point<Pixels>, window: &Window, cx: &App) -> Option<(u64, u64, bool)> {
     let (rem, window) = (window.rem_size(), window.window_handle().window_id());
     let transcripts = cx.try_global::<Transcripts>()?;

@@ -1,5 +1,5 @@
-//! Extensions as the engine lists them, grouped for Settings. Approval
-//! answers are kept separately so Settings can offer Forget answer.
+//! Groups the engine's list of extensions for Settings. Approval decisions
+//! are stored separately so Settings can offer Forget answer.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use arko::extension_prefs::ExtensionPrefs;
 
 pub const USER_MCP_FILE: &str = "mcp.json";
 pub const PROJECT_MCP_FILE: &str = ".mcp.json";
-/// The project's own servers, which agents add for the project.
+/// The file for MCP servers that agents add to this project.
 pub const LOCAL_MCP_FILE: &str = ".arko/mcp.json";
 const PROJECT_SKILL_FOLDERS: [&str; 4] = [
     ".agents/skills",
@@ -22,10 +22,10 @@ pub struct Extensions {
     pub files: Vec<McpFile>,
     pub projects: Vec<ProjectServers>,
     pub skills: Vec<SkillFolder>,
-    /// The skills built into Arko, which belong to no folder.
+    /// Arko's built-in skills. They don't belong to a folder.
     pub builtin: Vec<BuiltinSkill>,
-    /// What agents may add without asking, as Arko's `extensions.json`
-    /// says.
+    /// Rules from Arko's `extensions.json` for what agents can add without
+    /// asking.
     pub approvals: ExtensionPrefs,
 }
 
@@ -41,11 +41,11 @@ pub struct McpServer {
     pub name: String,
     pub command: String,
     pub skipped: Option<String>,
-    /// When and why an agent added it, if one did.
+    /// When and why an agent added this server, if applicable.
     pub added: Option<ServerRecord>,
 }
 
-/// A switch of what agents may add, as `/extensions` names them.
+/// A setting from `/extensions` that governs what agents can add.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Switch {
     /// "Ask before adding MCP servers".
@@ -56,10 +56,10 @@ pub enum Switch {
     KeepOutOfGit,
 }
 
-/// Saves `switch` as `/extensions` does in a session: in Arko's folder
-/// `root`, and for the git switch also in the `.arko` folder of each project
-/// of `workspaces`, which adds or removes Arko's `.gitignore` there. The
-/// sessions open then read it again with `Details::refresh_settings`.
+/// Saves `switch` in Arko's folder `root` as `/extensions` does in a
+/// session. The Git setting also adds or removes Arko's `.gitignore` in the
+/// `.arko` folder of each project in `workspaces`. Open sessions then
+/// reload the settings with `Details::refresh_settings`.
 pub fn set_switch(
     root: &Path,
     workspaces: &[PathBuf],
@@ -86,9 +86,9 @@ pub fn set_switch(
     }
 }
 
-/// "Added by an agent on 28 Oct, for this project." and the agent's reason,
-/// for a skill or a server an agent added. `project` says it is for one
-/// project, else for every project.
+/// Formats a message such as "Added by an agent on 28 Oct, for this
+/// project." followed by the agent's reason for adding the skill or server.
+/// If `project` is false, the message refers to every project.
 pub fn added_words(added: &chrono::DateTime<chrono::Utc>, project: bool, why: &str) -> String {
     let day = added.with_timezone(&chrono::Local).format("%-d %b");
     let reach = if project {
@@ -108,7 +108,7 @@ pub fn added_words(added: &chrono::DateTime<chrono::Utc>, project: bool, why: &s
     words
 }
 
-/// [`added_words`] for a skill.
+/// Calls [`added_words`] for a skill.
 pub fn skill_added_words(record: &SkillRecord) -> String {
     added_words(
         &record.added,
@@ -117,8 +117,8 @@ pub fn skill_added_words(record: &SkillRecord) -> String {
     )
 }
 
-/// [`added_words`] for a server, which is for one project when it is in a
-/// project's `.arko/mcp.json`.
+/// Calls [`added_words`] for a server. A server in `.arko/mcp.json` applies
+/// only to that project.
 pub fn server_added_words(record: &ServerRecord) -> String {
     added_words(
         &record.added,
@@ -127,10 +127,11 @@ pub fn server_added_words(record: &ServerRecord) -> String {
     )
 }
 
-/// What `/skills` adds to a skill's place: that an agent added it, the
-/// models it is listed for, and that only the main agent gets it, as in
-/// "added by the agent 28 Oct, for haiku, main agent only". Empty for a skill
-/// with none of them.
+/// Returns the notes `/skills` shows beside a skill's location. They
+/// indicate whether an agent added the skill, which models it's listed for,
+/// and whether only the main agent can use it. A skill with all three might
+/// show "added by the agent 28 Oct, for haiku, main agent only". Returns an
+/// empty list if none apply.
 pub fn skill_notes(added: Option<&SkillRecord>, models: &[String], workers: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(added) = added {
@@ -148,7 +149,8 @@ pub fn skill_notes(added: Option<&SkillRecord>, models: &[String], workers: bool
     notes
 }
 
-/// "a", "a and b", "a, b and c".
+/// Joins names with commas and puts “and” before the last name without a
+/// preceding comma. A single name stays unchanged.
 pub fn and_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
@@ -166,14 +168,13 @@ pub enum Approval {
     Unavailable,
 }
 
-/// A project's `.mcp.json`, or its own `.arko/mcp.json`, with the answer
-/// Arko remembers for it.
+/// A project's `.mcp.json` or `.arko/mcp.json` file and the approval
+/// decision Arko saved for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectServers {
     pub folder: PathBuf,
-    /// The file.
     pub file: PathBuf,
-    /// It is the project's `.arko/mcp.json` (else its `.mcp.json`).
+    /// Whether the file is `.arko/mcp.json` rather than `.mcp.json`.
     pub local: bool,
     pub servers: Result<Vec<McpServer>, String>,
     pub approval: Approval,
@@ -193,19 +194,19 @@ pub struct SkillFolder {
     pub skills: Vec<arko::extensions::SkillEntry>,
 }
 
-/// A skill built into Arko, with the skill folders whose skill of the same
-/// name replaces it.
+/// A built-in skill and the locations of any skills that override it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltinSkill {
     pub name: String,
     pub description: String,
     pub auto_load: bool,
-    /// The skills of its name, where each is (its folder or file), in the
-    /// order Arko reads them. An empty list means nothing replaces it.
+    /// Files or folders of skills with the same name in the order Arko
+    /// reads them. An empty list means nothing overrides the built-in
+    /// skill.
     pub replaced_by: Vec<PathBuf>,
 }
 
-/// A skill of a folder, for tests and screenshots.
+/// Returns a skill in `folder` for tests and screenshots.
 pub fn sample_skill(folder: &Path, name: &str) -> arko::extensions::SkillEntry {
     arko::extensions::SkillEntry {
         name: name.into(),
@@ -221,7 +222,7 @@ pub fn sample_skill(folder: &Path, name: &str) -> arko::extensions::SkillEntry {
 }
 
 impl Extensions {
-    /// A setup for tests and screenshots.
+    /// Returns sample extensions for tests and screenshots.
     pub fn sample(home: &Path, arko: &Path) -> Self {
         let server = |name: &str, command: &str| McpServer {
             name: name.into(),
@@ -282,10 +283,11 @@ impl Extensions {
         }
     }
 
-    /// [`sample`](Self::sample) with what agents added on 28 Oct 2026: the
-    /// skill release-notes and the server sentry for the project, and the
-    /// server figma for every project. The project's skills also hold one
-    /// for haiku and one for the main agent only.
+    /// Extends [`sample`](Self::sample) with additions agents made on 28
+    /// Oct 2026. They added the `release-notes` skill and `sentry` server
+    /// for this project and the `figma` server for every project. The
+    /// project also has one skill for `haiku` and one for the main agent
+    /// only.
     pub fn sample_added(home: &Path, arko: &Path) -> Self {
         use arko::agent_added::Scope;
         let mut sample = Self::sample(home, arko);
@@ -365,8 +367,9 @@ impl Extensions {
     }
 }
 
-/// Reads extensions off the UI thread. The engine owns MCP and skill
-/// parsing, precedence, skipped entries and the folders it searches.
+/// Reads extensions off the UI thread. The engine parses MCP config files
+/// and skills. It decides which folders to search, which entries take
+/// precedence, and which to skip.
 pub fn read(root: &Path, folders: &[PathBuf], mcp_config: &[PathBuf]) -> Extensions {
     let mut projects = Vec::new();
     for folder in folders {
@@ -381,8 +384,8 @@ pub fn read(root: &Path, folders: &[PathBuf], mcp_config: &[PathBuf]) -> Extensi
     };
     let mut found = Extensions::default();
     for (index, workspace) in workspaces.into_iter().enumerate() {
-        // Every built-in skill is listed, whatever the sessions get, since
-        // the page has a switch for each.
+        // Show every built-in skill even if disabled for sessions. The page
+        // has a switch for each one.
         let listed =
             arko::extensions::list_with(root, workspace, mcp_config, Some(true), Some(&[]));
         if index == 0 {
@@ -403,7 +406,7 @@ pub fn read(root: &Path, folders: &[PathBuf], mcp_config: &[PathBuf]) -> Extensi
                 });
             }
         }
-        // The project's own servers come first, as sessions read them.
+        // Sessions read `.arko/mcp.json` before `.mcp.json`.
         for (name, local) in [(LOCAL_MCP_FILE, true), (PROJECT_MCP_FILE, false)] {
             let Some(workspace) = workspace else { break };
             let file = workspace.join(name);
@@ -437,8 +440,8 @@ pub fn read(root: &Path, folders: &[PathBuf], mcp_config: &[PathBuf]) -> Extensi
             if !skill.builtin {
                 continue;
             }
-            // A folder's skill of its name replaces it, in this project or
-            // for every project.
+            // A skill with the same name in a project or user folder
+            // overrides the built-in skill for that project or all projects.
             let replacing = if skill.skipped.is_some() {
                 listed
                     .skills
@@ -553,7 +556,8 @@ fn servers_in(
         .collect())
 }
 
-/// Checks a file with the engine before Add file keeps it in Settings.
+/// Asks the engine to check the file selected with Add file before Settings
+/// saves the path.
 pub fn check_mcp_file(path: &Path) -> Result<(), String> {
     let root = path.parent().unwrap_or(Path::new("."));
     let listed = arko::extensions::list(root, None, &[path.to_path_buf()]);
@@ -654,16 +658,16 @@ mod tests {
             .collect();
         assert_eq!(names, ["prose", "ui-taste", "worker-choice"]);
         assert!(!found.builtin[0].description.is_empty());
-        // Each loads when a task calls for it.
+        // Each skill loads when a task calls for it.
         let always: Vec<bool> = found.builtin.iter().map(|skill| skill.auto_load).collect();
         assert_eq!(always, [false, false, false]);
-        // The user's own skill folders (a home folder may hold skills of these names) can
-        // replace a built-in too, so the test looks only at the project's folder.
+        // Check only the project folder. A skill with the same name in the
+        // user's home folder can also override a built-in skill.
         let ours = project.join(".skills");
         let replacing = ours.join("ui-taste");
         assert!(!found.builtin[0].replaced_by.contains(&replacing));
         assert!(found.builtin[1].replaced_by.contains(&replacing));
-        // The folders hold only the folders' own skills, with a path.
+        // Each folder lists only its own skills and their paths.
         assert!(
             found
                 .skills
@@ -679,7 +683,7 @@ mod tests {
         assert_eq!(folder.skills[0].name, "ui-taste");
     }
 
-    /// Every built-in skill is listed, the ones Arko has.
+    /// The list includes every skill built into Arko.
     #[test]
     fn the_listed_built_in_skills_are_arkos() {
         let temp = tempfile::tempdir().unwrap();
@@ -716,14 +720,16 @@ mod tests {
         }
     }
 
-    /// A project's own .arko/mcp.json lists before its .mcp.json, each with
-    /// its answer, which is forgotten apart. A server or a skill an agent
-    /// added says so, and the skills of .arko/skills are the project's.
+    /// The project's `.arko/mcp.json` appears before `.mcp.json`. Each has
+    /// its own approval decision that can be forgotten independently. Skills
+    /// and servers added by agents are marked as such. Skills in
+    /// `.arko/skills` belong to the project.
     #[test]
     fn a_projects_own_servers_and_what_agents_added_are_listed() {
         use arko::extensions::Added;
         let temp = tempfile::tempdir().unwrap();
-        // Arko records real paths (a temporary folder may be behind a link).
+        // Arko records canonical paths. A temporary folder may be behind a
+        // symlink.
         let real = temp.path().canonicalize().unwrap();
         let root = real.join("arko");
         let project = real.join("project");
@@ -805,15 +811,15 @@ mod tests {
         assert_eq!(notes.added.as_ref().unwrap().why, "The checklist changed.");
         assert!(!notes.workers);
         assert_eq!(notes.models, ["haiku"]);
-        // The .mcp.json's answer stays when the .arko/mcp.json's is
-        // forgotten.
+        // Forgetting the decision for .arko/mcp.json leaves the one for
+        // .mcp.json intact.
         use crate::backend::Backend as _;
         crate::backend::ArkoBackend::new(&root)
             .forget_mcp_approval(&project, true)
             .unwrap();
         let found = read(&root, std::slice::from_ref(&project), &[]);
         assert_eq!(found.projects[0].approval, Approval::NotAsked);
-        // Remove takes away what an agent added, and nothing else.
+        // Remove affects only entries added by an agent.
         let backend = crate::backend::ArkoBackend::new(&root);
         let said = backend
             .remove_added(Added::Skill {
@@ -839,9 +845,9 @@ mod tests {
         assert!(why.contains("wasn't added by an agent"), "{why}");
     }
 
-    /// The switches of what agents may add are saved as `/extensions` saves
-    /// them, and the git switch takes Arko's .gitignore out of the project's
-    /// .arko folder and puts it back.
+    /// Settings saves the same extension preferences as `/extensions`. The
+    /// Git setting removes and restores Arko's `.gitignore` in the project's
+    /// `.arko` folder.
     #[test]
     fn the_switches_are_saved_as_the_command_saves_them() {
         let temp = tempfile::tempdir().unwrap();
@@ -853,7 +859,7 @@ mod tests {
         let approvals = read(&root, &[], &[]).approvals;
         assert!(!approvals.ask_before_adding_mcp);
         assert!(approvals.review_project_skills);
-        // Each project of the sessions open follows it.
+        // The setting applies to every project with an open session.
         let other = temp.path().join("other");
         let ignores = [&project, &other].map(|project| {
             arko::arko_dir::ensure(project, &root)

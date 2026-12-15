@@ -1,18 +1,20 @@
-//! The cache timer: while a session is idle and its provider says how long
-//! the prompt cache keeps the conversation, the status bar counts down to
-//! the moment it lapses ("cache 3:12"), warns in the last minute, then
-//! says "cache expired" with what the next message re-caches. Hidden while
-//! a turn's requests run (each one refreshes the cache) and where the
-//! lifetime isn't known. A question waiting for the user stops the requests,
-//! and the timer shows then. While keep-warm will refresh the cache before
-//! it lapses, the timer says so instead ("cache warm until 7:00AM MDT"),
-//! without the warning. A click on it opens a menu that keeps the cache
-//! warm for an hour or eight, or stops keep-warm, as on the web page.
+//! The status bar counts down to prompt cache expiry while a session is
+//! idle ("cache 3:12"). It warns in the last minute. After expiry it
+//! shows "cache expired" and the amount the next message will cache
+//! again. The timer stays hidden if the provider doesn't specify a
+//! lifetime or requests are running. Each request refreshes the cache.
+//! Waiting for the user to answer a question pauses requests, so the
+//! timer appears.
 //!
-//! Arko works the timer out ([`arko::cache_timer`]), counting from the
-//! latest request's send time and lapsing a safety margin early, so the
-//! app, the terminal and the web page say the same. The app shows it with
-//! the user's clock.
+//! If keep-warm will refresh the cache before expiry, the bar shows
+//! "cache warm until 7:00AM MDT" instead of a warning. Click the timer to
+//! keep the cache warm for one or eight hours or stop keep-warm, as on
+//! the web page.
+//!
+//! Arko calculates the time from the latest request's send time and
+//! subtracts a safety margin ([`arko::cache_timer`]). Studio, the
+//! terminal app, and the web page use the same calculation. Studio
+//! displays times on the user's clock.
 
 use arko::cache_timer::{CacheTimer, KEEP_WARM_WAITS, recache, refresh_each};
 use arko::remote::CacheStatus;
@@ -25,9 +27,9 @@ use crate::figures::{Times, when};
 use crate::live::LiveSession;
 use crate::status_bar::{run, tabular_figures};
 
-/// The timer's words, arko's with keep-warm's end on the user's clock:
-/// "cache 3:12", "cache warm until 7:00AM MDT", "cache warm, 9 refreshes
-/// left".
+/// Formats Arko's cache timer using the user's clock for the end of
+/// keep-warm. Examples include "cache 3:12", "cache warm until 7:00AM
+/// MDT", and "cache warm, 9 refreshes left".
 pub fn cache_label(timer: CacheTimer, now: i64, times: &Times) -> String {
     match timer {
         CacheTimer::KeptWarm {
@@ -37,7 +39,7 @@ pub fn cache_label(timer: CacheTimer, now: i64, times: &Times) -> String {
     }
 }
 
-/// The cache timer's tooltip.
+/// Returns the cache timer tooltip.
 pub fn cache_tooltip(timer: CacheTimer, cache: &CacheStatus, now: i64, times: &Times) -> String {
     match timer {
         CacheTimer::Counting { .. } => {
@@ -80,8 +82,8 @@ pub fn cache_tooltip(timer: CacheTimer, cache: &CacheStatus, now: i64, times: &T
     }
 }
 
-/// The session's keep-warm, for its Session info: "On until 7:00AM MDT",
-/// "On for 9 more refreshes", "Off".
+/// Formats keep-warm for Session info ("On until 7:00AM MDT", "On for 9
+/// more refreshes", or "Off").
 pub fn keep_warm_state(cache: &CacheStatus, now: i64, times: &Times) -> String {
     let Some(kept) = cache.keep_warm else {
         return "Off".to_string();
@@ -96,7 +98,8 @@ pub fn keep_warm_state(cache: &CacheStatus, now: i64, times: &Times) -> String {
     }
 }
 
-/// Whose choice the session's keep-warm is, for its Session info.
+/// Tells Session info whether keep-warm was set for all sessions in
+/// Settings or for this session alone.
 pub fn keep_warm_origin(kept: &arko::keep_warm::Status) -> &'static str {
     if kept.follows_setting {
         "Set in Settings for every session."
@@ -105,12 +108,12 @@ pub fn keep_warm_origin(kept: &arko::keep_warm::Status) -> &'static str {
     }
 }
 
-/// A choice of the timer's menu, with its name there, its name beside
-/// "Keep warm" in Session info, and the command it sends.
+/// A keep-warm choice with its timer menu label, label beside "Keep warm"
+/// in Session info, and command.
 pub type KeepWarmChoice = (&'static str, &'static str, &'static str);
 
-/// What the timer's menu offers, Stop while keep-warm is `on`, else an hour
-/// or eight of it, as on the web page.
+/// Lists the same options as the web page. When keep-warm is `on`, offers
+/// Stop. Otherwise offers one or eight hours.
 pub fn keep_warm_choices(on: bool) -> &'static [KeepWarmChoice] {
     if on {
         &[("Stop", "Stop", "/keep-warm off")]
@@ -122,8 +125,8 @@ pub fn keep_warm_choices(on: bool) -> &'static [KeepWarmChoice] {
     }
 }
 
-/// The timer, with what it means in its tooltip, and its menu, which sends
-/// keep-warm's commands to `session`.
+/// Builds the timer with an explanatory tooltip and a menu that sends
+/// keep-warm commands to `session`.
 pub fn cache_timer(
     timer: CacheTimer,
     cache: &CacheStatus,
@@ -173,8 +176,6 @@ pub fn cache_timer(
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{cache_label, cache_tooltip, keep_warm_choices, keep_warm_origin, keep_warm_state};
     use crate::figures::{Times, Zone};
     use crate::prefs::HourCycle;
@@ -196,8 +197,8 @@ mod tests {
         }
     }
 
-    /// The timer lapses 30 seconds before the cache's lifetime ends, as
-    /// Arko counts it.
+    /// Match Arko's expiry time 30 seconds before the cache lifetime
+    /// ends.
     #[test]
     fn the_cache_timer_lapses_early_as_arko_counts_it() {
         let cache = cache(5, 0);
@@ -219,8 +220,9 @@ mod tests {
             cache_tooltip(CacheTimer::Expired, &cache(5, 0), 400_000, &times),
             "The next message re-caches about 180k tokens, ≈ $0.90."
         );
-        // Refreshed at 2:00PM in Denver on Oct 16, 2026, for five minutes:
-        // a time ahead, so it names the zone. It lapses 30 seconds early.
+        // The five-minute cache refreshed at 2:00PM on Oct 16, 2026 in
+        // Denver. It expires 30 seconds early. Future times include the
+        // time zone.
         let refreshed = 1_792_180_800_000;
         let counting = cache_tooltip(
             CacheTimer::Counting { left: 270_000 },
@@ -242,9 +244,9 @@ mod tests {
         );
     }
 
-    /// While keep-warm will refresh the cache before it lapses, the timer
-    /// says until when on the user's clock, or how many refreshes are left,
-    /// and its tooltip what each refresh costs.
+    /// If keep-warm will refresh the cache before expiry, show its end
+    /// time on the user's clock or the remaining refresh count. Include
+    /// the cost per refresh in the tooltip.
     #[test]
     fn keep_warm_says_until_when_on_the_users_clock() {
         let mut times = Times {
@@ -302,9 +304,9 @@ mod tests {
         assert_eq!(cache_label(last, now, &times), "cache warm, 1 refresh left");
     }
 
-    /// Session info says until when keep-warm keeps the cache warm, or how
-    /// many refreshes it has left, and whose choice it is. While it waits for
-    /// the next message, the countdown's tooltip says so.
+    /// Show who chose keep-warm and the end time or remaining refresh
+    /// count in Session info. The countdown tooltip explains when
+    /// keep-warm is waiting for the next message.
     #[test]
     fn keep_warm_says_its_state_and_whose_choice_it_is() {
         let times = Times {
@@ -355,8 +357,8 @@ mod tests {
         );
     }
 
-    /// The timer's menu stops keep-warm while it's on, and otherwise starts
-    /// it for an hour or eight, with the web page's commands.
+    /// Match the web page's commands. The menu stops keep-warm if active
+    /// or starts it for one or eight hours otherwise.
     #[test]
     fn the_timers_menu_offers_what_the_web_pages_does() {
         assert_eq!(

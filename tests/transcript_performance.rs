@@ -1,11 +1,10 @@
-//! What a frame of the transcript costs on the UI thread,
-//! measured on GPUI's headless platform with the real text system (the plain
-//! test platform lays text out without shaping it). A frame's time here is
-//! `Window::draw`: applying the feed's updates, layout, prepaint and paint,
-//! without the GPU's work and the Markdown parsing, which runs on background
-//! threads in the app.
+//! Measures UI thread time per transcript frame on GPUI's headless platform.
+//! It uses the real text system because the standard test platform skips
+//! text shaping. Each frame measures `Window::draw` including feed updates,
+//! layout, prepaint, and paint. It excludes GPU work and Markdown parsing.
+//! The app parses Markdown on background threads.
 //!
-//! The tests are ignored by default. Run them in release:
+//! The tests are ignored by default. Run them in release mode:
 //!
 //! ```sh
 //! cargo test --release --test transcript_performance -- --ignored --nocapture --test-threads 1
@@ -90,8 +89,8 @@ fn call(feed: &Feed, tool: &str, parameters: &[(&str, Value)], output: &str) {
     );
 }
 
-/// A reply of about `bytes` bytes: paragraphs with inline markup, lists,
-/// a heading now and then, and a Rust code block every fourth section.
+/// Builds a reply of roughly `bytes` bytes with inline markup, lists,
+/// occasional headings, and a Rust code block every fourth section.
 fn reply(seed: usize, bytes: usize) -> String {
     let mut text = String::new();
     let mut section = 0;
@@ -127,8 +126,9 @@ fn reply(seed: usize, bytes: usize) -> String {
     text
 }
 
-/// A feed of `turns` finished turns of six items each: the user's message,
-/// a file read, a command and its output block, the reply, the footer.
+/// Builds a feed with `turns` completed turns. Each adds seven items before
+/// the feed limit applies. The user message precedes a file read and a
+/// command with one result block each. A reply and footer finish the turn.
 fn long_feed(turns: usize) -> Feed {
     let feed = Feed::new("main");
     for turn in 0..turns {
@@ -159,11 +159,10 @@ fn long_feed(turns: usize) -> Feed {
     feed
 }
 
-/// Opens a window with the transcript of `feed`, and returns how long
-/// making the view took on the UI thread. (The headless platform runs
-/// background tasks on the same thread when a window opens, so the window's
-/// opening as a whole would count the languages' warm-up and the documents'
-/// parsing, which run on background threads in the app.)
+/// Opens a window for `feed` and times view creation on the UI thread.
+/// Timing the whole window would include language warm-up and document
+/// parsing because the headless platform runs background tasks on that
+/// thread when opening a window. The app runs them on background threads.
 fn open(
     app: &mut ScreenshotApp,
     feed: &Feed,
@@ -223,8 +222,8 @@ fn scrolling_a_3000_item_transcript() {
     app.update_window(empty, |_, window, _| window.remove_window())
         .unwrap();
     let feed = long_feed(500);
-    // What subscribing costs: the history copied under the feed's lock (the
-    // view does it on a background thread).
+    // Subscribing copies the history under the feed lock. The view does this
+    // on a background thread.
     let start = Instant::now();
     let items = feed.subscribe_batched().0.items.len();
     let copied = start.elapsed();
@@ -315,7 +314,7 @@ fn streaming_a_20k_token_reply() {
         app.run_until_parked();
         frame(&mut app, window);
     }
-    // About 20k tokens: 80 KB, in chunks of 40 bytes as models stream them.
+    // Stream about 80 KB (20k tokens) in 40-byte chunks.
     let text = reply(0, 80_000);
     let mut frames = Vec::new();
     let mut at = 0;
@@ -338,12 +337,11 @@ fn streaming_a_20k_token_reply() {
     report("  its last 200 chunks", tail);
 }
 
-/// Streams a reply into a transcript of `turns` finished turns for ten seconds
-/// of a fake clock, on a 60 Hz display, in chunks of 40 bytes 7.5 times a second
-/// (about 75 tokens a second), and reports how often the window drew and how
-/// much processor time the UI thread used. With `Motion::On` the new text
-/// fades in, which draws the window in between the chunks. With `Motion::Off`
-/// it appears at once.
+/// Streams a reply after `turns` completed turns for ten simulated seconds
+/// at 60 Hz. Sends 40-byte chunks 7.5 times per second (about 75 tokens per
+/// second) and reports window draw frequency and UI thread CPU time. With
+/// `Motion::On`, text fades in and triggers draws between chunks. With
+/// `Motion::Off`, text appears immediately.
 fn stream_for_ten_seconds(motion: Motion, turns: usize) {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -430,8 +428,8 @@ fn streaming_a_reply_with_and_without_the_text_fade() {
     }
 }
 
-/// Streams the last 8 KB of a 200 KB Rust code block, at the top level or
-/// inside a list item, and reports the frames.
+/// Measures frames while streaming the last 8 KiB of a roughly 200 KiB Rust
+/// code block at the top level or inside a list item.
 fn stream_a_long_code_block(nested: bool) {
     let mut app = app();
     let feed = Feed::new("main");
@@ -501,9 +499,10 @@ impl Render for Resizable {
     }
 }
 
-/// The frames of a wheel step up and of a width that shrinks by a pixel,
-/// in a 3,000-item transcript whose rows not drawn yet count at estimated
-/// heights (`estimates`) or at the heights the list last knew.
+/// Measures frames after scrolling up one wheel step or narrowing the window
+/// by one pixel in a 3,000-item transcript. Undrawn rows use estimated
+/// heights if `estimates` is enabled. Otherwise the list uses the last known
+/// heights.
 fn steps_and_resizes(estimates: bool) {
     let mut app = app();
     let feed = long_feed(500);
@@ -672,9 +671,9 @@ fn a_keystroke_beside_a_long_transcript() {
     assert_eq!(drawn, 0);
 }
 
-/// A file of 2,500 lines unfolded in place, coloured in its language, with
-/// lines long enough to wrap: scrolling through it a wheel step a frame,
-/// and redrawing it in place.
+/// Measures scrolling one wheel step per frame and redrawing in place with a
+/// 2,500-line file expanded inline. The file has syntax highlighting and
+/// lines long enough to wrap.
 #[test]
 #[ignore = "a measurement: run it in release"]
 fn an_unfolded_2500_line_file() {

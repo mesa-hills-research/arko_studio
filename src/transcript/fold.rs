@@ -1,10 +1,10 @@
-//! Text folded for find: case folded in full, so "Straße" finds "STRASSE",
-//! and composed (Unicode's NFC), so an "é" typed as one character finds one
-//! written as "e" and an accent. A match maps back to the bytes of the text
-//! as it is, whole characters with their accents.
+//! Find uses full Unicode case folding so "Straße" matches "STRASSE". NFC
+//! composition lets a single "é" match an "e" followed by an accent. Each
+//! match maps back to the original bytes for whole characters with their
+//! accents.
 //!
-//! Each character is folded with the marks that follow it, which is all
-//! that composing and case folding look at.
+//! Composition and case folding need only the current character and its
+//! following marks, so each group folds together.
 
 use std::ops::Range;
 
@@ -12,16 +12,16 @@ use caseless::Caseless as _;
 use unicode_normalization::char::{canonical_combining_class, is_combining_mark};
 use unicode_normalization::{IsNormalized, UnicodeNormalization as _, is_nfc_quick};
 
-/// A text folded to find words in, and how to map its bytes back.
+/// Folded text and a mapping back to the original bytes.
 pub(crate) struct Folded {
     folded: String,
-    /// The pieces (a character and its marks) whose folded bytes don't line
-    /// up with the text's, in order. Between them, folded bytes line up with
-    /// the text's at the offset the last one leaves.
+    /// Characters and marks whose folded byte offsets don't match the
+    /// original offsets, in order. Between these groups, the offset
+    /// difference stays constant.
     moved: Vec<Moved>,
 }
 
-/// A piece of the text whose folded bytes have other lengths.
+/// A span whose byte length or character boundaries change after folding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Moved {
     folded: Range<usize>,
@@ -47,7 +47,8 @@ impl Folded {
                     folded.push(first.to_ascii_lowercase());
                     continue;
                 }
-                // (Folded alone, to one character as long, it lines up.)
+                // A single character of the same byte length preserves the
+                // offsets.
                 if let Some(one) = seen.folded(first)
                     && one.len_utf8() == first.len_utf8()
                 {
@@ -67,7 +68,8 @@ impl Folded {
                 None => folded.extend(piece.nfd().default_case_fold().nfc()),
             }
             let out = &folded[from..];
-            // Bytes that line up: as many, in characters as long.
+            // Offsets match if the total byte count and each character's
+            // byte length match.
             let lines_up = out.len() == piece.len()
                 && out
                     .chars()
@@ -83,9 +85,9 @@ impl Folded {
         Self { folded, moved }
     }
 
-    /// Every place the folded `needle` is, as byte ranges of the text, one
-    /// after another. Matches inside one character that folds to more (an
-    /// "s" of "ß") count once, as the whole character.
+    /// Returns successive matches of the folded `needle` as byte ranges in
+    /// the original text. Matches within an expanded character count once
+    /// for the whole character, even when both halves of "ß" match "s".
     pub fn find(&self, needle: &str) -> Vec<Range<usize>> {
         let mut found: Vec<Range<usize>> = Vec::new();
         if needle.is_empty() {
@@ -134,8 +136,9 @@ pub(crate) fn fold(words: &str) -> String {
     Folded::new(words).folded
 }
 
-/// Whether `c` goes with the character before it when folding: a mark, or
-/// a Hangul vowel or final consonant that composes with the letters before.
+/// Returns whether `c` folds with the preceding character. This includes
+/// marks and Hangul vowels or final consonants that compose with preceding
+/// letters.
 fn joins(c: char) -> bool {
     !c.is_ascii()
         && (matches!(c, '\u{1160}'..='\u{11ff}' | '\u{d7b0}'..='\u{d7ff}')
@@ -143,9 +146,9 @@ fn joins(c: char) -> bool {
             || is_combining_mark(c))
 }
 
-/// The one composed character `c` folds to by itself, if it folds to one.
-/// Folding needn't decompose first, but for the characters with U+0345 (a
-/// Greek mark that folds to a letter).
+/// Returns the single composed character that `c` folds to on its own, if
+/// any. Characters with U+0345 need decomposition first because that Greek
+/// mark folds to a letter.
 fn folded_alone(c: char) -> Option<char> {
     if matches!(c, '\u{345}' | '\u{1f80}'..='\u{1fff}') {
         return None;
@@ -157,11 +160,11 @@ fn folded_alone(c: char) -> Option<char> {
     }
 }
 
-/// What folding learned of the characters it saw last, by their low bits:
-/// a text in one script uses few, again and again.
+/// A cache of recent characters indexed by their low bits. Text in one
+/// script tends to reuse a small set of characters.
 struct Seen {
     chars: [char; SEEN],
-    /// What [`folded_alone`] says, NUL for none.
+    /// The result of [`folded_alone`] or NUL for none.
     folded: [char; SEEN],
     joins: [bool; SEEN],
 }
@@ -170,7 +173,7 @@ const SEEN: usize = 128;
 
 impl Default for Seen {
     fn default() -> Self {
-        // (NUL is ASCII, which never comes here: no character matches it.)
+        // NUL makes a safe sentinel because ASCII bypasses the cache.
         Self {
             chars: ['\0'; SEEN],
             folded: ['\0'; SEEN],
@@ -245,7 +248,7 @@ mod tests {
         assert_eq!(found(composed, "CAFE\u{301}"), ["Caf\u{e9}"]);
         assert_eq!(found(decomposed, "caf\u{e9}"), ["Cafe\u{301}"]);
         assert_eq!(found(decomposed, "\u{c9} AU"), ["e\u{301} au"]);
-        // Accents count: "cafe" isn't "café".
+        // Accents matter. "cafe" and "café" differ.
         assert!(find(composed, "cafe ").is_empty());
         assert!(find(decomposed, "cafe ").is_empty());
         // Hangul written as letters finds the syllables.
@@ -269,7 +272,7 @@ mod tests {
         let text = "Maß, Cafe\u{301}, done";
         assert_eq!(found(text, "done"), ["done"]);
         assert_eq!(found(text, "café, d"), ["Cafe\u{301}, d"]);
-        // The capital sharp s, the Ångström sign and the ohm sign.
+        // The capital sharp s, the Ångström sign, and the ohm sign.
         let text = "\u{1e9e} \u{212b}ngstr\u{f6}m \u{2126}";
         assert_eq!(found(text, "\u{e5}ngstr\u{f6}m"), ["\u{212b}ngstr\u{f6}m"]);
         assert_eq!(found(text, "\u{3c9}"), ["\u{2126}"]);

@@ -1,5 +1,5 @@
-//! A call's long text unfolds in place, up to 2,500 lines, and its last
-//! line folds it again. A longer one opens in a window.
+//! Tests expanding call text in place up to 2,500 lines and collapsing it
+//! from the last line. Longer text opens in a separate window.
 
 use arko::remote::{Delivery, Feed, Kind, Source};
 use gpui_kit::component::WindowExt as _;
@@ -41,7 +41,7 @@ fn opened_ending(
     feed.user("Build it", Source::App, Delivery::Turn);
     feed.turn_started();
     let id = call(&feed, "main", "shell", &[("command", "cargo build".into())]);
-    // (The first line, its exit code, goes on the call's line.)
+    // The call line includes the exit code from the first line of output.
     let output: String = std::iter::once("exit code 0\n".to_string())
         .chain((1..=lines).map(|n| format!("line {n}\n")))
         .collect();
@@ -105,8 +105,8 @@ fn shown_lines(cx: &mut TestAppContext, view: &Entity<TranscriptView>, id: u64) 
     })
 }
 
-/// The call's row's top, and its height measured and estimated (as a row
-/// not drawn yet is, without its texts' plans).
+/// Returns the top of the call row, its measured height, and its estimated
+/// height. As for undrawn rows, the estimate uses no text layout plans.
 fn row(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -152,9 +152,10 @@ fn door_top(cx: &mut TestAppContext, window: AnyWindowHandle, id: u64) -> f32 {
     .unwrap()
 }
 
-/// The door under 100 lines unfolds the rest in place, above it, and keeps
-/// its place as the line that folds it to its first 40 again, which keeps
-/// its place too. The row is estimated at the height it draws either way.
+/// Checks that expanding a 100-line output reveals the remaining lines above
+/// the control. The control stays in place and collapses the text back to
+/// its first 40 lines without moving. The estimated height matches the drawn
+/// height in both states.
 #[gpui_kit::test]
 fn a_long_output_unfolds_in_place_and_its_last_line_folds_it(cx: &mut TestAppContext) {
     let (window, view, id) = opened(cx, 100);
@@ -181,8 +182,8 @@ fn a_long_output_unfolds_in_place_and_its_last_line_folds_it(cx: &mut TestAppCon
     assert_eq!(door_top(cx, window, id), door);
 }
 
-/// A follower's door keeps its place as it unfolds, and so does the end on
-/// the bottom edge: the rest comes in above, and nothing caps the view.
+/// Checks that the expand control stays in place while following. Additional
+/// lines appear above it and the end stays at the bottom edge without a cap.
 #[gpui_kit::test]
 fn a_followers_door_keeps_its_place_and_the_end(cx: &mut TestAppContext) {
     let (window, view, id) = opened_in(cx, 60, 1000.);
@@ -267,9 +268,9 @@ fn a_door_cut_at_the_top_keeps_its_place(cx: &mut TestAppContext) {
     assert_eq!(door_top(cx, window, id), f32::from(door.top()));
 }
 
-/// A code run's long code, unfolded, shows plain at once and takes its
-/// colours when they've been worked out off the window's thread, which
-/// moves nothing. Its first lines are coloured as they draw.
+/// Checks that a long script initially appears plain when expanded.
+/// Highlighting runs off the window thread and the colours appear without
+/// shifting the layout. The preview lines get their colours as they draw.
 #[gpui_kit::test]
 fn long_code_unfolds_plain_and_takes_its_colours_after(cx: &mut TestAppContext) {
     use arko_agents::AgentEvent;
@@ -428,8 +429,9 @@ fn an_output_over_2500_lines_opens_in_a_window(cx: &mut TestAppContext) {
     assert!(has_dialog);
 }
 
-/// An unfolded output of 200 lines, laid out in parts of 64 lines, copies
-/// as one text: all of it, and a stretch across the end of a part.
+/// Checks that a 200-line output laid out in 64-line chunks copies as one
+/// text. Covers copying the entire output and a selection across a chunk
+/// boundary.
 #[gpui_kit::test]
 fn an_unfolded_output_copies_across_its_parts(cx: &mut TestAppContext) {
     let (window, view, id) = opened_in(cx, 200, 6000.);

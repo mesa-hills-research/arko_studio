@@ -1,9 +1,8 @@
-//! The transcript's rows from the keyboard: Up and Down move a focused row
-//! (its hover actions show, and Tab reaches them), Enter opens or closes the
-//! row (a call's details, a thought, a Quiet row, a turn's count, a long
-//! code block, a worker's card), and Esc gives the keyboard back to the
-//! composer. Page
-//! Up, Page Down, Home and End scroll the list as they did.
+//! Up and Down move focus between transcript rows. The focused row shows its
+//! hover actions and Tab moves to them. Enter opens or closes call details,
+//! a thought, a Quiet row, a turn's call count, a long code block, or a
+//! worker card. Esc returns focus to the composer. Page Up, Page Down, Home,
+//! and End still scroll the list.
 
 use arko::remote::Kind;
 use gpui_kit::component::text::TextBlockContent;
@@ -29,11 +28,11 @@ actions!(
     ]
 );
 
-/// The longest a row's label says of its text, in characters.
+/// The maximum number of text characters in a row label.
 const LABEL_CHARS: usize = 120;
 
-/// The first line of `text` with words in it, at most [`LABEL_CHARS`]
-/// long.
+/// Returns the first nonblank line of `text` with up to [`LABEL_CHARS`]
+/// characters before any ellipsis.
 fn first_line(text: &str) -> String {
     let line = text
         .lines()
@@ -47,8 +46,8 @@ fn first_line(text: &str) -> String {
 }
 
 impl TranscriptView {
-    /// What assistive technology says of row `key`: whose it is or what,
-    /// and the start of its text.
+    /// Returns the accessible label for row `key`. It includes the author or
+    /// row type and the start of the text.
     pub(super) fn row_label(&self, key: RowKey) -> SharedString {
         if let RowKey::Working(id) = key {
             return self
@@ -133,11 +132,10 @@ impl TranscriptView {
         label.into()
     }
 
-    /// Whether assistive technology hears row `key` appear, as it hears
-    /// what comes into a log. "Working…" is said once for a turn, when it
-    /// follows what started it (the user's message or answer, or nothing
-    /// yet), and not again each time the agent waits on the model after
-    /// its own output, which would repeat after every call's result.
+    /// Returns whether assistive technology should announce row `key` as a
+    /// new log entry. It announces "Working…" once at the start of a turn
+    /// after the user's message or answer or before any output. Announcing
+    /// later waits for the model would repeat it after every call result.
     pub(super) fn row_announced(&self, key: RowKey) -> bool {
         let RowKey::Working(after) = key else {
             return true;
@@ -151,7 +149,7 @@ impl TranscriptView {
             })
     }
 
-    /// Whether row `key` is open, for a row that opens and closes.
+    /// Returns whether an expandable row is open.
     pub(super) fn row_expanded(&self, row: super::model::Row) -> Option<bool> {
         let expanded = |id: u64| self.ui.get(&id).and_then(|ui| ui.expanded);
         let inner = row.rail != super::model::Rail::No;
@@ -174,20 +172,19 @@ impl TranscriptView {
         }
     }
 
-    /// The row the keyboard is on, by its index.
+    /// Returns the index of the row with keyboard focus.
     pub(super) fn cursor_index(&self) -> Option<usize> {
         let cursor = self.cursor?;
         self.rows.iter().position(|row| row.key == cursor)
     }
 
-    /// Whether the keyboard is on row `key`, the transcript having the
-    /// focus.
+    /// Returns whether the transcript has focus and the cursor is on row
+    /// `key`.
     pub(super) fn is_cursor(&self, key: RowKey, window: &Window, cx: &App) -> bool {
         self.cursor == Some(key) && self.focus_handle.contains_focused(window, cx)
     }
 
-    /// Puts the keyboard on row `ix`, scrolling it into view: its hover
-    /// actions show.
+    /// Focuses row `ix` and scrolls it into view to show its hover actions.
     fn move_to(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(ix) else {
             return;
@@ -204,8 +201,9 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// The keyboard comes to the transcript: on the row it was on, else the
-    /// last row on screen.
+    /// Restores focus to the previous row if it's fully visible. Otherwise
+    /// focuses the last row on screen or the last row in the list if none
+    /// are visible.
     pub fn focus_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ix = self
             .cursor_index()
@@ -218,8 +216,8 @@ impl TranscriptView {
         }
     }
 
-    /// Up: the row above the focused one, or, when that one is off screen,
-    /// the last row on screen.
+    /// Moves focus up one row on Up. If the focused row is off screen,
+    /// selects the last visible row.
     fn select_previous(&mut self, _: &SelectPrevious, window: &mut Window, cx: &mut Context<Self>) {
         let ix = match self.cursor_index() {
             Some(ix) if self.list.on_screen().contains(&ix) => ix.saturating_sub(1),
@@ -231,8 +229,8 @@ impl TranscriptView {
         self.move_to(ix, window, cx);
     }
 
-    /// Down: the row below the focused one, or, when that one is off
-    /// screen, the first row on screen.
+    /// Moves focus down one row on Down. If the focused row is off screen,
+    /// selects the first visible row.
     fn select_next(&mut self, _: &SelectNext, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.rows.len().saturating_sub(1);
         let ix = match self.cursor_index() {
@@ -242,8 +240,8 @@ impl TranscriptView {
         self.move_to(ix, window, cx);
     }
 
-    /// Enter: opens or closes what the focused row opens. (A toggle or an
-    /// action with the focus takes Enter itself, as a click.)
+    /// Opens or closes the focused row on Enter. A focused toggle or action
+    /// handles Enter itself as a click.
     fn toggle_row(&mut self, _: &ToggleRow, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.cursor.filter(|_| self.focus_handle.is_focused(window)) else {
             cx.propagate();
@@ -311,8 +309,8 @@ impl TranscriptView {
         }
     }
 
-    /// Esc: the keyboard goes back to the composer (in a worker's view, to
-    /// the list of workers).
+    /// Returns focus to the composer on Esc or to the worker list from a
+    /// worker view.
     fn leave(&mut self, _: &Leave, _: &mut Window, cx: &mut Context<Self>) {
         // The actions the keyboard showed go, unless the pointer is there.
         if self.hovered_row.is_none() && self.hovered.take().is_some() {
@@ -325,7 +323,7 @@ impl TranscriptView {
         cx.emit(TranscriptEvent::Leave);
     }
 
-    /// Listens to the rows' keys.
+    /// Listens for keystrokes on transcript rows.
     pub(super) fn on_row_keys<E: InteractiveElement>(this: E, cx: &mut Context<Self>) -> E {
         this.on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::select_next))

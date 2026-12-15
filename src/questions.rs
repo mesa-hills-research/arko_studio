@@ -1,13 +1,12 @@
-//! The agent's questions to the user: the answer panel above the message
-//! box, the words of the chips that stand for it, and what became of each
-//! question as the transcript's record says it.
+//! The answer panel above the message box shows the agent's open
+//! questions. Chips represent the panel and the transcript records the
+//! outcome of each question.
 //!
-//! The agent asks without stopping its work (unless it waits for the
-//! answer), and the questions stay open until the user answers or
-//! dismisses them, or the agent settles them. While a question is open only
-//! the panel shows it. The panel sends what is filled in as one answer
-//! ([`arko::Input::AnswerQuestions`]); the session view decides when it
-//! shows (see `SessionView::sync_questions`).
+//! The agent keeps working unless it waits for an answer. Questions stay
+//! open until the user answers or dismisses them or the agent resolves
+//! them. Only the panel shows open questions. It submits the completed
+//! fields together ([`arko::Input::AnswerQuestions`]). The session view
+//! decides when to show the panel (see `SessionView::sync_questions`).
 
 use std::collections::HashMap;
 
@@ -25,13 +24,13 @@ use gpui_kit::*;
 /// The key context of the answer panel.
 pub const PANEL_CONTEXT: &str = "AnswerPanel";
 
-/// The tallest the panel grows, as a share of the window's height, before
-/// its questions scroll.
+/// The maximum panel height as a fraction of the window height. Beyond
+/// this the questions scroll.
 const MAX_HEIGHT: f32 = 0.6;
 
-/// The least the panel gives way to in a short window, in rem: its heading,
-/// the start of its first question and its buttons. A panel with one
-/// question is taller.
+/// The minimum panel height in rem for short windows. It leaves room for
+/// the heading, the start of the first question, and the buttons. A panel
+/// with one question needs more height.
 const LEAST: f32 = 9.;
 
 gpui_kit::actions!(
@@ -45,8 +44,8 @@ gpui_kit::actions!(
     ]
 );
 
-/// "Arko asks 2 questions": the panel's title, and the chip that stands for
-/// questions that came while the user typed.
+/// Returns the panel title ("Arko asks 2 questions"). The chip for
+/// questions received while the user was typing uses the same text.
 pub fn asks_text(questions: &[AgentQuestion]) -> String {
     match questions.len() {
         1 => "Arko asks a question".to_string(),
@@ -54,13 +53,14 @@ pub fn asks_text(questions: &[AgentQuestion]) -> String {
     }
 }
 
-/// "2 open questions": the quiet chip of questions not attached.
+/// Labels the muted chip for questions not attached to the message box
+/// ("2 open questions").
 pub fn open_text(count: usize) -> String {
     crate::figures::plural(count, "open question", "open questions")
 }
 
-/// "Replying to 2 questions": the chip of the questions attached to the
-/// message box.
+/// Labels the chip for questions attached to the message box ("Replying
+/// to 2 questions").
 pub fn replying_text(count: usize) -> String {
     match count {
         1 => "Replying to a question".to_string(),
@@ -68,9 +68,9 @@ pub fn replying_text(count: usize) -> String {
     }
 }
 
-/// What became of a question, as the record under its card's line says
-/// it: the user's answer, or a few words. `None` while it is open, when
-/// only the answer panel shows it.
+/// Returns the user's answer or a short description of the outcome for
+/// the question record. Returns `None` while the question is open and
+/// appears only in the answer panel.
 pub fn outcome(state: &QuestionState) -> Option<String> {
     Some(match state {
         QuestionState::Open => return None,
@@ -84,8 +84,8 @@ pub fn outcome(state: &QuestionState) -> Option<String> {
     })
 }
 
-/// The user's answer to a question given in the answer panel, which the
-/// transcript shows as the user's words, under the question's card.
+/// Returns the user's answer from the panel. The transcript shows it as a
+/// user message under the question card.
 pub fn answer(state: &QuestionState) -> Option<&str> {
     match state {
         QuestionState::Answered { answer } => Some(answer.trim()),
@@ -93,20 +93,20 @@ pub fn answer(state: &QuestionState) -> Option<&str> {
     }
 }
 
-/// What the record under a card says became of a settled question, under
-/// its words: its outcome, unless it is the user's answer, which the bubble
-/// under the card shows. `None` while it is open.
+/// Returns the outcome to show below a resolved question. Returns `None`
+/// for open questions and for answers shown in the user's bubble below
+/// the card.
 pub fn record_outcome(state: &QuestionState) -> Option<String> {
     answer(state).is_none().then(|| outcome(state)).flatten()
 }
 
-/// A question's words without its number.
+/// Returns the question text without its number.
 pub fn text(question: &AgentQuestion) -> String {
     question.question.trim().to_string()
 }
 
-/// What a screen reader hears of a question card: its line ("Arko asked 2
-/// questions"), then each settled question with what became of it.
+/// Builds a screen reader label for the question card. The heading ("Arko
+/// asked 2 questions") precedes each resolved question and its outcome.
 pub fn card_label(line: &str, questions: &[AgentQuestion]) -> String {
     let mut label = line.to_string();
     for question in questions {
@@ -124,9 +124,9 @@ fn first_line(text: &str) -> &str {
     text.trim().lines().next().unwrap_or_default()
 }
 
-/// The id of a part of the question `id` in the panel. It follows the
-/// question, not its place, so the keyboard stays on its question when one
-/// before it is answered elsewhere.
+/// Returns an element ID for part of question `id`. It follows the
+/// question rather than the row so focus stays put when someone answers
+/// an earlier question elsewhere.
 pub(crate) fn part(name: &str, id: &str, n: usize) -> ElementId {
     (SharedString::from(format!("{name}-{id}")), n).into()
 }
@@ -137,34 +137,33 @@ struct Draft {
     you_decide: bool,
     /// "Other", or the answer of a question without choices.
     other: Entity<InputState>,
-    /// The row of its chips, which holds the keyboard when one of them has
-    /// it.
+    /// The row that holds focus for all the choice chips.
     chips: FocusHandle,
     _other: Subscription,
 }
 
-/// What the panel asks of the session view.
+/// An action the panel asks the session view to perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnswerPanelEvent {
     /// Send what is filled in ([`AnswerPanel::answers`]).
     Send,
     /// Close it and attach the open questions to the message box.
     AnswerInChat,
-    /// Close it, the questions left as they are.
+    /// Close the panel without changing the questions.
     Close,
 }
 
 impl EventEmitter<AnswerPanelEvent> for AnswerPanel {}
 
-/// The answer panel: each open question with its choices as chips, an
-/// "Other" field and "You decide", and Send.
+/// The panel lists open questions and has a Send button. Each question
+/// has choice chips, an "Other" field, and "You decide".
 pub struct AnswerPanel {
     questions: Vec<AgentQuestion>,
     drafts: HashMap<String, Draft>,
-    /// The questions' list, which scrolls to a card's questions.
+    /// A handle for scrolling the list to a card's questions.
     scroll: ScrollHandle,
-    /// Where the keyboard goes when a click beside a field takes it out of
-    /// the field, so that the panel's keys still work.
+    /// The panel takes focus when the user clicks beside a field. This
+    /// keeps the panel's shortcuts active.
     focus: FocusHandle,
 }
 
@@ -177,7 +176,7 @@ impl AnswerPanel {
             focus: cx.focus_handle(),
         }
     }
-    /// Shows `questions`, keeping what was filled in for those it showed.
+    /// Shows `questions` and preserves answers already entered for them.
     pub fn set_questions(
         &mut self,
         questions: Vec<AgentQuestion>,
@@ -223,13 +222,13 @@ impl AnswerPanel {
         cx.notify();
     }
 
-    /// The questions it shows.
+    /// Returns the questions shown in the panel.
     pub fn questions(&self) -> &[AgentQuestion] {
         &self.questions
     }
 
-    /// What is filled in. Every question the panel shows is named, those
-    /// left unanswered with an empty answer.
+    /// Returns an entry for every question in the panel. Unanswered
+    /// questions have empty answers.
     pub fn answers(&self, cx: &App) -> Answers {
         let answers = self
             .questions
@@ -257,21 +256,21 @@ impl AnswerPanel {
         Answers { answers }
     }
 
-    /// Asks the session view to send what is filled in, if anything is.
+    /// Asks the session view to send any answers the user has entered.
     fn send(&mut self, cx: &mut Context<Self>) {
         if !self.answers(cx).is_empty() {
             cx.emit(AnswerPanelEvent::Send);
         }
     }
 
-    /// What was sent is cleared: the drafts of the questions answered.
+    /// Clears drafts for questions answered in the submission.
     pub fn sent(&mut self, answered: &[String], cx: &mut Context<Self>) {
         self.drafts.retain(|id, _| !answered.contains(id));
         cx.notify();
     }
 
-    /// Fills in again what `answers` gave, which Arko refused, for the
-    /// questions it shows that have nothing filled in.
+    /// Restores `answers` rejected by Arko for questions still visible
+    /// with empty fields.
     pub fn refill(&mut self, answers: &Answers, window: &mut Window, cx: &mut Context<Self>) {
         for given in &answers.answers {
             let Some(draft) = self.drafts.get_mut(&given.id) else {
@@ -294,7 +293,7 @@ impl AnswerPanel {
         cx.notify();
     }
 
-    /// Gives the keyboard to the first question's field.
+    /// Focuses the first question's field.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(draft) = self
             .questions
@@ -305,8 +304,8 @@ impl AnswerPanel {
         }
     }
 
-    /// Scrolls to the first open question of the card `item` and gives it
-    /// the keyboard, or to the first question when the card has none open.
+    /// Scrolls to and focuses the first open question on card `item`.
+    /// Falls back to the first question if the card has none open.
     pub fn focus_card(&self, item: u64, window: &mut Window, cx: &mut App) {
         let Some(index) = self
             .questions
@@ -337,21 +336,21 @@ impl AnswerPanel {
         });
     }
 
-    /// Whether the keyboard is in the panel.
+    /// Returns whether the panel contains keyboard focus.
     pub fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx) || self.focused_question(window, cx).is_some()
     }
 
-    /// A click on a choice takes the keyboard out of the field it is in,
-    /// as a click on the panel's empty space does. A key that pressed it
-    /// leaves the keyboard on it.
+    /// Moves focus out of the text field when the user clicks a choice or
+    /// blank space in the panel. Activating a choice from the keyboard
+    /// leaves focus on it.
     fn leave_field(&self, click: &ClickEvent, window: &mut Window, cx: &mut App) {
         if !click.is_keyboard() && self.typed_in(window, cx).is_some() {
             window.focus(&self.focus, cx);
         }
     }
 
-    /// The question whose field has the keyboard, by its id.
+    /// Returns the question ID for the focused text field.
     fn typed_in(&self, window: &Window, cx: &App) -> Option<String> {
         use gpui_kit::Focusable as _;
         self.drafts
@@ -366,8 +365,8 @@ impl AnswerPanel {
             .map(|(id, _)| id.clone())
     }
 
-    /// The question that has the keyboard, in its field or on one of its
-    /// chips, by its id.
+    /// Returns the ID of the question with focus in its field or on one
+    /// of its chips.
     pub fn focused_question(&self, window: &Window, cx: &App) -> Option<String> {
         self.typed_in(window, cx).or_else(|| {
             self.drafts
@@ -377,8 +376,9 @@ impl AnswerPanel {
         })
     }
 
-    /// Picks `choice` of the question `id`, or lets go of it: one choice,
-    /// or several where the question allows.
+    /// Selects or clears `choice` for question `id`. Selecting a choice
+    /// replaces the previous selection unless the question allows several
+    /// answers.
     fn toggle_choice(&mut self, id: &str, choice: &str, cx: &mut Context<Self>) {
         let multiple = self
             .questions
@@ -419,9 +419,9 @@ impl AnswerPanel {
         let draft = self.drafts.get(&question.id)?;
         let theme = cx.theme();
         let id: SharedString = question.id.clone().into();
-        // A chosen chip is outlined in the text's color, which stands out
-        // from the other chips' outlines in every theme, as the kit's own
-        // fill for a chosen outline button is faint in some.
+        // The kit's fill for selected outline buttons can be faint. Use
+        // the text color for the selected chip's outline so it stands out
+        // in every theme.
         let chosen_outline = theme.foreground;
         let chips = question.choices.iter().enumerate().map(|(n, choice)| {
             let chosen = draft.choices.contains(choice);
@@ -537,9 +537,8 @@ impl AnswerPanel {
                         // Its chips are inside it for the keyboard, so the
                         // panel knows whose chip has it.
                         .track_focus(&draft.chips)
-                        // A click between the chips takes the keyboard to
-                        // the panel, as one on its empty space does. A chip
-                        // leaves it where it is.
+                        // Clicking between chips focuses the panel just like clicking
+                        // blank space. Clicking a chip leaves focus alone.
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
@@ -594,9 +593,9 @@ impl Render for AnswerPanel {
             .on_action(
                 cx.listener(|_, _: &input::Escape, _, cx| cx.emit(AnswerPanelEvent::AnswerInChat)),
             )
-            // The session view sets how tall it grows, at most this. It
-            // scrolls its questions, down to its heading, the start of its
-            // first question and its buttons.
+            // The session view sets the height up to this limit. Questions
+            // scroll when the panel shrinks to its heading, the start of its
+            // first question, and its buttons.
             .flex_shrink(1.)
             .min_h(rems(LEAST))
             .max_h(tallest)
@@ -676,9 +675,9 @@ impl Render for AnswerPanel {
     }
 }
 
-/// Whether the question `index` of the panel's `questions` starts below a
-/// line: another ask's questions do, and one whose card isn't there yet
-/// (item 0) stands on its own.
+/// Returns whether to draw a separator before `questions[index]`. A new
+/// group starts when the question belongs to a different request. Each
+/// question without a card yet (item 0) forms a group of its own.
 fn starts_ask(questions: &[AgentQuestion], index: usize) -> bool {
     let (Some(before), Some(question)) = (
         index
@@ -691,20 +690,20 @@ fn starts_ask(questions: &[AgentQuestion], index: usize) -> bool {
     before.item != question.item || question.item == 0
 }
 
-/// A question as the status gives it (tests).
+/// Builds a question in the format used by the session status for tests.
 #[cfg(test)]
 pub(crate) fn question(id: &str, text: &str) -> AgentQuestion {
     asked(serde_json::json!({ "id": id, "question": text, "state": "open" }))
 }
 
-/// A question from its JSON, as arko's API gives it (tests).
+/// Parses a question from Arko's API JSON for tests.
 #[cfg(test)]
 pub(crate) fn asked(json: serde_json::Value) -> AgentQuestion {
     serde_json::from_value(json).unwrap()
 }
 
-/// The main agent asks `questions` (ids and texts) on `feed`, waiting for
-/// the answers when `waits` (tests). Returns the card's item.
+/// Posts `questions` (IDs and text) to `feed` as the main agent for
+/// tests. Waits for answers if `waits` is true. Returns the card item.
 #[cfg(test)]
 pub(crate) fn ask(feed: &arko::remote::Feed, questions: &[(&str, &str)], waits: bool) -> u64 {
     let asked: Vec<arko::questions::AskedQuestion> = questions
@@ -720,8 +719,9 @@ pub(crate) fn ask(feed: &arko::remote::Feed, questions: &[(&str, &str)], waits: 
     feed.ask_questions(&asked, waits)
 }
 
-/// The user answers the question `id`, which the agent waits for, with
-/// `text` typed in the message box, as the feed shows it (tests).
+/// Simulates the user's reply to question `id` on the feed for tests. The
+/// agent is waiting for the answer and the user types `text` in the
+/// message box.
 #[cfg(test)]
 pub(crate) fn answer_in_message(feed: &arko::remote::Feed, id: &str, text: &str) {
     feed.set_question_state(id, QuestionState::AnsweredInMessage);
@@ -809,9 +809,9 @@ mod tests {
         assert!(!starts_ask(&questions[2..], 0));
     }
 
-    /// A screen reader hears a card's line, then each settled question
-    /// with its number in its ask and what became of it. The open ones are
-    /// the panel's, and the agent's ids are never heard.
+    /// Announce the card and each resolved question with its number
+    /// within the request and its outcome. Leave open questions to the
+    /// panel. Omit internal IDs from screen reader labels.
     #[test]
     fn a_card_is_read_with_each_settled_question() {
         let questions = [

@@ -1,8 +1,8 @@
-//! The approval tray in the window: one request or several, the boxes and
-//! the counting Approve button, Reject all, a row's details and its option,
-//! the message box's words going with the answer, the shortcuts while the
-//! message box has the keyboard, and the tray's own keys. A session that
-//! hasn't opened keeps what is sent in its queue.
+//! Tests the approval tray with one or more requests. Covers checkboxes, the
+//! count on Approve, Reject all, row details and options, and sending the
+//! message box text with an answer. Tests shortcuts with focus in the
+//! message box and keyboard controls in the tray. The session queues input
+//! until it opens.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -29,7 +29,7 @@ struct Window {
     session: Entity<LiveSession>,
 }
 
-/// A window showing a session that hasn't opened.
+/// Opens a window on a session that hasn't finished opening.
 fn start(cx: &mut TestAppContext) -> Window {
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
@@ -49,7 +49,7 @@ fn start(cx: &mut TestAppContext) -> Window {
     }
 }
 
-/// Arko asks to save the worker profile `name`, as request `id`.
+/// Builds request `id` to save the worker profile `name`.
 pub(crate) fn profile(id: &str, name: &str) -> ApprovalRequest {
     request(serde_json::json!({
         "id": id, "batch": 1,
@@ -62,7 +62,7 @@ pub(crate) fn profile(id: &str, name: &str) -> ApprovalRequest {
     }))
 }
 
-/// Arko asks to add the MCP server github.
+/// Builds a request to add the `github` MCP server.
 fn server(id: &str) -> ApprovalRequest {
     request(serde_json::json!({
         "id": id, "batch": 1,
@@ -75,7 +75,7 @@ fn server(id: &str) -> ApprovalRequest {
     }))
 }
 
-/// Arko asks to start a worker on Opus 5.5, billed per token.
+/// Builds a request to start a worker on Opus 5.5 with per-token billing.
 fn billing(id: &str) -> ApprovalRequest {
     request(serde_json::json!({
         "id": id, "batch": 1,
@@ -86,7 +86,7 @@ fn billing(id: &str) -> ApprovalRequest {
     }))
 }
 
-/// Arko asks to save the skill release-notes, with a script.
+/// Builds a request to save the `release-notes` skill and a script.
 fn skill(id: &str) -> ApprovalRequest {
     request(serde_json::json!({
         "id": id, "batch": 1,
@@ -103,8 +103,8 @@ fn skill(id: &str) -> ApprovalRequest {
     }))
 }
 
-/// Arko asks to update the skill release-notes an agent saved, whose
-/// SKILL.md and script change and which gains a checklist.
+/// Builds a request to update the `release-notes` skill saved by an agent.
+/// The update changes `SKILL.md` and the script and adds a checklist.
 fn update(id: &str) -> ApprovalRequest {
     let file = |path: &str, text: &str| SkillFile {
         path: path.into(),
@@ -140,7 +140,8 @@ fn update(id: &str) -> ApprovalRequest {
     }
 }
 
-/// [`update`] with 60 changed lines, more than their box shows at once.
+/// Builds an [`update`] with 60 changed lines so they won't all fit in the
+/// box at once.
 fn long_update(id: &str) -> ApprovalRequest {
     let mut long = update(id);
     if let Approval::Skill(skill) = &mut long.approval {
@@ -150,8 +151,8 @@ fn long_update(id: &str) -> ApprovalRequest {
     long
 }
 
-/// The answer naming each of `choices` (an id and whether it is approved),
-/// with `words`.
+/// Builds an answer from `choices` and `words`. Each choice pairs a request
+/// ID with its approval decision.
 pub(crate) fn answers(choices: &[(&str, bool)], words: Option<&str>) -> arko::Input {
     arko::Input::AnswerApprovals(ApprovalAnswers {
         choices: choices
@@ -167,14 +168,14 @@ pub(crate) fn answers(choices: &[(&str, bool)], words: Option<&str>) -> arko::In
 }
 
 impl Window {
-    /// The engine's status lists `requests` in the tray, and they show long
-    /// enough to read.
+    /// Adds `requests` to the engine status and shows the tray long enough
+    /// to read them.
     fn request(&self, cx: &mut TestAppContext, requests: Vec<ApprovalRequest>) {
         self.request_unread(cx, requests);
         self.read(cx);
     }
 
-    /// The engine's status lists `requests` in the tray, which draws them.
+    /// Adds `requests` to the engine status and draws the tray.
     fn request_unread(&self, cx: &mut TestAppContext, requests: Vec<ApprovalRequest>) {
         let reading = Reading {
             approvals: requests,
@@ -188,7 +189,7 @@ impl Window {
             .unwrap();
     }
 
-    /// The tray's rows stay in sight for as long as reading takes.
+    /// Keeps the rows visible long enough to count as read.
     fn read(&self, cx: &mut TestAppContext) {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(
@@ -215,7 +216,7 @@ impl Window {
         .unwrap()
     }
 
-    /// Whether the row of request `id` is checked, as a screen reader hears.
+    /// Returns whether a screen reader reports request `id` as checked.
     fn checked(&self, cx: &mut TestAppContext, id: &str) -> Option<bool> {
         let id = part("approval-row", id);
         cx.update_window(self.window, |_, window, cx| {
@@ -238,7 +239,7 @@ impl Window {
         act(cx, self.window, |window, cx| window.input(text, cx));
     }
 
-    /// What the session sent (it keeps it until it opens).
+    /// Returns input queued until the session opens.
     fn sent(&self, cx: &mut TestAppContext) -> Vec<arko::Input> {
         cx.read(|cx| self.session.read(cx).queued().to_vec())
     }
@@ -275,7 +276,7 @@ impl Window {
         .unwrap()
     }
 
-    /// Whether Include message is on, `None` while it doesn't show.
+    /// Returns whether Include message is on or `None` if it's hidden.
     fn include_message(&self, cx: &mut TestAppContext) -> Option<bool> {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
@@ -295,8 +296,8 @@ impl Window {
     }
 }
 
-/// One request is one row with Reject and Approve, and no box. Approve
-/// answers it, and the tray goes.
+/// A single request has one row with Reject and Approve but no checkbox.
+/// Approve answers the request and closes the tray.
 #[gpui_kit::test]
 fn one_request_is_one_row_with_reject_and_approve(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -318,7 +319,6 @@ fn one_request_is_one_row_with_reject_and_approve(cx: &mut TestAppContext) {
         app.label(cx, "approval-approve").as_deref(),
         Some("Approve")
     );
-    // The shortcut shows on each button.
     let keys = if cfg!(target_os = "macos") {
         ["kbd:cmd-shift-a", "kbd:cmd-shift-r"]
     } else {
@@ -330,13 +330,13 @@ fn one_request_is_one_row_with_reject_and_approve(cx: &mut TestAppContext) {
     }
     app.click(cx, "approval-approve");
     assert_eq!(app.sent(cx), [answers(&[("a1", true)], None)]);
-    // Answered here, it leaves before the status says so.
+    // The row disappears on answer, before the next status update.
     assert!(!app.shows(cx, "approval-tray"));
 }
 
-/// Several requests share one tray, a box each, all checked at first. The
-/// Approve button counts what is checked and rejects the others in the
-/// same click.
+/// Multiple requests share a tray. Each has a checkbox that starts checked.
+/// Approve counts the checked requests and rejects the rest in the same
+/// click.
 #[gpui_kit::test]
 fn approve_counts_the_checked_and_rejects_the_others(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -404,8 +404,8 @@ fn approve_with_none_checked_rejects_all(cx: &mut TestAppContext) {
     );
 }
 
-/// A request that comes while the tray is open joins it, checked, and what
-/// was set for the others stays.
+/// New requests appear checked in the open tray without changing existing
+/// selections.
 #[gpui_kit::test]
 fn new_requests_join_the_open_tray(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -422,7 +422,8 @@ fn new_requests_join_the_open_tray(cx: &mut TestAppContext) {
         app.label(cx, "approval-approve").as_deref(),
         Some("Approve 2, reject 1")
     );
-    // One answered elsewhere leaves, and the box of the one left stays.
+    // Answering a request elsewhere removes it but preserves the remaining
+    // selection.
     app.request(cx, vec![profile("a1", "3d-judge"), billing("a3")]);
     assert_eq!(
         app.label(cx, "approval-approve").as_deref(),
@@ -433,8 +434,7 @@ fn new_requests_join_the_open_tray(cx: &mut TestAppContext) {
     assert!(app.sent(cx).is_empty());
 }
 
-/// What the message box holds goes to the agent with the answer, and the
-/// box empties.
+/// Sending an answer includes the message box text and clears the box.
 #[gpui_kit::test]
 fn the_message_box_words_go_with_the_answer(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -448,8 +448,8 @@ fn the_message_box_words_go_with_the_answer(cx: &mut TestAppContext) {
     assert_eq!(app.composer_text(cx), "");
 }
 
-/// Approve and Reject answer only the requests shown for half a second,
-/// and their labels count those. A request that comes later keeps waiting.
+/// Approve and Reject answer only requests visible for half a second. The
+/// button labels count those requests. Later requests stay pending.
 #[gpui_kit::test]
 fn answers_take_only_the_requests_shown_long_enough_to_read(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -480,10 +480,10 @@ fn answers_take_only_the_requests_shown_long_enough_to_read(cx: &mut TestAppCont
     assert_eq!(app.sent(cx), [answers(&[("a1", true)], None)]);
 }
 
-/// Include message shows while the message box has text. It starts off
-/// for a draft that was there when the newest request came, so the draft
-/// stays, and on for words written after the box was emptied. A click or M
-/// in the tray turns it over.
+/// Include message appears when the message box contains text. It starts off
+/// for a draft that predates the newest request, so the draft stays in the
+/// box. After the user clears the box, it starts on for new text. A click or
+/// M in the tray toggles it.
 #[gpui_kit::test]
 fn include_message_starts_off_for_a_draft_older_than_the_request(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -502,7 +502,8 @@ fn include_message_starts_off_for_a_draft_older_than_the_request(cx: &mut TestAp
     app.click(cx, "approval-message");
     assert_eq!(app.include_message(cx), Some(false));
     assert_eq!(app.composer_text(cx), "Earlier draft");
-    // Emptied, the box starts a message for the answer.
+    // Clearing the draft lets the user start a message to include with the
+    // answer.
     let view = cx.read(|cx| app.workspace.read(cx).session_view().clone());
     act(cx, app.window, |window, cx| {
         let composer = view.read(cx).composer().clone();
@@ -522,8 +523,8 @@ fn include_message_starts_off_for_a_draft_older_than_the_request(cx: &mut TestAp
     assert_eq!(app.composer_text(cx), "");
 }
 
-/// A draft older than the request, sent as an ordinary message and
-/// refused, comes back with Include message still off.
+/// If Arko refuses an ordinary message that predates the request, the draft
+/// returns with Include message still off.
 #[gpui_kit::test]
 fn a_refused_message_keeps_include_message_as_it_was(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -537,10 +538,10 @@ fn a_refused_message_keeps_include_message_as_it_was(cx: &mut TestAppContext) {
     assert_eq!(app.include_message(cx), Some(false));
 }
 
-/// An answer to the requests ready takes the words, and a request still
-/// waits. A new draft written meanwhile, with Include message turned off,
-/// keeps that choice when the answer is refused and its words come back
-/// after the draft.
+/// An answer includes the draft for the requests ready to answer while
+/// another request waits. If the user starts a new draft and turns Include
+/// message off, a refusal appends the original text without changing that
+/// choice.
 #[gpui_kit::test]
 fn a_refused_answer_leaves_a_newer_drafts_choice(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -560,9 +561,9 @@ fn a_refused_answer_leaves_a_newer_drafts_choice(cx: &mut TestAppContext) {
     assert_eq!(app.include_message(cx), Some(false));
 }
 
-/// Include message follows its session's own requests, also while the
-/// window shows another session. A request that comes and goes meanwhile
-/// starts the draft's choice over, as one that came in sight would.
+/// Include message tracks the session's requests even while the window shows
+/// another session. A request that arrives and disappears in the meantime
+/// resets the draft's setting just as a visible request would.
 #[gpui_kit::test]
 fn include_message_follows_requests_while_another_session_shows(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -587,10 +588,10 @@ fn include_message_follows_requests_while_another_session_shows(cx: &mut TestApp
     assert_eq!(app.include_message(cx), Some(false));
 }
 
-/// A draft kept through a switch between Chat and Agent predates the
-/// requests of the session's new engine. Include message shows, off, and an
-/// answer leaves the draft in the box. `hidden` has the window show another
-/// session meanwhile.
+/// Checks that a draft survives a switch between Chat and Agent. It predates
+/// the new engine's requests, so Include message appears off and the draft
+/// stays in the box after an answer. With `hidden`, the window shows another
+/// session during the switch.
 fn a_draft_kept_through_a_reopen_stays_out_of_the_next_answer(
     cx: &mut TestAppContext,
     hidden: bool,
@@ -632,9 +633,9 @@ fn a_draft_kept_through_a_hidden_reopen_stays_out_of_its_answer(cx: &mut TestApp
     a_draft_kept_through_a_reopen_stays_out_of_the_next_answer(cx, true);
 }
 
-/// Arko numbers each engine's requests from a1, so after a switch between
-/// Chat and Agent the new engine's a1 is another request. It needs its own
-/// half second in sight, and starts checked, whatever the old a1 had.
+/// Each engine starts numbering requests at `a1`. After a switch between
+/// Chat and Agent, the new `a1` starts checked regardless of the old
+/// selection. It needs its own half second on screen.
 #[gpui_kit::test]
 fn a_new_engines_request_starts_over_whatever_its_id(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -656,9 +657,9 @@ fn a_new_engines_request_starts_over_whatever_its_id(cx: &mut TestAppContext) {
     assert_eq!(app.checked(cx, "a1"), Some(true));
 }
 
-/// A long update's changed lines are read from the keyboard. Tab reaches
-/// their box, ↓ and Page Down scroll it, End shows its last line and Home
-/// its first, and Esc closes the details with the tray keeping the keyboard.
+/// Tab focuses the box of changed lines in a long update. ↓ and Page Down
+/// scroll it. End shows the last line and Home shows the first. Esc closes
+/// the details but leaves focus in the tray.
 #[gpui_kit::test]
 fn a_long_diff_scrolls_to_its_end_by_keyboard(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -700,20 +701,20 @@ fn a_long_diff_scrolls_to_its_end_by_keyboard(cx: &mut TestAppContext) {
     );
     app.press(cx, "end");
     let (shown, end) = place(cx);
-    // Its last line shows at the foot of the box, inside the focus ring.
+    // The last line should fit just inside the bottom of the focus ring.
     let below = shown.bottom() - end.bottom();
     assert!(below >= px(0.) && below < px(2.), "{below:?}");
     app.press(cx, "home");
     assert_eq!(top(cx), start.top());
-    // ↑ and ↓ scrolled the box and stayed on the row.
+    // Up and Down scroll the box without moving to a different row.
     assert!(app.shows(cx, part("approval-details", "a1")));
     app.press(cx, "escape");
     assert!(!app.shows(cx, part("approval-details", "a1")));
     assert!(app.tray_focused(cx));
 }
 
-/// The wheel over a box of text scrolls the box alone, and over the rest
-/// of the details it scrolls the tray's rows.
+/// The wheel scrolls only the text box under the pointer. Over the rest of
+/// the details it scrolls the tray rows.
 #[gpui_kit::test]
 fn the_wheel_over_a_box_scrolls_the_box_alone(cx: &mut TestAppContext) {
     use gpui_kit::{InputEvent as _, ScrollDelta, ScrollWheelEvent, point};
@@ -761,9 +762,8 @@ fn the_wheel_over_a_box_scrolls_the_box_alone(cx: &mut TestAppContext) {
     assert_eq!(rows_question - box_question, rows_lines - box_lines);
 }
 
-/// Words Arko refuses as too long to reach the agent come back to the
-/// message box, the requests come back to the tray, and the window says
-/// why.
+/// If the message is too long to reach the agent, Arko refuses the answer.
+/// Studio explains why and restores the text and requests.
 #[gpui_kit::test]
 fn words_arko_refuses_as_too_long_come_back_to_the_message_box(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -790,7 +790,7 @@ fn words_arko_refuses_as_too_long_come_back_to_the_message_box(cx: &mut TestAppC
 }
 
 impl Window {
-    /// Arko refuses what the session was sent.
+    /// Simulates Arko refusing the queued input.
     fn refuse(&self, cx: &mut TestAppContext) {
         self.session.update(cx, |session, _| {
             session.answer_sends(|_| {
@@ -801,9 +801,9 @@ impl Window {
     }
 }
 
-/// Answers Arko refuses come back to the tray as the user set them: a
-/// request they left unchecked stays so, and an option they turned on
-/// stays on. Approving again sends the same answer.
+/// A refused answer restores each row's previous state. Unchecked requests
+/// stay unchecked and enabled options stay on. Approving again sends the
+/// same answer.
 #[gpui_kit::test]
 fn refused_answers_come_back_to_the_tray_as_they_were_set(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -819,13 +819,13 @@ fn refused_answers_come_back_to_the_tray_as_they_were_set(cx: &mut TestAppContex
     assert!(app.shows(cx, "approval-tray"));
     assert_eq!(app.checked(cx, "a1"), Some(true));
     assert_eq!(app.checked(cx, "a2"), Some(false));
-    // Read before, they're ready at once.
+    // The user already read these requests, so they're ready immediately.
     app.click(cx, "approval-approve");
     assert_eq!(app.sent(cx), sent);
 }
 
-/// The words an answer Arko refused took come back to the message box
-/// beside the image it left there.
+/// If Arko refuses an answer, the text returns to the message box beside the
+/// image that stayed there.
 #[gpui_kit::test]
 fn refused_words_come_back_beside_the_image_left_behind(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -854,9 +854,9 @@ fn refused_words_come_back_beside_the_image_left_behind(cx: &mut TestAppContext)
     assert_eq!(images(cx), 1);
 }
 
-/// Mod+Shift+A approves those checked and Mod+Shift+R rejects them all
-/// while the message box has the keyboard, which keeps it. The words typed
-/// go with the answer.
+/// With focus in the message box, Mod+Shift+A approves checked requests and
+/// Mod+Shift+R rejects all requests. Both shortcuts include the typed text
+/// and keep focus in the box.
 #[gpui_kit::test]
 fn the_shortcuts_answer_from_the_message_box(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -882,15 +882,15 @@ fn the_shortcuts_answer_from_the_message_box(cx: &mut TestAppContext) {
         Some(&answers(&[("a3", false)], Some("Too dear")))
     );
     assert!(app.composer_focused(cx));
-    // With no request waiting, the shortcut says so.
+    // The shortcut notifies the user when no requests are pending.
     app.request(cx, Vec::new());
     app.press(cx, "secondary-shift-a");
     assert_eq!(app.sent(cx).len(), 2);
     assert_eq!(app.notifications(cx), 1);
 }
 
-/// A row opens in place to its details: what it asks, its lines and its
-/// warning. A second click closes them.
+/// Clicking a row shows the request, its lines, and any warning in place. A
+/// second click hides the details.
 #[gpui_kit::test]
 fn a_row_opens_in_place_to_its_details(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -938,13 +938,13 @@ fn a_skills_files_show_one_at_a_time_in_the_box(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), Some(false));
     app.click(cx, file(1));
     assert_eq!(shown(cx), Some(true));
-    // A new skill's SKILL.md shows once, in the files' box.
+    // For a new skill, SKILL.md appears only in the file preview.
     assert!(app.shows(cx, part("approval-box", "a1")));
     assert!(!app.shows(cx, part("approval-diff", "a1")));
 }
 
-/// An update of a skill says so in its row, and its details show SKILL.md's
-/// changed lines in a box of their own, above the files and their box.
+/// The row identifies a skill update. Its details show changed lines from
+/// SKILL.md in a separate box above the file list and preview.
 #[gpui_kit::test]
 fn an_update_shows_the_lines_it_changes(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -966,8 +966,8 @@ fn an_update_shows_the_lines_it_changes(cx: &mut TestAppContext) {
     assert!(diff < files, "{diff:?} {files:?}");
 }
 
-/// A worker billed per token has its option in its details: approved with
-/// it on, the answer says so. Rejected, it never does.
+/// A worker billed per token has an option in its request details. An
+/// approval includes the option when enabled. A rejection omits it.
 #[gpui_kit::test]
 fn the_option_goes_with_its_approval(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -991,7 +991,7 @@ fn the_option_goes_with_its_approval(cx: &mut TestAppContext) {
             words: None,
         })]
     );
-    // Rejected with the option on, the option doesn't go.
+    // Rejection omits the option even when enabled.
     app.request(cx, vec![billing("a2")]);
     app.click(cx, part("approval-row", "a2"));
     app.click(cx, part("approval-option", "a2"));
@@ -999,9 +999,9 @@ fn the_option_goes_with_its_approval(cx: &mut TestAppContext) {
     assert_eq!(app.sent(cx).last(), Some(&answers(&[("a2", false)], None)));
 }
 
-/// Alt+A gives the tray the keyboard. There ↑↓ move between the rows,
-/// Space checks one, A checks all or none, → opens a row's details, Esc
-/// closes them and then gives the keyboard back, and Enter approves.
+/// Alt+A focuses the tray. Up and Down move between rows. Space toggles one
+/// row, and A selects all or none. Right opens the details. Esc closes the
+/// details and a second Esc returns focus. Enter approves the selection.
 #[gpui_kit::test]
 fn the_tray_keys(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -1018,7 +1018,6 @@ fn the_tray_keys(cx: &mut TestAppContext) {
     app.press(cx, "down");
     app.press(cx, "space");
     assert_eq!(app.checked(cx, "a2"), Some(false));
-    // A checks all, then none.
     app.press(cx, "a");
     for id in ["a1", "a2", "a3"] {
         assert_eq!(app.checked(cx, id), Some(true), "{id}");
@@ -1038,7 +1037,6 @@ fn the_tray_keys(cx: &mut TestAppContext) {
     assert!(app.tray_focused(cx));
     app.press(cx, "escape");
     assert!(app.composer_focused(cx));
-    // Alt+A again, and Enter approves those checked.
     app.press(cx, "alt-a");
     assert!(app.tray_focused(cx));
     app.press(cx, "enter");
@@ -1049,13 +1047,13 @@ fn the_tray_keys(cx: &mut TestAppContext) {
     assert!(app.composer_focused(cx));
 }
 
-/// Enter and Space on a button or a box in the tray press it, and only it.
+/// Enter and Space activate only the focused button or checkbox in the tray.
 #[gpui_kit::test]
 fn enter_on_a_button_in_the_tray_presses_that_button(cx: &mut TestAppContext) {
     let app = start(cx);
     app.request(cx, vec![billing("a1")]);
     app.click(cx, part("approval-row", "a1"));
-    // The option's box, by the keyboard.
+    // Move keyboard focus to the option checkbox.
     act(cx, app.window, |window, cx| {
         window.focus_next(cx);
     });
@@ -1072,13 +1070,13 @@ fn enter_on_a_button_in_the_tray_presses_that_button(cx: &mut TestAppContext) {
     act(cx, app.window, |window, cx| {
         window.focus_next(cx);
     });
-    // Reject, pressed with Enter.
+    // Keyboard focus is now on Reject.
     app.press(cx, "enter");
     assert_eq!(app.sent(cx), [answers(&[("a1", false)], None)]);
 }
 
-/// What is checked for a session's requests waits while the window shows
-/// another session.
+/// The tray keeps each session's selections while the window shows another
+/// session.
 #[gpui_kit::test]
 fn the_tray_keeps_what_is_checked_for_each_session(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -1099,8 +1097,8 @@ fn the_tray_keeps_what_is_checked_for_each_session(cx: &mut TestAppContext) {
     assert_eq!(app.checked(cx, "a2"), Some(true));
 }
 
-/// A request out of sight before it could be read, while the window shows
-/// another session, needs half a second in sight again once it's back.
+/// Switching sessions before a request counts as read resets its timer. It
+/// needs another half second on screen when the user returns.
 #[gpui_kit::test]
 fn a_request_left_unread_waits_again_when_its_session_shows(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -1123,9 +1121,9 @@ fn a_request_left_unread_waits_again_when_its_session_shows(cx: &mut TestAppCont
     assert_eq!(app.sent(cx), [answers(&[("a1", true)], None)]);
 }
 
-/// Time behind Settings, or in a window that isn't active, isn't time to
-/// read. A request in sight for less than half a second, then out of sight
-/// for longer, needs half a second in sight again.
+/// Time behind Settings or in an inactive window doesn't count as reading
+/// time. A request hidden before half a second has elapsed needs a full half
+/// second on screen again, even after a longer absence.
 #[gpui_kit::test]
 fn time_out_of_sight_doesnt_count_as_reading(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -1152,8 +1150,8 @@ fn time_out_of_sight_doesnt_count_as_reading(cx: &mut TestAppContext) {
     assert_eq!(app.sent(cx), [answers(&[("a1", true)], None)]);
 }
 
-/// An answer that can't go (a sample session doesn't run) leaves the tray
-/// and the message box as they were, and says why.
+/// A sample session can't send answers because it doesn't run. Studio
+/// explains why and leaves the tray and message box unchanged.
 #[gpui_kit::test]
 fn an_answer_that_cant_go_leaves_the_tray(cx: &mut TestAppContext) {
     let app = start(cx);

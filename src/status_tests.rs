@@ -1,5 +1,4 @@
-//! The status bar: what it shows for a session's status, how its clock
-//! ticks, and what its buttons and popovers do.
+//! Tests the status bar's session details, clock, buttons, and popovers.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +18,7 @@ use crate::live::LiveSession;
 use crate::status_bar::{Shown, StatusBar};
 use crate::tests::{act, open};
 
-/// The time the tests start at, in Unix milliseconds.
+/// The initial test time in Unix milliseconds.
 const NOW: i64 = 1_800_000_000_000;
 
 struct Bar {
@@ -40,7 +39,7 @@ impl Bar {
         cx.read(|cx| self.bar.read(cx).shown(cx))
     }
 
-    /// Moves both clocks on by `ms`: GPUI's (its timers) and the bar's.
+    /// Advances GPUI's timers and the status bar clock by `ms` milliseconds.
     fn advance(&self, cx: &mut TestAppContext, ms: i64) {
         self.now.set(self.now.get() + ms);
         cx.executor()
@@ -62,13 +61,13 @@ fn start(cx: &mut TestAppContext) {
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
 }
 
-/// A status bar alone in a window, showing a session that hasn't opened
-/// (what it's sent waits in its queue), at [`NOW`].
+/// Opens a window containing only the status bar at [`NOW`]. The session
+/// hasn't opened yet, so it queues incoming commands.
 fn bar(cx: &mut TestAppContext, width: f32) -> Bar {
     bar_of_height(cx, width, 400.)
 }
 
-/// The same, in a window `height` tall.
+/// Opens the same status bar in a window of the given height.
 fn bar_of_height(cx: &mut TestAppContext, width: f32, height: f32) -> Bar {
     start(cx);
     let now = Rc::new(Cell::new(NOW));
@@ -114,8 +113,9 @@ fn link(url: &str, interface: &str) -> Link {
     }
 }
 
-/// A busy session: workers, outside access, the web page, a plan near its
-/// limit, a cost and a context.
+/// Returns a busy session's status with running workers, outside access, and
+/// a shared web page. It includes cost, context usage, and a plan near its
+/// limit.
 fn busy() -> Reading {
     let mut reading = Reading {
         cost: 1.2,
@@ -206,7 +206,6 @@ fn a_busy_session_shows_its_turn_workers_warnings_and_figures(cx: &mut TestAppCo
     ] {
         assert!(bar.find(cx, id), "{id} is missing");
     }
-    // A question: the bar says so instead.
     let mut asking = working(NOW - 83_000);
     asking.question = Some(arko::remote::Question {
         id: 1,
@@ -247,7 +246,6 @@ fn the_turns_clock_ticks_while_it_runs_and_stops_after(cx: &mut TestAppContext) 
     bar.advance(cx, 1_000);
     assert_eq!(bar.shown(cx).turn.as_deref(), Some("Working 1:24"));
     assert!(drawn.get() > before, "the bar didn't draw the new second");
-    // Idle: the turn goes, and so does the clock.
     bar.show(cx, Reading::default(), Activity::default());
     assert!(!bar.find(cx, "status-turn"));
     bar.advance(cx, 1_000);
@@ -279,7 +277,7 @@ fn the_workers_count_toggles_the_workers_panel(cx: &mut TestAppContext) {
     assert!(!cx.read(|cx| workspace.read(cx).is_workers_open()));
 }
 
-/// The command lines the session was sent.
+/// Returns the command lines sent to the session.
 fn sent(session: &Entity<LiveSession>, cx: &mut TestAppContext) -> Vec<String> {
     cx.read(|cx| {
         session
@@ -316,7 +314,7 @@ fn the_web_pages_popover_shows_its_links_and_stops_sharing(cx: &mut TestAppConte
     });
     assert!(bar.find(cx, "web-page-panel"));
     assert!(bar.find(cx, "web-page-allows"));
-    // Each link's copy button says which link it copies.
+    // Each copy button identifies the link it copies.
     let label = cx
         .update_window(bar.window, |_, window, cx| {
             window.render_frame(cx);
@@ -346,8 +344,8 @@ fn the_web_pages_popover_shows_its_links_and_stops_sharing(cx: &mut TestAppConte
     ));
 }
 
-/// In a short window, the web page's popover fits: its links and QR code
-/// scroll, and its buttons stay in reach.
+/// Checks that the web page popover fits in a short window. The links and QR
+/// code scroll so the buttons stay in reach.
 #[gpui_kit::test]
 fn the_web_pages_popover_fits_a_short_window(cx: &mut TestAppContext) {
     let bar = bar_of_height(cx, 1300., 320.);
@@ -392,8 +390,9 @@ fn the_web_pages_popover_fits_a_short_window(cx: &mut TestAppContext) {
     ));
 }
 
-/// A page only this computer can open has no QR code: the popover says how
-/// to reach it from a phone, and opens Settings › Web page.
+/// Checks that a page accessible only on this computer has no QR code. The
+/// popover explains how to reach the page from a phone and links to Settings
+/// › Web page.
 #[gpui_kit::test]
 fn a_page_only_this_computer_opens_has_no_qr_code(cx: &mut TestAppContext) {
     let (window, workspace, session) = window_with_session(cx);
@@ -466,9 +465,9 @@ fn the_contexts_popover_shows_the_split_and_hands_over(cx: &mut TestAppContext) 
     assert_eq!(sent(&bar.session, cx), ["/handover"]);
 }
 
-/// A ChatGPT plan's credits and set aside logins and a Claude plan's extra
-/// usage show under the plan's windows in the context's popover, and a plan
-/// with none has no line.
+/// Checks the extra details below each plan's usage windows in the context
+/// popover. ChatGPT plans show credits and logins set aside. Claude plans
+/// show extra usage. Plans without these details have no extra row.
 #[gpui_kit::test]
 fn the_contexts_popover_shows_what_a_plan_has_besides_its_windows(cx: &mut TestAppContext) {
     let bar = bar(cx, 1300.);
@@ -526,8 +525,8 @@ fn the_costs_popover_shows_what_cost_says(cx: &mut TestAppContext) {
     assert!(bar.find(cx, "cost-details"));
 }
 
-/// The timer counts down to when Arko counts the cache as lapsed, 30
-/// seconds before its lifetime ends.
+/// Checks that the timer counts down to the point when Arko treats the cache
+/// as expired, 30 seconds before its lifetime ends.
 #[gpui_kit::test]
 fn the_cache_timer_counts_down_while_idle_and_warns_in_its_last_minute(cx: &mut TestAppContext) {
     let bar = bar(cx, 1300.);
@@ -544,16 +543,16 @@ fn the_cache_timer_counts_down_while_idle_and_warns_in_its_last_minute(cx: &mut 
     assert_eq!(bar.shown(cx).cache, Some(("cache 0:59".into(), true)));
     bar.advance(cx, 60_000);
     assert_eq!(bar.shown(cx).cache, Some(("cache expired".into(), false)));
-    // Expired, it no longer ticks.
     bar.advance(cx, 1_000);
     assert!(!cx.read(|cx| bar.bar.read(cx).is_ticking()));
-    // While a turn runs, every request refreshes it: hidden.
+    // Hide the timer during an active turn because each request refreshes
+    // the cache.
     bar.show(cx, reading, working(NOW));
     assert_eq!(bar.shown(cx).cache, None);
 }
 
-/// A click on the cache timer opens its menu, which keeps the cache warm for
-/// an hour or eight with the web page's commands.
+/// Checks that clicking the cache timer opens a menu to keep the cache warm
+/// for one or eight hours. The menu uses the same commands as the web page.
 #[gpui_kit::test]
 fn the_cache_timers_menu_keeps_the_cache_warm(cx: &mut TestAppContext) {
     let bar = bar(cx, 1300.);
@@ -575,8 +574,9 @@ fn the_cache_timers_menu_keeps_the_cache_warm(cx: &mut TestAppContext) {
     assert_eq!(sent(&bar.session, cx), ["/keep-warm 8h"]);
 }
 
-/// While keep-warm will refresh the cache before it lapses, the timer says
-/// until when it's kept warm, without the warning, and its menu stops it.
+/// Checks the timer when a refresh is scheduled before the cache expires.
+/// Instead of a warning, it shows when the keep-warm period ends. The timer
+/// menu lets the user stop the refreshes.
 #[gpui_kit::test]
 fn a_kept_warm_cache_says_so_and_its_menu_stops_keep_warm(cx: &mut TestAppContext) {
     let bar = bar(cx, 1300.);
@@ -606,8 +606,8 @@ fn a_kept_warm_cache_says_so_and_its_menu_stops_keep_warm(cx: &mut TestAppContex
     assert_eq!(sent(&bar.session, cx), ["/keep-warm off"]);
 }
 
-/// A question waiting for the user stops the turn's requests: the cache
-/// timer shows beside "Waiting for your answer".
+/// Checks that the cache timer appears beside “Waiting for your answer”
+/// while a question pauses the turn's requests.
 #[gpui_kit::test]
 fn the_cache_timer_counts_while_a_question_waits(cx: &mut TestAppContext) {
     let bar = bar(cx, 1300.);
@@ -628,8 +628,7 @@ fn the_cache_timer_counts_while_a_question_waits(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| bar.bar.read(cx).is_ticking()));
 }
 
-/// A window showing a session that hasn't opened (what it's sent waits in
-/// its queue).
+/// Opens a window for a session that still queues input while it starts.
 fn window_with_session(
     cx: &mut TestAppContext,
 ) -> (
@@ -650,8 +649,8 @@ fn window_with_session(
     (window, workspace, session)
 }
 
-/// The draws of each of the window's views over five seconds, after two
-/// to settle, the bar reading `now`.
+/// Counts redraws of each view over five seconds after allowing two seconds
+/// for the window to settle. The status bar uses `now` as its clock.
 fn draws_in_five_seconds(
     cx: &mut TestAppContext,
     now: &Rc<Cell<i64>>,
@@ -670,8 +669,8 @@ fn draws_in_five_seconds(
     crate::testing::renders()
 }
 
-/// Each second the cache timer counts, the bar draws again, and the title
-/// bar and the sidebar beside it don't.
+/// Checks that each second on the cache timer redraws the status bar without
+/// redrawing the title bar or sidebar.
 #[gpui_kit::test]
 fn a_tick_of_the_bars_clock_leaves_the_other_panes_alone(cx: &mut TestAppContext) {
     let (window, workspace, session) = window_with_session(cx);
@@ -681,7 +680,7 @@ fn a_tick_of_the_bars_clock_leaves_the_other_panes_alone(cx: &mut TestAppContext
     bar.update(cx, |bar, cx| {
         bar.set_clock(Rc::new(move || clock.get()), cx)
     });
-    // Nothing focused: the composer's caret doesn't blink.
+    // Clear focus to prevent the composer's caret from blinking.
     cx.update_window(window, |_, window, _| window.activate_window())
         .unwrap();
     cx.run_until_parked();
@@ -701,8 +700,8 @@ fn a_tick_of_the_bars_clock_leaves_the_other_panes_alone(cx: &mut TestAppContext
     }
 }
 
-/// The composer's caret blinks twice a second: the window draws again
-/// around it, but not its title bar, sidebar and status bar.
+/// Checks that the composer's caret blinks twice per second. The window
+/// redraws but the title bar, sidebar, and status bar don't.
 #[gpui_kit::test]
 fn the_composers_caret_leaves_the_other_panes_alone(cx: &mut TestAppContext) {
     let (window, _, _) = window_with_session(cx);
@@ -718,8 +717,8 @@ fn the_composers_caret_leaves_the_other_panes_alone(cx: &mut TestAppContext) {
     }
 }
 
-/// Share web page serves the page where Settings say and shows its links
-/// once it's up. Stop sharing web page stops it.
+/// Checks that Share web page uses the address in Settings and displays the
+/// links once the page is available. Stop sharing web page ends the share.
 #[gpui_kit::test]
 fn sharing_the_web_page_serves_it_and_shows_its_links(cx: &mut TestAppContext) {
     let (window, workspace, session) = window_with_session(cx);
@@ -743,7 +742,6 @@ fn sharing_the_web_page_serves_it_and_shows_its_links(cx: &mut TestAppContext) {
     let bar = cx.read(|cx| workspace.read(cx).status_bar().clone());
     assert!(!cx.read(|cx| bar.read(cx).is_web_page_open()));
     reply.send(Ok(busy().page.unwrap())).unwrap();
-    // The page is up and the request succeeded, so its links show.
     session.update(cx, |session, cx| {
         session.set_status(busy(), Activity::default(), cx)
     });
@@ -792,9 +790,10 @@ fn page_requests_report_errors_without_waiting_for_a_timeout(cx: &mut TestAppCon
     assert!(!cx.read(|cx| workspace.read(cx).status_bar().read(cx).is_web_page_open()));
 }
 
-/// In a new session, before its first message, Share web page, Stop
-/// sharing web page and Refresh cache each say why they can't, from the
-/// menu and the command palette alike (both send the same action).
+/// Checks why Share web page, Stop sharing web page, and Refresh cache are
+/// unavailable before the first message in a new session. The menu and
+/// command palette send the same actions, so each should give the same
+/// explanation.
 #[gpui_kit::test]
 fn a_new_session_says_why_it_cant_share_yet(cx: &mut TestAppContext) {
     start(cx);
@@ -815,14 +814,13 @@ fn a_new_session_says_why_it_cant_share_yet(cx: &mut TestAppContext) {
         act(cx, window, |window, cx| window.dispatch_action(action, cx));
         assert_eq!(notes(cx), said + 1);
     }
-    // The palette offers Share web page with the same action.
     assert!(crate::commands::commands().iter().any(
         |command| command.in_palette && command.action.partial_eq(&crate::menus::ShareWebPage)
     ));
 }
 
-/// Refresh cache asks the session to keep its cache warm, and says why it
-/// couldn't.
+/// Checks that Refresh cache asks the session to refresh its cache and
+/// reports the reason if it fails.
 #[gpui_kit::test]
 fn refresh_cache_asks_the_session(cx: &mut TestAppContext) {
     let (window, _, _) = window_with_session(cx);
@@ -842,9 +840,9 @@ fn refresh_cache_asks_the_session(cx: &mut TestAppContext) {
     assert_eq!(after, before + 1, "it says why the cache wasn't refreshed");
 }
 
-/// On arko's engine: after a turn the bar shows the context and the cache
-/// timer, the session's info reads what /session says, and Refresh cache
-/// asks the model to keep the cache warm.
+/// Checks the status bar after a turn on the Arko engine. The bar shows
+/// context usage and the cache timer. Session info uses the same details as
+/// `/session`, and Refresh cache sends another request to the model.
 #[gpui_kit::test]
 fn the_bar_and_the_info_follow_a_session_on_the_engine(cx: &mut TestAppContext) {
     use crate::testing::{Mock, reply, wait_until};
@@ -883,10 +881,9 @@ fn the_bar_and_the_info_follow_a_session_on_the_engine(cx: &mut TestAppContext) 
         figures.context.as_ref().unwrap().0.starts_with("10 / "),
         "{figures:?}"
     );
-    // The model says how long its cache lasts: the timer counts.
+    // The model supplies a cache lifetime, so the timer appears.
     assert!(figures.cache.is_some(), "{figures:?}");
 
-    // The info reads the session's facts as it opens.
     let title_bar = cx.read(|cx| workspace.read(cx).title_bar().clone());
     title_bar.update(cx, |bar, cx| bar.toggle_info(cx));
     let info = cx.read(|cx| title_bar.read(cx).info().clone());
@@ -895,10 +892,10 @@ fn the_bar_and_the_info_follow_a_session_on_the_engine(cx: &mut TestAppContext) 
     });
     let facts = cx.read(|cx| info.read(cx).facts().cloned().unwrap());
     assert_eq!(facts.session.workspace, work);
-    // The indexes come with the facts, from the engine: the folder has none.
+    // The engine includes indexes in the session details. This folder has
+    // none.
     assert!(facts.indexes.is_empty(), "{:?}", facts.indexes);
 
-    // Refresh cache: the model is asked again.
     let asked = mock.bodies.lock().unwrap().len();
     act(cx, window, |window, cx| {
         window.dispatch_action(Box::new(crate::menus::RefreshCache), cx)
@@ -915,8 +912,8 @@ fn the_bar_and_the_info_follow_a_session_on_the_engine(cx: &mut TestAppContext) 
     });
 }
 
-/// A window on arko's engine, its model arko's mock, sessions working in a
-/// temporary folder.
+/// A Studio window running the Arko engine with Arko's mock model. Sessions
+/// use a temporary working directory.
 struct OnEngine {
     _temp: tempfile::TempDir,
     _mock: crate::testing::Mock,
@@ -985,7 +982,7 @@ impl OnEngine {
     }
 }
 
-/// Where the session's page is served.
+/// Returns the address of the session's web page if it's running.
 fn page_addr(
     session: &Entity<LiveSession>,
     cx: &mut TestAppContext,
@@ -1000,8 +997,9 @@ fn page_addr(
     })
 }
 
-/// Share web page serves where Settings say (here this computer only),
-/// even in a session that served on every network before.
+/// Checks that Share web page uses the current setting for the address. It
+/// restricts access to this computer here, even though the session
+/// previously shared the page on every network.
 #[gpui_kit::test]
 fn sharing_serves_where_settings_say_not_where_the_page_was(cx: &mut TestAppContext) {
     use crate::testing::wait_until;
@@ -1028,9 +1026,9 @@ fn sharing_serves_where_settings_say_not_where_the_page_was(cx: &mut TestAppCont
     assert!(addr.ip().is_loopback(), "served on {addr}");
 }
 
-/// A page that doesn't start (its port is taken) says so where the user
-/// asked for it, and its popover doesn't open by itself when a page
-/// starts later.
+/// Checks that a failed share reports the port conflict in the window that
+/// requested it. Starting the page later shouldn't open the popover
+/// automatically.
 #[gpui_kit::test]
 fn a_page_that_doesnt_start_says_so(cx: &mut TestAppContext) {
     use crate::testing::wait_until;
@@ -1050,7 +1048,7 @@ fn a_page_that_doesnt_start_says_so(cx: &mut TestAppContext) {
         window.dispatch_action(Box::new(crate::menus::ShareWebPage), cx)
     });
     wait_until(cx, "a notification", |cx| notes(cx) > before);
-    // The user starts the page at the composer.
+    // Release the port and start the page with `/remote on`.
     drop(taken);
     app.command(cx, &session, "/remote on");
     wait_until(cx, "the page", |cx| page_addr(&session, cx).is_some());
@@ -1061,8 +1059,8 @@ fn a_page_that_doesnt_start_says_so(cx: &mut TestAppContext) {
     assert!(!opened, "the popover opened by itself");
 }
 
-/// The info opened while its session still opens reads the session's
-/// details once it has opened.
+/// Checks that opening session info during startup shows the session details
+/// once startup finishes.
 #[gpui_kit::test]
 fn the_info_opened_as_the_session_opens_reads_its_details(cx: &mut TestAppContext) {
     use crate::testing::wait_until;

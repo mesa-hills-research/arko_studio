@@ -1,6 +1,5 @@
-//! Feed-driven tests of the transcript: a real feed, fed the way a session
-//! feeds it (the workflow's events, and what Arko says of the turns), and
-//! the view drawn in a test window.
+//! Tests the transcript in a window with a real feed. Workflow events and
+//! Arko's turn updates reach the feed as they do in a session.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -41,7 +40,7 @@ fn options(width: f32, height: f32) -> WindowOptions {
     }
 }
 
-/// A transcript of `feed` in a window of its own, drawn once.
+/// Opens a window for `feed` and draws the transcript once.
 pub(super) fn open(
     cx: &mut TestAppContext,
     feed: &Feed,
@@ -60,9 +59,9 @@ pub(super) fn open(
     opened
 }
 
-/// Lets the feed's updates through and draws until nothing changes: the
-/// inbox wakes the view, the documents parse in the background and their
-/// blocks become rows.
+/// Processes feed updates and draws until the view stops changing. The inbox
+/// wakes the view, documents parse in the background, and their blocks
+/// become rows.
 pub(super) fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..4 {
         cx.run_until_parked();
@@ -141,7 +140,7 @@ fn block(id: u64, block: usize) -> impl Fn(&RowKey) -> bool {
     move |key| matches!(key, RowKey::Block { id: row, block: b, .. } if *row == id && *b == block)
 }
 
-/// The ids of the feed's items, in order.
+/// Returns feed item IDs in order.
 pub(super) fn item_ids(feed: &Feed) -> Vec<(u64, Kind)> {
     feed.subscribe()
         .0
@@ -251,8 +250,8 @@ fn updates_wait_for_the_next_frame_and_come_all_at_once(cx: &mut TestAppContext)
     for _ in 0..500 {
         say(&feed, "main", "b");
     }
-    // Drained off the UI thread, and applied only when the view draws: the
-    // inbox asks for one frame (the test platform may draw it at once).
+    // Updates drain off the UI thread and apply only at draw time. The inbox
+    // requests one frame. The test platform may draw it immediately.
     cx.run_until_parked();
     let (entries, renders) = cx.read(|cx| {
         let view = view.read(cx);
@@ -294,7 +293,8 @@ fn finished_blocks_keep_their_rows_while_text_streams_and_ends(cx: &mut TestAppC
                 .filter_map(|block| block.view.as_ref().map(|view| view.entity_id()))
                 .collect()
         });
-        // Every block view made so far is still there, in order.
+        // Completed block views stay in order. The last block may still
+        // change.
         assert!(current.starts_with(&views[..views.len().saturating_sub(1)]));
         views = current;
     }
@@ -304,7 +304,7 @@ fn finished_blocks_keep_their_rows_while_text_streams_and_ends(cx: &mut TestAppC
         "a paragraph, a heading, a list, a paragraph"
     );
     let rows_before = keys(&view, cx);
-    // The feed ends the reply with its text trimmed: nothing is rebuilt.
+    // Trimming the text at the end of the reply should preserve the blocks.
     feed.reply(answer.trim());
     settle(cx, window);
     cx.read(|cx| {
@@ -326,8 +326,7 @@ fn finished_blocks_keep_their_rows_while_text_streams_and_ends(cx: &mut TestAppC
     assert_eq!(keys(&view, cx), expected);
 }
 
-/// Scrolls so that the row at `ix` is at the top, as the reader would.
-/// The reader scrolls so that row `ix` is at the top, and reads there.
+/// Scrolls row `ix` to the top as if the reader had scrolled there.
 fn scroll_to_row(cx: &mut TestAppContext, view: &Entity<TranscriptView>, ix: usize) {
     view.update(cx, |view, cx| {
         view.list.read_at(ix, px(0.));
@@ -335,7 +334,7 @@ fn scroll_to_row(cx: &mut TestAppContext, view: &Entity<TranscriptView>, ix: usi
     });
 }
 
-/// Where the row `key` is drawn, if it is.
+/// Returns the position of row `key` if drawn.
 fn row_top(cx: &mut TestAppContext, window: AnyWindowHandle, key: RowKey) -> Option<f32> {
     cx.update_window(window, |_, window, _| {
         window
@@ -363,7 +362,8 @@ fn the_view_follows_the_bottom_until_the_reader_scrolls_up(cx: &mut TestAppConte
     settle(cx, window);
     assert!(cx.read(|cx| view.read(cx).is_following(cx)));
     assert!(row_top(cx, window, user(&feed, 40)).is_some());
-    // The reader scrolls up: new rows don't move what they read.
+    // After scrolling up, the reader should see the same lines as new rows
+    // arrive.
     scroll_to_row(cx, &view, 5);
     settle(cx, window);
     assert!(!cx.read(|cx| view.read(cx).is_following(cx)));
@@ -377,7 +377,8 @@ fn the_view_follows_the_bottom_until_the_reader_scrolls_up(cx: &mut TestAppConte
     assert!(row_top(cx, window, user(&feed, 43)).is_none());
     // The marker counts the lines of the three messages below the screen.
     assert!(cx.read(|cx| view.read(cx).new_lines()) >= 3);
-    // Back to the latest: followed again, and the count clears.
+    // Returning to the latest message resumes following and clears the
+    // count.
     view.update(cx, |view, cx| view.scroll_to_end(cx));
     settle(cx, window);
     assert!(cx.read(|cx| view.read(cx).is_following(cx)));
@@ -385,8 +386,8 @@ fn the_view_follows_the_bottom_until_the_reader_scrolls_up(cx: &mut TestAppConte
     assert!(row_top(cx, window, user(&feed, 43)).is_some());
 }
 
-/// `count` turns of a user message, `calls` file reads, a two-paragraph
-/// reply and a footer.
+/// Adds `count` turns with a user message, `calls` file reads, a
+/// two-paragraph reply, and a footer each.
 fn turns(feed: &Feed, count: usize, calls: usize) {
     for turn in 0..count {
         feed.user(&format!("Question {turn}"), Source::App, Delivery::Turn);
@@ -407,7 +408,7 @@ fn turns(feed: &Feed, count: usize, calls: usize) {
     }
 }
 
-/// The row of the user's message of turn `turn`.
+/// Returns the user message row for turn `turn`.
 fn user_row(feed: &Feed, turn: usize) -> RowKey {
     let users: Vec<u64> = item_ids(feed)
         .into_iter()
@@ -511,9 +512,8 @@ fn the_source_of_a_long_reply_shows_where_the_reader_reads(cx: &mut TestAppConte
     assert_eq!(row_top(cx, window, block(25, true)), Some(top));
 }
 
-/// A Quiet row of one call that the reader opened keeps its form. The next
-/// call of its kind starts a row of its own, and the open row stays where
-/// the reader reads it.
+/// Checks that opening a Quiet row with one call preserves its position and
+/// contents. The next call of the same kind starts a new row.
 #[gpui_kit::test]
 fn a_row_of_one_call_the_reader_opened_keeps_its_form(cx: &mut TestAppContext) {
     start(cx);
@@ -546,9 +546,10 @@ fn a_row_of_one_call_the_reader_opened_keeps_its_form(cx: &mut TestAppContext) {
     assert_eq!(label.as_ref(), "Read b.rs and c.rs");
 }
 
-/// A reader's call opened at the bottom keeps its line where it is. A
-/// follower's goes up as far as its output takes, to the top, where it caps
-/// the view, and closing it goes back to the end.
+/// Checks that expanding a call at the bottom keeps its line fixed when
+/// reading. While following, the line rises to make room for output. It
+/// stops at the top edge and caps the view there. Closing the call returns
+/// to the end.
 #[gpui_kit::test]
 fn opening_a_call_at_the_bottom_keeps_it_in_place(cx: &mut TestAppContext) {
     start(cx);
@@ -609,15 +610,15 @@ fn opening_a_call_at_the_bottom_keeps_it_in_place(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| view.read(cx).is_following(cx)));
 }
 
-/// A reader's "Show all" at the bottom keeps its code block's top where it
-/// is.
+/// Checks that Show all at the bottom keeps the top of the code block in
+/// place when reading.
 #[gpui_kit::test]
 fn showing_all_of_a_code_block_at_the_bottom_keeps_its_top(cx: &mut TestAppContext) {
     show_all_at_the_bottom(cx, false);
 }
 
-/// A follower's "Show all" at the bottom takes the end along, its own line
-/// no higher than the top edge, where it caps the view.
+/// Checks that Show all at the bottom keeps the end visible while following
+/// until the control reaches the top edge and caps the view.
 #[gpui_kit::test]
 fn a_followers_show_all_at_the_bottom_caps_at_its_line(cx: &mut TestAppContext) {
     show_all_at_the_bottom(cx, true);
@@ -662,7 +663,7 @@ fn show_all_at_the_bottom(cx: &mut TestAppContext, following: bool) {
         })
         .unwrap();
         settle(cx, window);
-        // (The button keeps its click to itself, and the press ends with it.)
+        // The button consumes the click and ends the press.
         assert!(!cx.read(|cx| view.read(cx).list.held()));
         if following {
             let (viewport, rem, cap) = cx.read(|cx| {
@@ -670,7 +671,8 @@ fn show_all_at_the_bottom(cx: &mut TestAppContext, following: bool) {
                 let rem = view.metrics.as_ref().unwrap().rem;
                 (view.list.viewport_bounds(), rem, view.list.cap())
             });
-            // Where "Show all" was in its row stands at the rows' top edge.
+            // The former position of Show all in the row now aligns with the
+            // top edge.
             let line = f32::from(control) - before;
             let now = row_top(cx, window, key).expect("on screen");
             let edge = f32::from(viewport.top()) + rem * super::list::PADDING;
@@ -748,7 +750,7 @@ fn code_blocks_sit_on_the_editor_surface_with_a_hairline(cx: &mut TestAppContext
     }
 }
 
-/// The ids of the entries of `kind`, oldest first.
+/// Returns entry IDs of `kind` from oldest to newest.
 fn ids_of(feed: &Feed, kind: Kind) -> Vec<u64> {
     item_ids(feed)
         .into_iter()
@@ -757,9 +759,8 @@ fn ids_of(feed: &Feed, kind: Kind) -> Vec<u64> {
         .collect()
 }
 
-/// Claude Code's message about a request that failed mid-response shows
-/// once, as a warning notice of its own, and neither the reply nor the
-/// error after it repeats it.
+/// Checks that Claude Code reports a request failure mid-response in a
+/// single warning. Neither the reply nor the subsequent error repeats it.
 #[gpui_kit::test]
 fn a_failed_requests_message_shows_once_as_a_warning(cx: &mut TestAppContext) {
     start(cx);
@@ -817,7 +818,7 @@ fn a_replys_actions_stay_while_the_pointer_moves_onto_them_and_work(cx: &mut Tes
     .unwrap();
     cx.run_until_parked();
     assert_eq!(hovered(cx), Some(reply));
-    // From the text down onto the actions, they stay, and they work.
+    // Actions stay usable as the pointer moves from the text to them.
     cx.update_window(window, |_, window, cx| {
         window.hover(("copy-reply", reply), cx)
     })
@@ -846,7 +847,7 @@ fn a_replys_actions_stay_while_the_pointer_moves_onto_them_and_work(cx: &mut Tes
     .unwrap();
     settle(cx, window);
     assert!(cx.read(|cx| view.read(cx).shows_source(reply)));
-    // Onto the next message: its Copy shows instead, and copies it.
+    // Moving to the next message shows its own Copy button.
     cx.update_window(window, |_, window, cx| {
         window.hover(super::row::element_id(RowKey::User(thanks)), cx)
     })
@@ -861,7 +862,7 @@ fn a_replys_actions_stay_while_the_pointer_moves_onto_them_and_work(cx: &mut Tes
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some("Thanks".to_string())
     );
-    // Off the entry, the actions stay a moment, then go.
+    // Actions disappear after a short delay when the pointer leaves.
     view.update(cx, |view, cx| {
         view.row_hovered(RowKey::User(thanks), false, cx)
     });
@@ -873,10 +874,10 @@ fn a_replys_actions_stay_while_the_pointer_moves_onto_them_and_work(cx: &mut Tes
     assert_eq!(hovered(cx), None);
 }
 
-/// Rows that scroll far away from under the pointer never say that the
-/// pointer left them. The actions still show for the entry the pointer is
-/// on, stay while it rests on each of them until its tooltip shows, work,
-/// and go once the pointer leaves.
+/// Checks actions after scrolling a row far enough that it misses the
+/// pointer exit event. The actions for the row now under the pointer should
+/// remain usable while tooltips appear and disappear when the pointer
+/// leaves.
 #[gpui_kit::test]
 fn actions_follow_the_pointer_after_rows_scroll_away_from_under_it(cx: &mut TestAppContext) {
     start(cx);
@@ -921,8 +922,7 @@ fn actions_follow_the_pointer_after_rows_scroll_away_from_under_it(cx: &mut Test
         view.update(cx, |view, cx| view.scroll_to_end(cx));
         settle(cx, window);
     }
-    // Rests the pointer on `target`, an action of `entry`, until its
-    // tooltip shows.
+    // Hovers over the action `target` for `entry` until its tooltip appears.
     let rest_on = |cx: &mut TestAppContext, target: (&'static str, u64), entry: u64| {
         hover(cx, target.into());
         for _ in 0..6 {
@@ -951,7 +951,6 @@ fn actions_follow_the_pointer_after_rows_scroll_away_from_under_it(cx: &mut Test
         cx.run_until_parked();
     };
 
-    // From the latest reply's text onto Copy, the menu and Regenerate.
     let text = keys(&view, cx).into_iter().find(block(reply, 0)).unwrap();
     hover(cx, super::row::element_id(text));
     assert_eq!(hovered(cx), Some(reply));
@@ -968,7 +967,6 @@ fn actions_follow_the_pointer_after_rows_scroll_away_from_under_it(cx: &mut Test
         events.borrow().last(),
         Some(TranscriptEvent::Regenerate)
     ));
-    // From the message onto Edit, Branch and Copy.
     hover(cx, super::row::element_id(RowKey::User(message)));
     assert_eq!(hovered(cx), Some(message));
     rest_on(cx, ("edit-message", message), message);
@@ -979,7 +977,7 @@ fn actions_follow_the_pointer_after_rows_scroll_away_from_under_it(cx: &mut Test
         events.borrow().last(),
         Some(TranscriptEvent::Branch(id)) if *id == message
     ));
-    // Onto the turn's footer, which has no actions: they go.
+    // Hovering over the footer hides the actions because it has none.
     hover(cx, super::row::element_id(RowKey::Turn(reply + 1)));
     cx.executor()
         .advance_clock(super::HOVER_GRACE + std::time::Duration::from_millis(10));
@@ -987,8 +985,8 @@ fn actions_follow_the_pointer_after_rows_scroll_away_from_under_it(cx: &mut Test
     assert_eq!(hovered(cx), None);
 }
 
-/// Copy puts the reply on the clipboard as the agent wrote it, Markdown,
-/// code fences and all, also while the reply shows formatted or as source.
+/// Checks that Copy preserves Markdown and code fences in both formatted and
+/// source views.
 #[gpui_kit::test]
 fn copy_gives_the_replys_markdown_source(cx: &mut TestAppContext) {
     start(cx);
@@ -1027,8 +1025,8 @@ fn copy_gives_the_replys_markdown_source(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// The "more" button's menu has View source, which switches that reply
-/// and no other to its Markdown source, and View formatted back.
+/// Checks that View source in the "more" menu switches only this reply to
+/// Markdown source. View formatted switches it back.
 #[gpui_kit::test]
 fn the_more_menu_shows_the_source_of_one_reply(cx: &mut TestAppContext) {
     start(cx);
@@ -1080,9 +1078,8 @@ fn the_more_menu_shows_the_source_of_one_reply(cx: &mut TestAppContext) {
     assert_eq!(sources(cx, second), [true]);
 }
 
-/// An earlier reply switched to its source while a later reply streams
-/// leaves the streaming reply's blocks as they are, and they go on growing
-/// to the end of the reply.
+/// Checks that switching an earlier reply to source preserves the blocks of
+/// a later reply as it streams to completion.
 #[gpui_kit::test]
 fn an_earlier_replys_source_leaves_a_streaming_reply_alone(cx: &mut TestAppContext) {
     start(cx);
@@ -1153,9 +1150,9 @@ fn an_earlier_replys_source_leaves_a_streaming_reply_alone(cx: &mut TestAppConte
     );
 }
 
-/// The actions of a reply stay while its menu is open, though the pointer
-/// went off the reply for good, and go when the menu closes and the keyboard
-/// is elsewhere.
+/// Checks that actions remain visible while the reply menu is open even
+/// after the pointer leaves. They disappear when the menu closes if keyboard
+/// focus is elsewhere.
 #[gpui_kit::test]
 fn the_replys_actions_stay_while_its_menu_is_open(cx: &mut TestAppContext) {
     start(cx);
@@ -1201,8 +1198,8 @@ fn the_replys_actions_stay_while_its_menu_is_open(cx: &mut TestAppContext) {
     assert!(!held(cx));
 }
 
-/// With Markdown off every reply already shows as written, so the menu
-/// has nothing to offer and its button is not there.
+/// Checks that disabling Markdown hides the menu button because every reply
+/// already shows the original text.
 #[gpui_kit::test]
 fn the_more_button_is_there_only_while_markdown_shows_formatted(cx: &mut TestAppContext) {
     start(cx);
@@ -1228,10 +1225,9 @@ fn the_more_button_is_there_only_while_markdown_shows_formatted(cx: &mut TestApp
     assert_eq!(has(cx), (true, true));
 }
 
-/// The row of a reply's actions has the same height hidden, shown and with
-/// the menu open, and its buttons stay where they are. Switching the reply
-/// to its source moves the row with the text above it, and changes nothing
-/// else about it.
+/// Checks that the action row keeps its height and button positions when
+/// hidden, visible, and showing the menu. Switching to source moves the
+/// whole row with the text above it.
 #[gpui_kit::test]
 fn the_replys_actions_keep_their_height_and_places(cx: &mut TestAppContext) {
     start(cx);
@@ -1331,8 +1327,8 @@ fn tab_reaches_the_transcript_and_its_thumbnails_but_not_hidden_actions(cx: &mut
         .unwrap();
     assert_eq!(tile.0, Some(gpui_kit::Role::Button));
     assert_eq!(tile.1.as_deref(), Some("Open image a.png · 10 B"));
-    // The message's Copy and the reply's actions are hidden: Tab goes
-    // round to the transcript.
+    // Tab wraps to the transcript because Copy on the message and the reply
+    // actions are hidden.
     tab(cx);
     assert_eq!(focused(cx), (Some(true), Some(false)));
 }
@@ -1441,9 +1437,8 @@ fn rows_draw_without_making_their_ids_or_the_users_text_again(cx: &mut TestAppCo
     assert_eq!(text(cx), message.trim());
 }
 
-/// How many times the transcript draws in a second of the test clock, with a
-/// frame of a 60 Hz display every 1/60 second. The transcript is the root of
-/// the window here, so it draws with each draw of the window.
+/// Counts transcript draws in one second on a simulated 60 Hz display. The
+/// transcript is the window's root, so every window draw includes it.
 fn draws_in_a_second(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -1466,7 +1461,8 @@ fn draws_in_a_second(
     cx.read(|cx| view.read(cx).render_count()) - before
 }
 
-/// Whether the running indicator of the entry `id` turns, as last drawn.
+/// Returns whether the indicator for entry `id` was spinning at the last
+/// draw.
 fn turning(cx: &mut TestAppContext, window: AnyWindowHandle, id: u64) -> bool {
     cx.update_window(window, |_, window, _| {
         window.try_find(("running", id)).is_some()
@@ -1474,8 +1470,8 @@ fn turning(cx: &mut TestAppContext, window: AnyWindowHandle, id: u64) -> bool {
     .unwrap()
 }
 
-/// Every running indicator turns, as it paints: a call's and a worker
-/// card's together, and then a thought's as it streams.
+/// Checks that the call and worker card spinners animate together and that
+/// the thought spinner animates while text streams.
 #[gpui_kit::test]
 fn running_indicators_turn_together(cx: &mut TestAppContext) {
     start(cx);
@@ -1494,8 +1490,6 @@ fn running_indicators_turn_together(cx: &mut TestAppContext) {
     let shell = *ids_of(&feed, Kind::Call).last().unwrap();
     assert!(turning(cx, window, shell));
     assert!(turning(cx, window, card));
-    // The transcript is the window's root here, so it draws in each frame
-    // of the display.
     let draws = draws_in_a_second(cx, window, &view);
     assert!((58..=62).contains(&draws), "{draws} draws");
     // The call and the worker end, and thinking streams.
@@ -1503,7 +1497,7 @@ fn running_indicators_turn_together(cx: &mut TestAppContext) {
     feed.worker("r1", "", WorkerChange::Finished { report: "Done." });
     think(&feed, "hmm");
     settle(cx, window);
-    // The thought that streams is the live line, its spinner turning.
+    // The streaming thought now supplies the live line and spinner.
     frames_asked(cx, window, 3 * 60);
     let thought = *ids_of(&feed, Kind::Thinking).last().unwrap();
     let live = cx
@@ -1516,8 +1510,9 @@ fn running_indicators_turn_together(cx: &mut TestAppContext) {
     assert!((58..=62).contains(&draws), "{draws} draws");
 }
 
-/// How many of `count` frames of a 60 Hz display, one every 1/60 second of
-/// the test clock, the window asks for: one each while an indicator turns.
+/// Counts how many of `count` frames the window requests on a simulated 60
+/// Hz display. The test clock advances by 1/60 second per frame. A spinning
+/// indicator should request every frame.
 fn frames_asked(cx: &mut TestAppContext, window: AnyWindowHandle, count: usize) -> usize {
     (0..count)
         .filter(|_| {
@@ -1559,7 +1554,7 @@ fn the_indicators_that_turn_are_those_the_view_shows(cx: &mut TestAppContext) {
     assert!(turning(cx, window, wait));
     assert_eq!(frames_asked(cx, window, 60), 60);
 
-    // The worker runs a call, which the Quiet view leaves out.
+    // Quiet hides this call by the worker.
     let build = call(&feed, "r1", "shell", &[("command", "cargo build".into())]);
     settle(cx, window);
     let worker_call = *ids_of(&feed, Kind::Call).last().unwrap();
@@ -1603,10 +1598,10 @@ fn hand_clock(view: &Entity<TranscriptView>, cx: &mut TestAppContext) -> Rc<Cell
     now
 }
 
-/// "Working…" shows while the agent waits on the model with nothing else
-/// showing it's busy: before the turn's first output, after a call's
-/// result, and once its text stops coming. It goes as soon as output
-/// comes.
+/// Checks that "Working…" appears while waiting for the model with no other
+/// sign of activity. This includes the wait for the first output, the wait
+/// after a call result, and pauses in streaming text. Output removes the
+/// indicator immediately.
 #[gpui_kit::test]
 fn working_shows_while_the_agent_waits_on_the_model(cx: &mut TestAppContext) {
     start(cx);
@@ -1621,7 +1616,7 @@ fn working_shows_while_the_agent_waits_on_the_model(cx: &mut TestAppContext) {
     let message = ids_of(&feed, Kind::User)[0];
     assert_eq!(working_row(&view, cx), None);
 
-    // The turn starts: the last row.
+    // The turn starts with "Working…" in the last row.
     feed.turn_started();
     settle(cx, window);
     assert_eq!(keys(&view, cx).last(), Some(&RowKey::Working(message)));
@@ -1704,9 +1699,9 @@ fn working_shows_while_the_agent_waits_on_the_model(cx: &mut TestAppContext) {
     assert_eq!(working_row(&view, cx), None);
 }
 
-/// The role and label a row of `view` gives assistive technology: the
-/// transcript is announced as a log is, so a row with a role is heard when
-/// it appears and one without is left out.
+/// Returns a row's accessibility role and label in `view`. Screen readers
+/// treat the transcript as a log and announce new rows only if they have a
+/// role.
 fn announced_as(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -1720,10 +1715,9 @@ fn announced_as(
     .unwrap()
 }
 
-/// A screen reader hears "Working…" once for a turn, when it follows what
-/// the user said, and not each time the agent waits on the model after its
-/// own output, which would repeat it after every call's result. The rows
-/// of the calls and the text are heard as they come.
+/// Checks that a screen reader announces "Working…" once per turn after the
+/// user's message. Repeating it whenever the agent waits would announce it
+/// after every call result. Calls and text are announced as they arrive.
 #[gpui_kit::test]
 fn working_is_announced_once_for_a_turn(cx: &mut TestAppContext) {
     use gpui_kit::Role;
@@ -1827,9 +1821,8 @@ fn the_new_count_counts_what_the_view_shows(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| view.read(cx).new_lines()) >= 2);
 }
 
-/// Rows that arrive while the reader is scrolled up count as new lines
-/// wherever they are placed, also above the notes that wait at the end for
-/// the agent to read them, and the notes count too.
+/// Checks that all incoming rows count as new lines while the reader is
+/// scrolled up. Pending notes and rows inserted above them both count.
 #[gpui_kit::test]
 fn the_new_count_includes_rows_above_the_notes_waiting_at_the_end(cx: &mut TestAppContext) {
     start(cx);
@@ -1874,15 +1867,14 @@ fn the_new_count_includes_rows_above_the_notes_waiting_at_the_end(cx: &mut TestA
         assert!(new(cx) > count, "the call {n}");
         count = new(cx);
     }
-    // Back to the latest: the count clears.
     view.update(cx, |view, cx| view.scroll_to_end(cx));
     settle(cx, window);
     assert_eq!(new(cx), 0);
 }
 
-/// The rows of a Quiet group the reader opens at the end of the transcript,
-/// or of a thinking they expand there, are what they asked to see and not
-/// news, though they go in below the rows the reader had.
+/// Checks that opening a Quiet group or expanding a thought at the end adds
+/// no unread lines. The reader requested the new rows even though they
+/// appear below existing ones.
 #[gpui_kit::test]
 fn opening_the_last_group_or_thinking_while_scrolled_up_is_not_new(cx: &mut TestAppContext) {
     start(cx);
@@ -1912,7 +1904,7 @@ fn opening_the_last_group_or_thinking_while_scrolled_up_is_not_new(cx: &mut Test
     assert!(keys(&view, cx).len() >= folded + 5, "the calls show");
     assert_eq!(new(cx), 0, "the group");
 
-    // The same for a thinking, in the Full view, which opens it from a row.
+    // Full expands a thought from a row.
     view.update(cx, |view, cx| view.scroll_to_end(cx));
     cx.update(|cx| prefs::update(cx, |prefs| prefs.view = View::Full));
     think(&feed, "Weighing the options");
@@ -1941,9 +1933,9 @@ fn a_long_transcript_shows_its_end_first_and_the_rest_a_chunk_a_frame(cx: &mut T
             })
         })
         .unwrap();
-    // The history comes off the UI thread, and shows from the next frame
-    // on: its latest 200 entries and a hundred older ones, then a hundred
-    // more with each frame.
+    // The history loads off the UI thread. The next frame shows the newest
+    // 200 entries plus the first 100 older entries. Subsequent frames add up
+    // to 100 each.
     settle(cx, window);
     let mut frames: Vec<usize> = cx.read(|cx| view.read(cx).frames.clone());
     frames.dedup();
@@ -1981,7 +1973,7 @@ fn a_note_waiting_from_before_the_first_entries_shows_with_them(cx: &mut TestApp
             })
         })
         .unwrap();
-    // The history shows from the next frame on: the latest entries first.
+    // Only the latest entries should be ready at the next frame.
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .unwrap();
@@ -2051,7 +2043,7 @@ fn block_views_far_off_screen_are_let_go(cx: &mut TestAppContext) {
     assert!(row_top(cx, window, user_row(&feed, 0)).is_some());
     let bound = super::BLOCK_VIEWS + super::RELEASE_EVERY + 20;
     assert!(most <= bound, "{most} views, more than {bound}");
-    // Back at the end, its rows have views again.
+    // Returning to the end restores views for its rows.
     view.update(cx, |view, cx| view.scroll_to_end(cx));
     settle(cx, window);
     let last = keys(&view, cx)
@@ -2069,7 +2061,7 @@ fn a_transcript_not_drawn_takes_its_updates_a_moment_after_they_come(cx: &mut Te
     let (window, view) = open(cx, &feed, AgentFilter::Main, 720.);
     let rows = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).row_count());
     let renders = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).render_count());
-    // Another session shows: the transcript is kept, not drawn.
+    // Switching sessions keeps the transcript without drawing it.
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
@@ -2082,8 +2074,8 @@ fn a_transcript_not_drawn_takes_its_updates_a_moment_after_they_come(cx: &mut Te
         cx.run_until_parked();
     }
     assert_eq!(renders(cx), drawn);
-    // They're made into rows as they come: nothing waits for the frame
-    // that shows the transcript again.
+    // Entries become rows as they arrive even before the transcript is drawn
+    // again.
     assert!(rows(cx) >= before + 100 * 5, "{} rows", rows(cx));
     let waiting = cx.read(|cx| view.read(cx).inbox.take());
     assert!(waiting.snapshot.is_none() && waiting.updates.is_empty());
@@ -2220,7 +2212,7 @@ fn images_are_read_from_the_store_as_they_show(cx: &mut TestAppContext) {
     let drawn = copies(cx);
     assert!(!drawn.is_empty() && drawn.len() < 10, "{drawn:?}");
     assert!(drawn.contains(&40));
-    // The viewer, which can browse all 40, reads only the one it shows.
+    // The viewer can browse all 40 images but reads only the visible one.
     cx.update_window(window, |_, window, cx| {
         window.click(("image", 40u64), cx);
         assert!(window.has_active_image_viewer(cx));
@@ -2228,7 +2220,8 @@ fn images_are_read_from_the_store_as_they_show(cx: &mut TestAppContext) {
     .unwrap();
     settle(cx, window);
     assert_eq!(copies(cx).len(), drawn.len());
-    // The store lets an image go: its tile says so, and its copy goes.
+    // When the store drops an image, its tile indicates the loss and the
+    // cached copy goes too.
     store.borrow_mut().remove(&40);
     view.update(cx, |_, cx| cx.notify());
     settle(cx, window);
@@ -2265,8 +2258,7 @@ fn thumbnails_are_decoded_for_the_zoom(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert!(rem > 16., "{rem}");
-    // The 256 px icon, fit in a tile 7.5 rem high on the screen, and never
-    // made larger than it is.
+    // Fit the icon in a 7.5 rem tile without upscaling it past 256 px.
     let side = (super::row::THUMBNAIL.1 * rem * scale).min(256.) as usize;
     let used = cx.read(|cx| view.read(cx).image_cache.read(cx).used_bytes());
     assert_eq!(used, side * side * 4);
@@ -2278,8 +2270,7 @@ fn image_copies_keep_the_latest_within_their_budget() {
     use gpui_kit::ImageFormat;
     use std::rc::Rc;
 
-    // Ten images of 4 MB: the copies keep the last ones drawn, within
-    // 32 MB.
+    // Of ten 4 MiB images, the 32 MiB cache keeps the most recently drawn.
     let lookup: ImageLookup =
         Rc::new(|id| Some((Arc::from(vec![id as u8; 4 << 20]), ImageFormat::Png)));
     let mut copies = ImageCopies::default();
@@ -2307,7 +2298,7 @@ fn a_label_that_ends_with_the_size_says_it_once() {
         image_caption("photo.jpg, 3.3 MB", 3_500_000),
         "photo.jpg, 3.3 MB"
     );
-    // They round anything under 1 KB up to a kilobyte.
+    // Nonempty images under 1 KB round up to a kilobyte.
     assert_eq!(image_caption("dot.png, 1 KB", 70), "dot.png, 1 KB");
     assert_eq!(image_caption("empty.png, 0 KB", 0), "empty.png, 0 KB");
     // As Studio says it.
@@ -2490,7 +2481,8 @@ fn a_thought_streams_closed_and_expand_thinking_opens_it_in_full(cx: &mut TestAp
         let view = view.read(cx);
         assert!(view.model.is_streaming(0));
     });
-    // Folded by default: one row. Opened: its text's blocks follow.
+    // The default fold shows one row. Expanding it adds the text blocks
+    // below.
     assert_eq!(keys(&view, cx), [RowKey::Thinking(thinking)]);
     view.update(cx, |view, cx| view.toggle(thinking, cx));
     settle(cx, window);
@@ -2572,10 +2564,10 @@ fn a_failed_call_says_why_and_its_details_open(cx: &mut TestAppContext) {
     });
 }
 
-/// A call that ended opens to its content once, as every client shows it:
-/// a read to its lines in a gutter, a message to its text with no
-/// parameters over it, a command to its output under the whole command, an
-/// edit to its diff alone.
+/// Checks that expanding a completed call shows its contents once as in
+/// other clients. Reads have a line number gutter. Messages show the text
+/// without a parameter list. Commands show the full command above the
+/// output. Edits show just the diff.
 #[gpui_kit::test]
 fn a_call_opens_to_its_content_once(cx: &mut TestAppContext) {
     use super::row::{Given, shown_given, shown_output};
@@ -2659,10 +2651,10 @@ fn a_call_opens_to_its_content_once(cx: &mut TestAppContext) {
     });
 }
 
-/// A call's line doesn't say what opening it shows: a message's names whom
-/// it went to, an MCP call's the tool. A write opens to its lines, a failure
-/// to its error, which its line says only as "Failed" (Arko's outcome for a
-/// tool's error), and a call with nothing more to show doesn't open.
+/// Checks that details don't repeat the summary. A message
+/// names the recipient and an MCP call names the tool. Expanding a write
+/// shows its lines. A tool error has Arko's "Failed" label and expands to
+/// the error text. A call without more details can't expand.
 #[gpui_kit::test]
 fn a_calls_line_and_its_content_say_each_thing_once(cx: &mut TestAppContext) {
     use super::row::{call_line, opens, shown_given, shown_output};
@@ -2757,9 +2749,10 @@ fn a_calls_line_and_its_content_say_each_thing_once(cx: &mut TestAppContext) {
     });
 }
 
-/// A command splits into a row for each command its chain joins with `&&`,
-/// `||`, `;` or a new line. A pipeline is one command, and quotes, `$( )`,
-/// a heredoc's body and a line that ends in `\` stay inside theirs.
+/// Checks that a chain gets a row per command separated by `&&`, `||`, `;`,
+/// or a newline. Pipelines stay together. Separators inside quotes, `$( )`,
+/// and heredoc bodies don't split a command. Neither does a newline escaped
+/// by a trailing backslash.
 #[test]
 fn a_chain_splits_where_its_commands_do() {
     let parts = |command: &str| -> Vec<String> {
@@ -2840,8 +2833,9 @@ fn worker_cards_open_the_worker_and_its_own_transcript(cx: &mut TestAppContext) 
         *opened.lock().unwrap(),
         [TranscriptEvent::OpenWorker("r1".into())]
     );
-    // The worker's own transcript: its text, its call, what the user wrote
-    // to it, without the card. It waits on the model now.
+    // The worker transcript shows the worker's text, its call, and the
+    // user's message without a worker card. The worker is waiting for the
+    // model.
     let (_, worker) = open(cx, &feed, AgentFilter::Worker("r1".into()), 720.);
     let rows = keys(&worker, cx);
     assert!(matches!(rows[0], RowKey::Block { .. }));
@@ -2851,8 +2845,8 @@ fn worker_cards_open_the_worker_and_its_own_transcript(cx: &mut TestAppContext) 
     assert_eq!(rows.len(), 4);
 }
 
-/// A worker's worker has its card in the transcript of the worker that
-/// started it and not in the main one.
+/// Checks that a nested worker's card appears in the parent worker's
+/// transcript rather than the main transcript.
 #[gpui_kit::test]
 fn a_workers_worker_has_its_card_with_its_starter(cx: &mut TestAppContext) {
     use arko::remote::WorkerInfo;
@@ -2885,9 +2879,9 @@ fn a_workers_worker_has_its_card_with_its_starter(cx: &mut TestAppContext) {
     assert!(!rows.contains(&RowKey::Worker(r1_card)), "{rows:?}");
 }
 
-/// A worker's failure in the main transcript names the worker that started
-/// it, as Arko's notices do, to the eye and to assistive technology. In its
-/// own transcript a worker doesn't say whose it is again.
+/// Checks that a worker failure in the main transcript names the worker that
+/// started it both on screen and for assistive technology, as Arko's notices
+/// do. The worker's own transcript omits the repeated attribution.
 #[gpui_kit::test]
 fn a_failure_in_the_main_transcript_names_the_worker_that_started_it(cx: &mut TestAppContext) {
     use arko::remote::WorkerInfo;
@@ -2960,10 +2954,10 @@ fn a_stop_in_the_main_transcript_names_the_worker_that_started_it(cx: &mut TestA
     );
 }
 
-/// A worker's message to the user shows in every view of the main
-/// transcript under "r3 to you", which assistive technology hears and the
-/// row's height counts. In the worker's own transcript the message has no
-/// line over it, and it is heard as the agent's words.
+/// Checks that all main transcript views label a worker message "r3 to you".
+/// The label counts toward row height and is announced to assistive
+/// technology. The worker's own transcript omits the label and announces the
+/// message as agent text.
 #[gpui_kit::test]
 fn a_workers_message_to_the_user_says_whose_it_is(cx: &mut TestAppContext) {
     start(cx);
@@ -3074,8 +3068,8 @@ fn a_worker_card_says_its_profile(cx: &mut TestAppContext) {
     assert_eq!(label.as_ref(), "Worker r1, Fix the parser, 3d-judge");
 }
 
-/// A worker's card names its model and effort only when they aren't the ones
-/// workers start with, in the card and in its name for assistive technology.
+/// Checks that both the visible card and its accessible name mention a
+/// worker's model and effort only when they differ from the worker defaults.
 #[gpui_kit::test]
 fn a_worker_card_names_its_model_and_effort_only_when_they_are_not_the_usual(
     cx: &mut TestAppContext,
@@ -3165,9 +3159,9 @@ fn a_worker_card_names_its_model_and_effort_only_when_they_are_not_the_usual(
     );
 }
 
-/// Quiet shows a worker that started at once as its card alone. A start that
-/// is still running, queued or refused shows as a call, and Full and
-/// Messages keep every call.
+/// Checks that Quiet shows only the card for a worker that starts
+/// immediately. A pending, queued, or refused start appears as a call. Full
+/// and Messages retain every call.
 #[gpui_kit::test]
 fn quiet_shows_a_started_worker_as_its_card_alone(cx: &mut TestAppContext) {
     start(cx);
@@ -3263,7 +3257,7 @@ fn quiet_shows_a_started_worker_as_its_card_alone(cx: &mut TestAppContext) {
             RowKey::Call(calls[3]),
         ]
     );
-    // One count for the turn's calls, where its first was.
+    // The turn's call count appears in place of the first call.
     assert_eq!(
         rows(cx, View::Messages),
         [
@@ -3431,11 +3425,11 @@ fn a_selection_across_rows_copies_with_the_keyboard(cx: &mut TestAppContext) {
     assert!(copied.contains("bold"), "{copied:?}");
 }
 
-/// A selection across the rows of one long message holds while its rows
-/// scroll out of the list and back, a turn of the wheel at a time. In every
-/// frame, each row it covers on screen shows its part, and the selection is
-/// the same at the end. Copy takes all of it, its paragraphs a blank line
-/// apart, also while the row the drag started in is out of the list.
+/// Checks that a selection across a long message survives scrolling its rows
+/// out of the list and back one wheel step at a time. Each visible row shows
+/// its part of the selection in every frame. Copy includes all paragraphs
+/// separated by blank lines even when the drag started in a row now off
+/// screen.
 #[gpui_kit::test]
 fn a_selection_across_a_long_messages_rows_survives_scrolling(cx: &mut TestAppContext) {
     use gpui_kit::base::TextSelection;
@@ -3492,7 +3486,6 @@ fn a_selection_across_a_long_messages_rows_survives_scrolling(cx: &mut TestAppCo
     assert!(whole.contains(&middle), "{whole:?}");
     assert!(whole.contains("\n\nParagraph 4"), "{whole:?}");
     assert!(!whole.contains(&paragraphs[3]), "{whole:?}");
-    // Copy takes it all, its paragraphs a blank line apart.
     cx.update_window(window, |_, window, cx| window.press("secondary-c", cx))
         .unwrap();
     let copied = cx
@@ -3555,13 +3548,13 @@ fn a_selection_across_a_long_messages_rows_survives_scrolling(cx: &mut TestAppCo
         wheel(cx, -120.);
         check(cx, &format!("away, step {step}"));
     }
-    // The first rows are out of the list: nothing of them is drawn.
+    // The first rows have scrolled out of the list and aren't drawn.
     cx.update_window(window, |_, window, _| {
         assert!(window.try_find(super::row::element_id(key(0))).is_none());
     })
     .unwrap();
-    // The keyboard's Copy still takes all of it, though the row the drag
-    // started in, which holds the focus, isn't drawn.
+    // The row where the drag began still holds focus off screen. The
+    // keyboard shortcut must copy the entire selection.
     let focused = cx
         .update_window(window, |_, window, cx| {
             let doc = view.read(cx).ui[&reply].doc.as_ref().unwrap();
@@ -3662,9 +3655,9 @@ fn clipboard_text(cx: &mut TestAppContext) -> String {
         .unwrap_or_default()
 }
 
-/// A right-click on selected text of the conversation opens the menu of
-/// selected text, whose Copy copies the whole selection, across the rows of
-/// a long message, also once its first rows have left the list.
+/// Checks that right-clicking selected text opens the selection menu. Copy
+/// includes the entire selection across rows of a long message even after
+/// the first rows leave the list.
 #[gpui_kit::test]
 fn copy_in_the_menu_of_selected_text_copies_the_whole_selection(cx: &mut TestAppContext) {
     use gpui_kit::ClipboardItem;
@@ -3692,8 +3685,8 @@ fn copy_in_the_menu_of_selected_text_copies_the_whole_selection(cx: &mut TestApp
         .unwrap();
     scroll_to_row(cx, &view, first);
     settle(cx, window);
-    // Where the words of block `block` are: one line at the bottom of its
-    // row, in the reading column.
+    // Locates the text of block `block` on the single line at the bottom of
+    // its row in the reading column.
     let words = |cx: &mut TestAppContext, block: usize, x: f32| {
         cx.update_window(window, |_, window, _| {
             let row = window.find(super::row::element_id(key(block))).bounds();
@@ -3747,8 +3740,8 @@ fn copy_in_the_menu_of_selected_text_copies_the_whole_selection(cx: &mut TestApp
     assert_eq!(clipboard_text(cx), whole.trim());
 }
 
-/// A point on the words of the row `key`: one line at the bottom of its row,
-/// `x` into the reading column's text.
+/// Returns a point `x` into the reading column's text on the single line at
+/// the bottom of row `key`.
 fn on_words(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -3773,10 +3766,10 @@ fn block_of(id: u64, source: bool) -> RowKey {
     }
 }
 
-/// A right-click on a reply's text offers Copy, Select All and View source,
-/// which switches that reply, and no other, to its source. The menu reads
-/// View formatted then, and has no Select All, as plain text has none. The
-/// text of a message and of a reply shown as written have no such item.
+/// Checks that right-clicking a formatted reply offers Copy, Select All, and
+/// View source. Only this reply switches to source. Its menu then offers
+/// View formatted and omits Select All because the text is plain. User
+/// messages and replies shown as written have no view switch.
 #[gpui_kit::test]
 fn the_menu_of_a_replys_text_offers_view_source(cx: &mut TestAppContext) {
     start(cx);
@@ -3808,7 +3801,6 @@ fn the_menu_of_a_replys_text_offers_view_source(cx: &mut TestAppContext) {
     assert!(source(cx, second));
     assert!(!source(cx, first));
 
-    // As source, the text is plain: Copy, and View formatted.
     let point = on_words(cx, window, block_of(second, true), 20.);
     right_click_at(cx, window, point);
     let labels = menu_labels(cx, window).expect("the menu opened");
@@ -4009,8 +4001,8 @@ fn the_sessions_source_view_sets_every_reply_and_each_reply_can_differ(cx: &mut 
     settle(cx, window);
     assert_eq!(sources(cx), [false, false, false, false]);
 
-    // With Markdown off every reply shows as written, and the session's
-    // view and the replies' menus have nothing to change.
+    // Checks that disabling Markdown shows all replies as written and
+    // removes the view switch from the session and reply menus.
     cx.update(|cx| prefs::update(cx, |prefs| prefs.appearance.render_markdown = false));
     settle(cx, window);
     assert_eq!(sources(cx), [true, true, true, true]);
@@ -4096,13 +4088,14 @@ fn the_sessions_source_view_can_change_while_a_reply_streams(cx: &mut TestAppCon
             })
             .collect()
     };
-    // The top of the user's message, which streaming below never moves.
+    // Streaming below the user's message should leave its top edge in place.
     let message_top = row_top(cx, window, RowKey::User(user));
     let views = block_views(cx);
     assert_eq!(views.len(), 3, "a paragraph, a heading, and a list begun");
     assert_eq!(rows(cx), [false, false, false]);
 
-    // On in the middle of the stream: the blocks so far are source rows.
+    // Switching to source midstream converts the blocks so far to source
+    // rows.
     cx.update(|cx| super::set_show_source(true, cx));
     settle(cx, window);
     assert_eq!(rows(cx), [true, true, true]);
@@ -4117,7 +4110,7 @@ fn the_sessions_source_view_can_change_while_a_reply_streams(cx: &mut TestAppCon
     assert_eq!(row_top(cx, window, RowKey::User(user)), message_top);
     assert!(cx.read(|cx| view.read(cx).is_following(cx)));
 
-    // Off again, with more to come: the same block views, no longer made.
+    // Switching back before the stream ends reuses the earlier block views.
     cx.update(|cx| super::set_show_source(false, cx));
     settle(cx, window);
     assert!(rows(cx).iter().all(|source| !*source));
@@ -4243,11 +4236,10 @@ fn the_menu_key_opens_the_menu_of_a_replys_text(cx: &mut TestAppContext) {
     cx.read(|cx| assert!(!view.read(cx).shows_source(reply)));
 }
 
-/// A selection from the user's message, across the reply and the next
-/// message, into a second reply holds while the messages it starts in
-/// scroll out of the list and back. Its ends stay where they were, the
-/// parts out of sight are copied with the rest, and they show as selected
-/// again when they come back.
+/// Checks a selection from the first user message through a reply and the
+/// next message into the second reply. Scrolling the first rows out of the
+/// list and back preserves both endpoints. Copy includes off-screen text.
+/// When the rows return, they still show the selection.
 #[gpui_kit::test]
 fn a_selection_across_messages_survives_scrolling(cx: &mut TestAppContext) {
     use gpui_kit::ClipboardItem;
@@ -4444,7 +4436,7 @@ fn a_running_call_that_can_move_offers_move_to_background(cx: &mut TestAppContex
     .unwrap();
     cx.run_until_parked();
     assert_eq!(*events.borrow(), [TranscriptEvent::MoveToBackground(item)]);
-    // It moved, or ended: the status no longer lists it.
+    // A call drops out of the status list when it moves or ends.
     view.update(cx, |view, cx| view.set_movable(&[], cx));
     settle(cx, window);
     assert!(!drawn(cx, window, ("move-call", item)));
@@ -4457,9 +4449,9 @@ fn moved(job: Uuid) -> String {
     )
 }
 
-/// A call that moved to the background says so. While its job runs, its
-/// row says for how long and offers Stop, and once the job ends it says how
-/// it ended, as Arko words it, without Stop.
+/// Checks that the row marks a background call and shows its elapsed time
+/// and Stop while the job runs. When the job ends, the row shows Arko's
+/// outcome and removes Stop.
 #[gpui_kit::test]
 fn a_call_in_the_background_follows_its_job(cx: &mut TestAppContext) {
     use super::row::JobLine;
@@ -4508,8 +4500,8 @@ fn a_call_in_the_background_follows_its_job(cx: &mut TestAppContext) {
         })
     );
     assert_eq!(super::row::job_time(3 * 60_000 + 5_000), "3 min");
-    // Its time goes on, a minute at a time: the next draw is as the fourth
-    // minute starts.
+    // Elapsed time advances in whole minutes. The next draw is at the start
+    // of the fourth minute.
     assert!(cx.read(|cx| view.read(cx).ticker.is_some()));
     assert_eq!(
         cx.read(|cx| view.read(cx).tick_every),
@@ -4526,7 +4518,7 @@ fn a_call_in_the_background_follows_its_job(cx: &mut TestAppContext) {
         [TranscriptEvent::StopJob(job.to_string().into())]
     );
 
-    // The jobs end: one finished, one stopped, one failed.
+    // One job finished, one stopped, and one failed.
     feed.job_ended(calls[0].1, JobState::Finished, None);
     feed.job_ended(calls[1].1, JobState::Stopped, None);
     feed.job_ended(calls[2].1, JobState::Failed, Some("exit 1".into()));
@@ -4621,9 +4613,9 @@ fn drawn_in(
     .unwrap()
 }
 
-/// A Quiet row offers what its calls offer while they or their jobs run,
-/// Move to background and Stop, on its line, open or not. The calls' lines
-/// on its rail don't offer them again.
+/// Checks that a Quiet row offers Move to background and Stop for active
+/// calls and jobs whether open or closed. Calls on its rail omit the
+/// duplicate controls.
 #[gpui_kit::test]
 fn a_quiet_rows_line_offers_move_and_stop(cx: &mut TestAppContext) {
     use arko::remote::{JobKind, JobState, MAIN_AGENT};
@@ -4720,10 +4712,10 @@ fn a_quiet_rows_line_offers_move_and_stop(cx: &mut TestAppContext) {
     assert!(!drawn(cx, window, stop_button));
 }
 
-/// A reopened session's transcript shows the turns Arko started for news (a
-/// monitor's alert or warning, a background job's end, the workers' news)
-/// as the notices the live transcript showed, not as messages of the
-/// user's. Only the user's own messages can be edited.
+/// Checks that a reopened session preserves notices for turns Arko started
+/// in response to monitor alerts or warnings, completed background jobs, and
+/// worker updates. As in a live session, these aren't user messages. Only
+/// user messages are editable.
 #[gpui_kit::test]
 fn a_reopened_sessions_turns_for_news_show_as_notices(cx: &mut TestAppContext) {
     use arko_ai::Message;
@@ -4792,8 +4784,8 @@ fn a_reopened_sessions_turns_for_news_show_as_notices(cx: &mut TestAppContext) {
             "News from workers",
         ]
     );
-    // Alt+↑ edits the user's first message, the one that started a turn of
-    // its own, and an edit of it removes the second and the six replies.
+    // Alt+↑ edits the first message because it started its own turn. Editing
+    // it removes the second message and six replies.
     let first = ids_of(&feed, Kind::User)[0];
     assert_eq!(ids_of(&feed, Kind::User).len(), 2);
     cx.read(|cx| {
@@ -4804,8 +4796,8 @@ fn a_reopened_sessions_turns_for_news_show_as_notices(cx: &mut TestAppContext) {
     });
 }
 
-/// A monitor's call, as Arko feeds it: the call, the monitor's start, then
-/// the call's result. Gives the call's ID.
+/// Feeds the call, monitor start, and call result in Arko's event order.
+/// Returns the call ID.
 fn monitor_call(feed: &Feed, job: Uuid, started: i64, ends_at: i64) -> Uuid {
     use arko::remote::{JobKind, JobStart, MAIN_AGENT};
 
@@ -4834,11 +4826,10 @@ fn monitor_call(feed: &Feed, job: Uuid, started: i64, ends_at: i64) -> Uuid {
     call
 }
 
-/// A call that started a monitor shows it while it runs, with its alerts,
-/// when it ends and Stop, and follows its alerts and rearms. Once it ends,
-/// the row says how, in the words of the call's own line: after its time,
-/// stopped, or with the failure mark when its command failed or Arko
-/// stopped.
+/// Checks that a running monitor's row shows its alert count, end time, and
+/// Stop. Alerts and extensions update the row. Afterward the row matches the
+/// call summary. It indicates expiry or a stop and shows a failure mark if
+/// the command failed or Arko stopped.
 #[gpui_kit::test]
 fn a_monitors_call_follows_the_monitor(cx: &mut TestAppContext) {
     use super::row::{JobLine, monitoring};
@@ -4847,8 +4838,9 @@ fn a_monitors_call_follows_the_monitor(cx: &mut TestAppContext) {
     start(cx);
     let feed = Feed::new("main");
     feed.user("Watch the server", Source::App, Delivery::Turn);
-    // They started 30 minutes ago (by the feed's clock, which times their
-    // ends), and the rows are read 8 minutes after.
+    // The feed clock puts the start just over 30 minutes ago for the end
+    // events. The view clock initially shows the rows 8 minutes and 10
+    // seconds after the start.
     let started = chrono::Utc::now().timestamp_millis() - 30 * 60_000 - 5_000;
     let ends_at = started + 30 * 60_000;
     let jobs: Vec<Uuid> = (0..4)
@@ -4879,7 +4871,7 @@ fn a_monitors_call_follows_the_monitor(cx: &mut TestAppContext) {
     );
     assert!(drawn(cx, window, ("stop-job", items[0])));
 
-    // It alerted three times: 21 min 50 s are left, which read as 22.
+    // After three alerts, the remaining 21 min 50 s rounds up to 22 min.
     feed.job_changed(jobs[0], 3, ends_at);
     settle(cx, window);
     assert_eq!(
@@ -4931,8 +4923,8 @@ fn a_monitors_call_follows_the_monitor(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*events.borrow(), [TranscriptEvent::StopJob(job(0))]);
 
-    // They end: one after its time, one stopped, one whose command failed,
-    // and one that Arko's end stopped.
+    // One monitor expires, one stops, one command fails, and Arko's
+    // shutdown interrupts the last monitor.
     feed.job_changed(jobs[0], 4, ends_at);
     feed.job_changed(jobs[1], 1, ends_at + 10 * 60_000);
     feed.job_ended(jobs[0], JobState::Expired, None);
@@ -4954,7 +4946,7 @@ fn a_monitors_call_follows_the_monitor(cx: &mut TestAppContext) {
                 failed,
             })
         );
-        // The call's own line, which the feed keeps, says the same.
+        // The call summary retained in the feed reports the same outcome.
         let outcome = cx.read(|cx| {
             let view = view.read(cx);
             view.model.entry(items[ix]).unwrap().item.outcome.clone()
@@ -5094,10 +5086,10 @@ fn a_keystroke_beside_the_transcript_does_not_draw_it(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| transcript.read(cx).render_count()) > before);
 }
 
-/// Subscribing copies the session's history under the feed's lock: the
-/// view takes it on a background thread and shows it with the next frame.
-/// A row opened before then (as a window opening a call does) opens once
-/// its entry comes.
+/// Checks that the view subscribes on a background thread and shows the
+/// history in the next frame. Subscribing copies the history under the feed
+/// lock. If the window requests an open row before the history arrives, the
+/// row opens when its entry arrives.
 #[gpui_kit::test]
 fn the_history_comes_off_the_ui_thread_and_rows_opened_before_stay_open(cx: &mut TestAppContext) {
     start(cx);
@@ -5121,7 +5113,7 @@ fn the_history_comes_off_the_ui_thread_and_rows_opened_before_stay_open(cx: &mut
             gpui_kit::open_window(options(800., 600.), cx, |window, cx| {
                 cx.new(|cx| {
                     let mut view = TranscriptView::new(&opened, AgentFilter::Main, window, cx);
-                    // Made with nothing yet: the history comes later.
+                    // History arrives after the view opens.
                     assert!(view.model.entries().is_empty());
                     view.set_expanded(call_item, true, cx);
                     view
@@ -5140,10 +5132,11 @@ fn the_history_comes_off_the_ui_thread_and_rows_opened_before_stay_open(cx: &mut
     });
 }
 
-/// A user's message is a bubble at the right of the reading column, as wide
-/// as its words up to half the column. A narrow column lets it take the width
-/// of a comfortable line, and a very narrow one all of it. Its actions sit in
-/// a row under it, at its right edge, and showing them moves nothing.
+/// Checks that user messages align with the reading column's right edge.
+/// Bubbles fit their text up to half the column width. Narrower layouts
+/// allow a comfortable line or the entire column on very narrow screens.
+/// Actions appear below the bubble at its right edge without shifting the
+/// layout.
 #[gpui_kit::test]
 fn a_users_message_is_a_bubble_at_the_right_of_the_column(cx: &mut TestAppContext) {
     start(cx);
@@ -5161,8 +5154,6 @@ fn a_users_message_is_a_bubble_at_the_right_of_the_column(cx: &mut TestAppContex
     let rem = cx
         .update_window(window, |_, window, _| f32::from(window.rem_size()))
         .unwrap();
-    // The window's width, and the long message's widest: half the column,
-    // a comfortable line, the whole column.
     type Widest = fn(f32, f32) -> f32;
     // The short message on one line, inside the bubble's padding.
     let words = cx
@@ -5177,8 +5168,7 @@ fn a_users_message_is_a_bubble_at_the_right_of_the_column(cx: &mut TestAppContex
             f32::from(line.width) + 1.5 * rem
         })
         .unwrap();
-    // Wide, then narrower, then wide again: the bubbles take their widths
-    // back as the column widens.
+    // Widening the column again should restore the original bubble widths.
     let widths: [(f32, Widest); 4] = [
         (800., |column, _| column / 2.),
         (480., |_, rem| 17.5 * rem),
@@ -5189,8 +5179,8 @@ fn a_users_message_is_a_bubble_at_the_right_of_the_column(cx: &mut TestAppContex
         cx.simulate_window_resize(window, size(px(width), px(600.)));
         settle(cx, window);
         cx.update_window(window, |_, window, _| {
-            // The reading column: at most 46 rem, centred, with 1 rem inside
-            // each side.
+            // The centred reading column is at most 46 rem wide and has 1
+            // rem of padding on each side.
             let column = width.min(46. * rem) - 2. * rem;
             let right = px((width + column) / 2.);
             let short_bubble = window.find(("user-message", short)).bounds();
@@ -5236,9 +5226,9 @@ fn a_users_message_is_a_bubble_at_the_right_of_the_column(cx: &mut TestAppContex
     assert_eq!(place(cx), before);
 }
 
-/// A conversation as a session opened again reads it: the user's message,
-/// then its turn's reply (or, without one, a notice that it stopped) and
-/// footer. A message that isn't `changeable` can't be sent again.
+/// Builds a reopened conversation with a user message, a reply or stop
+/// notice, and a footer. The message can be sent again only if `changeable`
+/// is true.
 fn ended_turn(replied: bool, changeable: bool) -> Feed {
     let mut message = arko::remote::Item::new(Kind::User, "Name a fruit.");
     message.id = 1;
@@ -5261,8 +5251,9 @@ fn ended_turn(replied: bool, changeable: bool) -> Feed {
     feed
 }
 
-/// The right edge of the reading column's text in a window `width` wide:
-/// the column is at most 46 rem, centred, with 1 rem inside each side.
+/// Returns the right edge of text in the reading column for a window of
+/// width `width`. The centred column is at most 46 rem wide with 1 rem of
+/// padding per side.
 fn column_right(width: f32, rem: Pixels) -> Pixels {
     let rem = f32::from(rem);
     let column = width.min(46. * rem) - 2. * rem;
@@ -5276,8 +5267,8 @@ fn column_left(width: f32, rem: Pixels) -> Pixels {
     px((width - column) / 2.)
 }
 
-/// The line after a turn (its time and cost) starts at the column's edge,
-/// where the reply's text does, also with Regenerate at its right.
+/// Checks that the time and cost in the footer align with the left edge of
+/// the reply even when Regenerate appears on the right.
 #[gpui_kit::test]
 fn the_line_after_a_turn_starts_where_the_reply_does(cx: &mut TestAppContext) {
     start(cx);
@@ -5298,8 +5289,9 @@ fn the_line_after_a_turn_starts_where_the_reply_does(cx: &mut TestAppContext) {
     }
 }
 
-/// Regenerate sits alone at the right end of the latest reply's actions,
-/// away from Copy and the menu, in a wide window and in a narrow one. The message it sends again offers it no longer.
+/// Checks that Regenerate sits on the far right of the latest reply's
+/// actions in wide and narrow windows. It stays separate from Copy and the
+/// menu and is absent from the original message.
 #[gpui_kit::test]
 fn regenerate_sits_alone_at_the_right_end_of_the_reply(cx: &mut TestAppContext) {
     start(cx);
@@ -5328,14 +5320,13 @@ fn regenerate_sits_alone_at_the_right_end_of_the_reply(cx: &mut TestAppContext) 
     }
 }
 
-/// A turn that ended without a reply offers Regenerate at the right end
-/// of its last line, where the reply would be: its footer, or in the
-/// Messages view, which hides footers, the notice that says it stopped.
-/// The line keeps its height, and the pointer over it shows Regenerate.
+/// Checks that a turn without a reply offers Regenerate on hover at the
+/// right end of its footer. Messages hides footers, so the button appears on
+/// the stop notice instead. In either case, the line keeps its height.
 #[gpui_kit::test]
 fn a_turn_without_a_reply_offers_regenerate_on_its_last_line(cx: &mut TestAppContext) {
     start(cx);
-    // The same turn, but its message can't be sent again: no Regenerate.
+    // A message that can't be sent again has no Regenerate button.
     let plain = ended_turn(false, false);
     let (window, view) = open(cx, &plain, AgentFilter::Main, 600.);
     assert_eq!(cx.read(|cx| view.read(cx).regenerate_entry()), None);
@@ -5363,7 +5354,7 @@ fn a_turn_without_a_reply_offers_regenerate_on_its_last_line(cx: &mut TestAppCon
         let row = window.find(super::row::element_id(line)).bounds();
         let regenerate = window.find(("regenerate", footer)).bounds();
         assert_eq!(regenerate.right(), column_right(800., rem));
-        // Laid over the line, centred on it: the line is no taller.
+        // The button is vertically centred without making the line taller.
         assert_eq!(row.size.height, plain_height);
         assert!((regenerate.bottom() - row.bottom()).abs() <= px(3.));
         assert!(window.try_find(("regenerate", message)).is_none());
@@ -5460,7 +5451,7 @@ fn a_note_waits_below_the_streaming_reply_until_the_agent_reads_it(cx: &mut Test
             window.find(note_row.clone()).label(),
             Some("You, pending, Keep the old name.")
         );
-        // The keyboard on it: the last row.
+        // Keyboard focus starts on the last row.
         view.update(cx, |view, cx| view.focus_rows(window, cx));
     })
     .unwrap();
@@ -5544,10 +5535,10 @@ fn notes_show_in_every_view(
     }
 }
 
-/// A note the agent hasn't read shows at the end of every view, however it
-/// came: while a call runs, right after another note, as the agent takes an
-/// earlier one, and as the turn ends. Taken with the next message, each
-/// shows once, where the agent read it.
+/// Checks that unread notes stay at the end in every view. They can arrive
+/// during a call, after another note, while the agent reads a previous note,
+/// or as the turn ends. Each note appears once where the agent read it with
+/// the next message.
 #[gpui_kit::test]
 fn every_note_not_read_yet_shows_in_every_view(cx: &mut TestAppContext) {
     start(cx);
@@ -5612,11 +5603,11 @@ fn every_note_not_read_yet_shows_in_every_view(cx: &mut TestAppContext) {
     notes_show_in_every_view(cx, window, &view, &feed);
 }
 
-/// A card of the agent's questions is one line while they are open (the
-/// answer panel has them). Once one settles, the card is a box with the
-/// line as its heading, and each settled question joins the record in it
-/// with what became of it, numbered in its ask. The agent's ids, which go
-/// on across conversations, are never shown or heard.
+/// Checks that a card occupies a single line while all questions are open in
+/// the answer panel. Once a question settles, the line becomes the heading
+/// of a box. The box records each settled question and its outcome by number
+/// within the group. The agent's question IDs span conversations and are
+/// neither displayed nor announced.
 #[gpui_kit::test]
 fn a_question_card_is_a_line_until_its_questions_settle(cx: &mut TestAppContext) {
     use arko::questions::QuestionState;
@@ -5624,7 +5615,6 @@ fn a_question_card_is_a_line_until_its_questions_settle(cx: &mut TestAppContext)
     start(cx);
     let feed = Feed::new("main");
     feed.user("Tidy the parser.", Source::App, Delivery::Turn);
-    // A later conversation's questions: their ids go on from the first's.
     let card = crate::questions::ask(
         &feed,
         &[
@@ -5691,7 +5681,7 @@ fn a_question_card_is_a_line_until_its_questions_settle(cx: &mut TestAppContext)
     );
     assert!((0..4).all(|n| shows(cx, n)));
     assert!(!shows(cx, 4), "still open");
-    // A box now, its line inside the padding.
+    // The heading now sits inside the box padding.
     assert!(line_x(cx) > bare + px(8.));
     // The answer given in the answer panel is the user's bubble under the
     // card, and the other outcomes stay in it.
@@ -5709,10 +5699,10 @@ fn a_question_card_is_a_line_until_its_questions_settle(cx: &mut TestAppContext)
     .unwrap();
 }
 
-/// The answers given in the answer panel are a bubble of the user's under
-/// the card, at the column's right like the user's messages and tagged
-/// like a typed answer. Each carries its question's number when the ask
-/// numbered them, and an answer to a lone question has none.
+/// Checks that answers from the panel appear below the card in a user
+/// bubble. It aligns with messages on the right and has the same tag as a
+/// typed answer. Answers carry their question numbers except for a single
+/// unnumbered question.
 #[gpui_kit::test]
 fn answers_given_in_the_panel_are_a_bubble_under_the_card(cx: &mut TestAppContext) {
     use arko::questions::QuestionState;
@@ -5826,9 +5816,9 @@ fn answers_given_in_the_panel_are_found_and_copied(cx: &mut TestAppContext) {
     assert_eq!(copied, "The release branch");
 }
 
-/// What became of a question, under its words in the record, is found in
-/// reading order, between its words and the next question's, and copied as
-/// selected, alone or with the questions around it.
+/// Checks that Find visits each outcome after its question and before the
+/// next question. Copy includes the selected outcome either alone or with
+/// adjacent questions.
 #[gpui_kit::test]
 fn what_became_of_a_question_is_found_and_copied(cx: &mut TestAppContext) {
     use super::find::{Place, QuestionPart};
@@ -5866,7 +5856,7 @@ fn what_became_of_a_question_is_found_and_copied(cx: &mut TestAppContext) {
     };
     assert_eq!(cx.read(|cx| view.read(cx).find_status().total), 2);
     assert_eq!(matches(cx), [0, 1, 1]);
-    // In reading order: the first match is the outcome's.
+    // The outcome contains the first match in reading order.
     view.update(cx, |view, cx| view.find_next(true, cx));
     settle(cx, window);
     let status = cx.read(|cx| view.read(cx).find_status());
@@ -5917,8 +5907,9 @@ fn what_became_of_a_question_is_found_and_copied(cx: &mut TestAppContext) {
     );
 }
 
-/// The line of a card with questions open asks for the answer panel on
-/// that card, by a click or Enter. Once they are all settled it's text.
+/// Checks that a click or Enter on a card heading opens the answer panel for
+/// that card while questions remain open. Once all questions settle, the
+/// heading is plain text.
 #[gpui_kit::test]
 fn the_line_of_a_card_opens_the_answer_panel(cx: &mut TestAppContext) {
     start(cx);

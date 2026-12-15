@@ -1,6 +1,6 @@
-//! Test helpers: arko's mock model server on a runtime of its own, real
-//! sessions in a temporary Arko folder, and waiting from GPUI's test
-//! executor for what the engine's threads do.
+//! Test helpers run Arko's mock model server on a separate runtime and
+//! real sessions in a temporary Arko folder. GPUI's test executor can
+//! wait for work on the engine threads.
 
 use std::future::Future;
 use std::path::Path;
@@ -19,8 +19,8 @@ pub const WAIT: Duration = Duration::from_secs(30);
 /// An answer the mock model server gives a request.
 pub type Answer = Pin<Box<dyn Future<Output = String> + Send>>;
 
-/// arko's mock model server, on a runtime of its own (the app's GPUI tests
-/// have none), with every request body it got.
+/// Arko's mock model server and the request bodies it received. It needs
+/// its own runtime because the app's GPUI tests have none.
 pub struct Mock {
     runtime: tokio::runtime::Runtime,
     server: Option<ModelServer>,
@@ -28,8 +28,9 @@ pub struct Mock {
 }
 
 impl Mock {
-    /// A server that answers request `index` with body `body` as `respond`
-    /// says (`arko::testing::reply` and friends).
+    /// Starts a server that calls `respond` with each request's index and
+    /// body. Use `arko::testing::reply` or a related helper for the
+    /// answer.
     pub fn start(respond: impl Fn(usize, String) -> Answer + Send + Sync + 'static) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -52,9 +53,9 @@ impl Mock {
         }
     }
 
-    /// Gives every session the server's client. A new one runs luna with
-    /// plain-text replies, and its workers start on luna's API key without
-    /// asking, unless the preferences choose another worker billing.
+    /// Configures every session to use the mock client. New sessions
+    /// default to luna with plain-text replies. Workers use the API key
+    /// without asking unless preferences specify different billing.
     pub fn configure(&self) -> Configure {
         let client = Arc::new(self.server.as_ref().unwrap().client());
         Arc::new(move |options: &mut arko::Options| {
@@ -71,8 +72,8 @@ impl Mock {
         })
     }
 
-    /// As [`configure`](Self::configure), with OpenAI's models reached over
-    /// a ChatGPT login.
+    /// Configures the server as in [`configure`](Self::configure) but
+    /// uses a ChatGPT login for OpenAI models.
     pub fn configure_chatgpt(&self) -> Configure {
         let client = Arc::new(self.server.as_ref().unwrap().chatgpt_client());
         let configure = self.configure();
@@ -85,7 +86,7 @@ impl Mock {
         })
     }
 
-    /// Whether a request body contained `text`.
+    /// Checks whether any request body contained `text`.
     pub fn was_sent(&self, text: &str) -> bool {
         self.bodies
             .lock()
@@ -102,7 +103,7 @@ impl Drop for Mock {
     }
 }
 
-/// A model turn that replies `text`, after `delay`.
+/// Returns a model turn that replies with `text` after `delay`.
 pub fn reply_after(id: &str, text: &str, delay: Duration) -> Answer {
     let reply = arko::testing::reply(id, text);
     Box::pin(async move {
@@ -111,14 +112,15 @@ pub fn reply_after(id: &str, text: &str, delay: Duration) -> Answer {
     })
 }
 
-/// A model turn that replies `text` at once.
+/// Returns a model turn that replies with `text` immediately.
 pub fn reply(id: &str, text: &str) -> Answer {
     let reply = arko::testing::reply(id, text);
     Box::pin(async move { reply })
 }
 
-/// Creates a real session in Arko's folder `root`, working in `workspace`,
-/// whose first message is `message`, and closes it again.
+/// Creates a real session under Arko's `root` folder with `workspace` as
+/// its working directory. Sends `message` as the first message and closes
+/// the session.
 pub fn create_session(root: &Path, workspace: &Path, message: &str) -> SessionId {
     let mock = Mock::start(|_, _| reply("a1", "Done."));
     let mut options = arko::Options {
@@ -170,8 +172,8 @@ pub fn create_session(root: &Path, workspace: &Path, message: &str) -> SessionId
     })
 }
 
-/// Runs the app until `done` holds, letting the engine's threads work in
-/// real time (and GPUI's clock follow), or fails after [`WAIT`].
+/// Runs the app until `done` returns true or fails after [`WAIT`]. The
+/// engine threads run in real time while GPUI's clock advances with them.
 pub fn wait_until(
     cx: &mut TestAppContext,
     what: &str,
@@ -190,39 +192,39 @@ pub fn wait_until(
 }
 
 thread_local! {
-    /// How many times each of the window's views drew, by name.
+    /// Render counts by view name.
     static RENDERS: std::cell::RefCell<std::collections::BTreeMap<&'static str, usize>> =
         std::cell::RefCell::default();
 }
 
-/// Counts a draw of the view `name` (called from the views' `render`).
+/// Counts one draw of view `name` from its `render` method.
 pub fn rendered(name: &'static str) {
     RENDERS.with(|renders| *renders.borrow_mut().entry(name).or_default() += 1);
 }
 
-/// The draws counted since [`count_renders`], by view.
+/// Returns render counts by view since [`count_renders`].
 pub fn renders() -> std::collections::BTreeMap<&'static str, usize> {
     RENDERS.with(|renders| renders.borrow().clone())
 }
 
-/// Starts counting draws again from nothing.
+/// Resets all render counts to zero.
 pub fn count_renders() {
     RENDERS.with(|renders| renders.borrow_mut().clear());
 }
 
 thread_local! {
-    /// How many times a session's attempt to open began waiting for the
-    /// engine's news.
+    /// The number of attempts to open a session that began waiting for
+    /// engine events.
     static ATTEMPT_WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Counts an attempt beginning to wait for its engine's news (called from
-/// the attempt's task).
+/// Counts an attempt when its task starts waiting for engine events.
 pub fn attempt_waits() {
     ATTEMPT_WAITS.with(|waits| waits.set(waits.get() + 1));
 }
 
-/// How many attempts began waiting for their engine's news on this thread.
+/// Returns the number of attempts that started waiting for engine events
+/// on this thread.
 pub fn attempts_waiting() -> usize {
     ATTEMPT_WAITS.with(std::cell::Cell::get)
 }

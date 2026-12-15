@@ -2,8 +2,8 @@
 
 ## Shared Arko folder
 
-Arko Studio shares sessions, keys, message history and user themes with Arko in the terminal.
-Set `ARKO_HOME` to choose the data folder. Otherwise, it uses the platform's data directory.
+Arko Studio shares sessions, keys, message history, and user themes with Arko in the terminal.
+Set `ARKO_HOME` to choose the data folder. Otherwise, Arko uses the platform's data directory.
 
 | Platform | Default Arko folder |
 |---|---|
@@ -11,127 +11,193 @@ Set `ARKO_HOME` to choose the data folder. Otherwise, it uses the platform's dat
 | macOS | `~/Library/Application Support/arko` |
 | Windows | `%LOCALAPPDATA%\arko` |
 
-A session can be open in one app at a time. Close it in the terminal before opening it in
-Arko Studio, or the other way around.
+Only one app can have a session open at a time. To switch apps, close the session in one before
+opening it in the other.
 
-Arko Studio adds these files inside the shared folder.
+Arko Studio adds these files and folders to the shared folder:
 
-| Path | What it holds |
+| Path | Contents |
 |---|---|
 | `studio.json` | App preferences and window layout |
 | `studio-drafts.json` | Unsent message drafts |
-| `studio-notifications.json` | The notification history and the sessions with a dot |
-| `themes/` | User color themes, also listed in Arko's terminal view |
+| `studio-notifications.json` | Notification history and the list of sessions marked with a dot |
+| `themes/` | User color themes available in both apps |
 | `fonts/` | Font files added in Settings |
 | `studio-writing/` | Learned vocabulary and words added to the dictionary |
 
 ## Settings
 
-**Settings** controls appearance, input and defaults for new sessions. Click an open session's
-title to change its live settings in **Session info**, such as whether the agent that started a
-worker gets a copy of your messages to it. It also lists the notes the main agent keeps for the
-session, and you can remove one. On the ChatGPT login, its **Context window** raises the window of
-the main agent's OpenAI model, up to 872k tokens on GPT-5.6 and GPT-6 models, for every session, as
-`/context-window` does. See
+Use **Settings** to change the appearance, input options, and defaults for new sessions.
+
+To change settings in an open session, click its title to open **Session info**. For example,
+you can choose whether the agent that started a worker gets a copy of your messages to that
+worker. You can also review and remove notes the main agent keeps for the session.
+
+If you use a ChatGPT login, **Context window** in **Session info** lets you increase the context
+window for the main agent's OpenAI model. The maximum is 872k tokens on GPT-5.6 and GPT-6 models.
+Like `/context-window`, this setting applies to every session. See
 [Arko's guide to ChatGPT logins](https://github.com/mesa-hills-research/arko/blob/master/docs/chatgpt-logins.md#context-window).
 
-**Settings › Models & accounts** shows discovered credentials and lets you add or replace keys.
-Keys saved there go in your system's keyring (the Keychain, Credential Manager, or the Secret
-Service on Linux), and Arko uses them before the ones the environment sets. Where no keyring is
-reachable, set keys in the environment Arko Studio starts in, then restart it, since it reads its
-environment as it starts. ChatGPT and Claude Code use their existing logins. You can add several
-ChatGPT logins (each a Codex `auth.json`). Arko uses them in order, and the next one takes over
-when the one before it reaches its limit. Make first and Remove change the order and the list. See
-[Arko's documentation](https://github.com/mesa-hills-research/arko) for providers and credential
-discovery.
+### Models & accounts
 
-**Settings › Worker profiles** lists the profiles the main agent starts workers with. A profile is a
-Markdown file in the `profiles` folder of the Arko folder, with a model, an effort and instructions,
-so Arko in the terminal reads the same ones. Add, edit, duplicate and delete your profiles there.
-The page also lists each recent project's and repository's `.arko/profiles`, read only, and the
-older `.agents/profiles` where a project still has one. A profile read from the older folder says
-so. Two switches choose where profiles are kept. **Keep agents' project files out of git** keeps the
-skills, MCP servers and profiles agents save in a project's `.arko` folder out of git, and the other
-makes a project in a subfolder of a git repository read the repository root's profiles too. A change
-to the first also adds or removes Arko's `.gitignore` in the `.arko` folder of each open session's
-project, and their web pages show it. The main agent can save profiles too, for the project unless
-it says otherwise. It asks you first when git would track the folder, when the project isn't in a
-git repository, or when the profile is for every project. See
-[Arko's documentation](https://github.com/mesa-hills-research/arko) for the file format.
+**Settings › Models & accounts** lists the credentials Arko found. Add or replace keys here to
+save them in your system keyring (Keychain on macOS, Credential Manager on Windows, or Secret
+Service on Linux). Arko checks the keyring before it checks environment variables. If the
+keyring is unavailable, set the keys in the environment you launch Arko Studio from. Restart
+the app to pick up the changes.
 
-**Settings › Sessions** sets who chooses the workers' models, whether workers may run on models
-billed per token (**Worker billing**, which asks you first by default), whether new workers on API
-models stop starting once a day's API spend reaches $10 (**Daily API budget**, off by default), how
-many levels of workers a new session allows, whether a worker fails after 10 failed model requests
-in a row (**Worker retry cap**, off by default), and whether the agent that started a worker gets a
-copy of your messages to it (**Message copies**, off by default), along with the other defaults for
-new sessions. Until you set worker billing or the budget there, Arko's `ARKO_WORKER_BILLING` and
-`ARKO_API_BUDGET` settings decide.
+Arko uses your existing ChatGPT and Claude Code logins. You can add several ChatGPT logins
+(one Codex `auth.json` per login). When a login reaches its limit, Arko switches to the next one
+in the list. Use **Make first** to move a login to the top or **Remove** to take it off the list.
+See [Arko's documentation](https://github.com/mesa-hills-research/arko) for providers and
+credential discovery.
 
-**Tools** in Settings › Sessions chooses what new sessions' agents are offered. **Classic** calls
-tools one at a time. **Both** adds `run_code`, which runs the agent's JavaScript to call its tools,
-and **Code** has the agents reach files, the shell and search only from code. Until you set it,
-Arko's `ARKO_TOOLS` decides, else Classic. An open session changes its own in Session info, or with
-`/tools classic`, `/tools both` or `/tools code` in the message field. See
+### Worker profiles
+
+The main agent can start workers from profiles. Each profile is a Markdown file that specifies a
+model, effort level, and instructions. Arko Studio and the terminal app both read the `profiles`
+folder in your Arko data folder. Use **Settings › Worker profiles** to add, edit, duplicate, or
+delete your profiles.
+
+The page also lists read-only profiles from `.arko/profiles` in recent projects and repositories.
+If a project still has an `.agents/profiles` folder, the page identifies profiles from that folder.
+
+Under **Where profiles are kept**, two switches control which project files git ignores and
+where Arko looks for profiles:
+
+- **Keep agents' project files out of git** makes git ignore skills, MCP servers, and profiles that
+  agents save in a project's `.arko` folder. Changing this setting adds or removes Arko's
+  `.gitignore` in that folder for each open session's project. The sessions' web pages reflect
+  the change.
+- **Read the repository’s profiles** also loads profiles from the repository root if the project
+  is in a subfolder of a git repository.
+
+The main agent saves profiles for the current project unless it specifies another scope. It asks
+first if git would track the folder, the project is outside a git repository, or a link takes the
+folder outside the project. It also asks if the project is a general folder like your home folder
+or the profile is for all projects. See [Arko's documentation](https://github.com/mesa-hills-research/arko)
+for the file format.
+
+### Sessions
+
+Use **Settings › Sessions** to set defaults for new sessions. The worker settings include:
+
+| Setting | Effect |
+|---|---|
+| **Models for workers** | Choose who picks each worker's model. |
+| **Worker billing** | Decide whether workers can run on models billed per token. By default Arko asks you first. |
+| **Daily API budget** | Prevent new workers from starting on API models once the day's API spending reaches $10. Off by default. |
+| **Worker depth** | Set the maximum number of levels of workers. |
+| **Worker retry cap** | Fail a worker after 10 consecutive failed model requests. Off by default. |
+| **Message copies** | Send a copy of each message you send a worker to the agent that started it. Off by default. |
+
+Until you set **Worker billing** or **Daily API budget** here, Arko uses `ARKO_WORKER_BILLING`
+and `ARKO_API_BUDGET` for the respective settings.
+
+#### Tools
+
+Choose how agents use tools in new sessions:
+
+- **Classic** lets agents call one tool at a time.
+- **Both** also offers `run_code`. Agents can write JavaScript that calls their tools.
+- **Code** requires agents to use code for file access, shell commands, and searches.
+
+Until you choose a mode, Arko uses `ARKO_TOOLS` if set and **Classic** otherwise. For an open
+session, change the mode in **Session info** or enter `/tools classic`, `/tools both`, or
+`/tools code` in the message box.
+
+Arko Studio runs the JavaScript in a child process. See
 [Arko's code mode guide](https://github.com/mesa-hills-research/arko/blob/master/docs/code-mode.md).
-The code runs in a child process, which is Arko Studio itself started with the argument
-`code-runner`.
 
-Under **Names**, **Session names** chooses how a new session is named. **First words** uses the start
-of its first message, cut to 30 display columns. **Named by a model** asks a model in the background,
-and the first message goes to the provider that runs it. The ways are Haiku 5.5 on your Claude plan,
-GPT-6 Luna on your ChatGPT plan, and the same two models with your Anthropic and OpenAI API keys, which
-bill per token and start off. A checkbox turns each on, the arrows set the order, and a way that can't
-run says what it lacks. A way that fails, gives no usable name or sends nothing for two minutes hands
-over to the next, and one that is still working is never cut off. The first words stay the name when
-none works. A name you give a session is never replaced, and a name that arrives after you close the
-session is kept for the next time you open it. Arko in the terminal reads the same setting
-(`session-names.json`) and changes it with `/session-names`.
+#### Names
 
-**Settings › Extensions** lists the MCP servers and skills sessions get. Its **Approvals** group
-says what agents may add without asking you. **Ask before adding MCP servers** is on until you turn
-it off, which asks first, and **Review project skills** makes agents ask before they save a skill in
-the project too. The web pages of open sessions show a change at once. A skill or a server an agent
-added says when and why, and **Remove** takes it away after asking. Each recent project's
-`.arko/mcp.json`, where agents add the project's servers, is listed with its `.mcp.json`, each with
-the answer Arko remembers and **Forget answer**. Arko's built-in skills have a switch for all of
-them and one for each. A session opened or resumed after a change gets it, and a session already
-open keeps its skills. A switch you haven't used leaves its part to Arko's `ARKO_BUILTIN_SKILLS` and
-`ARKO_BUILTIN_SKILLS_OFF` settings.
+**Session names** has two options. **First words** uses the start of the first message up to 30
+display columns. **Named by a model** sends the first message to the model's provider in the
+background.
 
-Each open Agent session runs its own copy of every MCP server, so close the sessions you aren't
-using. Chat sessions run none. A launcher such as `npx -y` adds a wrapper process to each copy, so
-`node path/to/server.js` is lighter.
+You can use Haiku 5.5 on your Claude plan or GPT-6 Luna on your ChatGPT plan. The same models are
+available with an Anthropic or OpenAI API key respectively. Both API options bill per token and
+are off by default.
 
-A worker the agent gave only some of its skills or MCP servers says how many in the workers panel,
-such as "sonnet · xhigh · impl-light · 2 skills · no MCP", with their names on hover.
+Use the checkboxes to enable options and the arrows to set the order. If an option is unavailable,
+Arko shows what's missing. It tries the next option if a request fails, returns no usable name,
+or sends nothing for two minutes. Arko lets a request continue as long as it's making progress.
+If none of the options work, the first words remain the name.
 
-**Settings › Notifications** chooses which events notify and whether a sound plays. Each one names
-its session, and clicking it shows that session. Every notification that is on is also kept in a
-history, even when the window was in front and nothing popped up. Open the history from the unread
-count in the status bar, **View › Notifications** or Ctrl+Shift+M (Cmd+Shift+M on macOS). The
-latest 200 are kept across restarts. A notification is unread until you open its session.
+Arko never replaces a name you give the session. If the model returns a name after you close the
+session, Arko saves it for the next time you open it. The terminal app reads the same setting
+from `session-names.json`. Use `/session-names` to change it there.
 
-A worker that stops notifies with the reason it stopped, such as an expired login or a usage limit,
-unless you stopped it in Arko Studio or closed its session.
+### Extensions
 
-A session that finished a turn, asked a question, or had a worker report, fail or stop while you
-looked at another one has a dot in the sidebar until you open it, also when those notifications are
-off. A closed folder shows the dot too while a session inside has one.
+**Settings › Extensions** lists the MCP servers and skills available to sessions. Under
+**Approvals**, choose what agents may add without asking. The web pages of open sessions show
+changes immediately.
 
-**Settings › Web page** controls sharing. A session's link lets anyone who has it read the
-conversation, send messages and commands, answer questions and stop turns. The page is not
-encrypted, so share it only on networks you trust. **New key** ends the old links.
+- **Ask before adding MCP servers** is on by default. Arko asks you to confirm before turning
+  it off.
+- **Review project skills** requires agents to ask before saving a skill in the project.
+
+For each skill or server an agent added, the page shows when and why. To remove one, click
+**Remove** and confirm. Agents add project servers to `.arko/mcp.json`. The page lists both
+`.arko/mcp.json` and `.mcp.json` for each recent project. You can see Arko's saved answer for
+each file and clear it with **Forget answer**.
+
+You can switch all built-in skills on or off together or change them individually. Until you use
+a switch, Arko follows the corresponding `ARKO_BUILTIN_SKILLS` or `ARKO_BUILTIN_SKILLS_OFF`
+setting. Changes apply when you open or resume a session. Open sessions keep their current skills.
+
+By default, each open Agent session runs its own copy of every MCP server, so close sessions you
+aren't using. Chat sessions run none. A launcher like `npx -y` adds a wrapper process per copy.
+Running `node path/to/server.js` directly uses fewer processes.
+
+For servers marked `"shared": true`, sessions in one app share a copy if the expanded command,
+arguments, executable, environment, and working directory match. Only share servers that keep no
+state specific to a client or session.
+
+If the agent gives a worker only some of its skills or MCP servers, the workers panel shows the
+counts (for example, "cc:sonnet · xhigh · impl-light · 2 skills · no MCP"). Hover to see the names.
+
+### Notifications
+
+Use **Settings › Notifications** to choose which events trigger notifications and whether to play
+a sound. Each notification names its session. Click it to open the session.
+
+Arko Studio keeps a history of all enabled notifications, even when the app was in front and no
+pop-up appeared. Open the history from the unread count in the status bar, **View › Notifications**,
+or Ctrl+Shift+M (Cmd+Shift+M on macOS). The latest 200 notifications persist across restarts.
+Opening a session marks its notifications as read.
+
+When a worker stops, the notification gives the reason (for example, an expired login or a usage
+limit). You won't get this notification if you stopped the worker in Arko Studio or closed its
+session. For workers started by other workers, you get notifications for failures and stops but
+not reports.
+
+A dot in the sidebar marks activity in a session you're not viewing. It appears when a turn
+finishes, the agent asks a question or requests approval, a worker started by the main agent
+reports, or any worker fails or stops. The dot appears even if those notifications are off.
+Opening the session clears the dot. A collapsed folder also shows a dot if any session inside
+has one.
+
+### Web page
+
+Use **Settings › Web page** to control sharing. A session link works once and expires after
+10 minutes. When a device opens the link, you must approve it before it can read the conversation,
+send messages and commands, answer questions, or stop turns. **New key** invalidates the old links
+and disconnects all devices. The page isn't encrypted, so share it only on networks you trust.
 
 ## Dictation
 
-The microphone button left of Send types what you say into the message box, recognized on your
-computer. Click it to start and again to stop, or hold it down while you talk and let go to stop.
-Esc cancels and takes out the words the recording put in, unless you've edited the box since. The
-first recording asks before it downloads a speech model into `models/speech/` in the Arko folder,
-which Arko in the terminal uses too. `dictation.json` there chooses the model and the language, as
-[Arko's dictation guide](https://github.com/mesa-hills-research/arko/blob/master/docs/dictation.md)
-describes.
+Click the microphone to the left of **Send** to start dictating. Click it again to stop. You can
+also hold the button while you speak and release it to stop. Arko Studio recognizes speech on your
+computer and inserts the text in the message box.
+
+Press Esc to cancel. This removes the dictated text unless you've edited the message since.
+
+By default, the first time you record without a speech model, Arko Studio asks before downloading
+one to `models/speech/` in the Arko data folder. The terminal app uses the same model. Set the
+model and language in `dictation.json` in the Arko data folder. See
+[Arko's dictation guide](https://github.com/mesa-hills-research/arko/blob/master/docs/dictation.md).
 
 ## Logs
 
@@ -143,6 +209,6 @@ describes.
 | macOS | `~/Library/Logs/com.mesahillsresearch.ArkoStudio` |
 | Windows | `%LOCALAPPDATA%\com.mesahillsresearch.ArkoStudio` |
 
-Release builds write `arko-studio.log`, keeping the previous run as `arko-studio.old.log`.
+Release builds write `arko-studio.log` and keep the previous run's log as `arko-studio.old.log`.
 Debug builds write app logs to the terminal. The engine writes `engine.log` in the log folder.
-Set `RUST_LOG` to change the app's log level, which defaults to `info`.
+The app's log level defaults to `info`. Set `RUST_LOG` to change it.

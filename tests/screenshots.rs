@@ -1,8 +1,9 @@
-//! Golden screenshots of Arko Studio's window, rendered headlessly by
-//! mhr-gpui-screenshot on Mesa's software Vulkan driver, in Work Sans and
-//! JetBrains Mono. The goldens live in `tests/screenshots`. On a mismatch the
-//! actual image and a diff go to `tests/screenshots/failures`, and
-//! `UPDATE_GOLDENS=1` rewrites the goldens.
+//! Compares the Arko Studio window with golden images in
+//! `tests/screenshots`. `mhr-gpui-screenshot` renders headlessly with Mesa's
+//! software Vulkan driver using Work Sans and JetBrains Mono. On a mismatch
+//! the test writes the actual image and a diff to
+//! `tests/screenshots/failures`. Set `UPDATE_GOLDENS=1` to replace the
+//! goldens.
 #![cfg(target_os = "linux")]
 
 use std::sync::Arc;
@@ -252,8 +253,8 @@ fn folder_menu_dark() {
     goldens().assert("folder-menu-dark", &folder_menu_window(ThemeMode::Dark));
 }
 
-/// Settings' page `page` in a window `width` wide, on the sample sessions
-/// and accounts.
+/// Renders Settings page `page` at window width `width` with the sample
+/// sessions and accounts.
 fn settings_window(mode: ThemeMode, width: f32, page: usize) -> Screenshot {
     settings_window_on(
         FakeBackend::sample("/arko", SystemTime::now()),
@@ -345,7 +346,7 @@ fn settings_input_dark() {
     );
 }
 
-/// Where a choice no longer fits beside its title: Send key goes under it.
+/// Send key moves below the title when it no longer fits beside it.
 #[test]
 fn settings_input_medium_light() {
     goldens().assert(
@@ -378,8 +379,8 @@ fn settings_accounts_dark() {
     );
 }
 
-/// Models & accounts with zero data retention on: No data collection shows
-/// on and can't be turned off, since zero data retention covers it.
+/// Shows Models & accounts with zero data retention enabled. This also
+/// enables No data collection and prevents turning it off.
 fn settings_accounts_zdr(mode: ThemeMode) -> Screenshot {
     let mut routing = arko_studio::backend::OpenRouterSettings::default();
     routing.set_zdr(true);
@@ -471,8 +472,8 @@ fn settings_extensions_dark() {
     );
 }
 
-/// Settings › Extensions as the switch "Ask before adding MCP servers" is
-/// turned off, which asks first.
+/// Shows the confirmation prompt for turning off "Ask before adding MCP
+/// servers" in Settings › Extensions.
 fn settings_approvals_window(mode: ThemeMode) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
     settings_window_with(
@@ -507,10 +508,10 @@ fn settings_approvals_dark() {
     );
 }
 
-/// Settings › Extensions with what agents added, scrolled down to the
-/// skills: a server for every project and one for the project, and a skill
-/// for the project, each with Remove, and skills for haiku and for the main
-/// agent only.
+/// Shows Settings › Extensions scrolled to the skills. Remove appears for
+/// each server and skill added by an agent. One server applies to all
+/// projects. The other server and the skill apply to this project. The list
+/// also includes a skill for haiku and another for the main agent only.
 fn settings_added_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::backend::extensions::Extensions;
     use gpui_kit::test::TestWindowExt as _;
@@ -533,9 +534,9 @@ fn settings_added_window(mode: ThemeMode) -> Screenshot {
     })
 }
 
-/// Settings › Extensions scrolled to its end, the built-in skills: prose,
-/// which is always loaded, ponytail, which folders' skills replace, and
-/// arko-taste.
+/// Shows the built-in skills at the bottom of Settings › Extensions. The
+/// sample always loads `prose`, overrides `ponytail` with skills from
+/// folders, and lists `arko-taste`.
 fn settings_built_in_window(mode: ThemeMode) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
     settings_window_with(
@@ -606,8 +607,9 @@ fn settings_advanced_dark() {
     );
 }
 
-/// Settings › Sessions in a window tall enough for the names group, which
-/// names sessions by a model with `ways` on, on the sample accounts.
+/// Shows Settings › Sessions in a window tall enough for the session names
+/// group. A model names sessions using the sample accounts with `ways`
+/// enabled.
 fn settings_names_window(mode: ThemeMode, ways: &[arko_studio::backend::Way]) -> Screenshot {
     use arko_studio::backend::Way;
     let backend = FakeBackend::sample("/arko", SystemTime::now()).with_session_names(
@@ -648,9 +650,8 @@ fn settings_names_window(mode: ThemeMode, ways: &[arko_studio::backend::Way]) ->
     app.capture(window).unwrap()
 }
 
-/// The names group with a model naming sessions: the ways in order, each
-/// with its checkbox and arrows, and the sample's missing keys said.
-// (Its goldens show Tools, which a build with code mode has.)
+/// Shows the naming options in order with checkboxes, arrows, and notices
+/// about missing keys. Both goldens include Tools and require code mode.
 #[cfg(feature = "code-mode")]
 #[test]
 fn settings_sessions_names_light() {
@@ -661,7 +662,6 @@ fn settings_sessions_names_light() {
     );
 }
 
-// (Its goldens show Tools, which a build with code mode has.)
 #[cfg(feature = "code-mode")]
 #[test]
 fn settings_sessions_names_dark() {
@@ -857,7 +857,7 @@ fn profile_models() -> arko_studio::backend::ModelChoices {
     }
 }
 
-/// The user's profiles, a project's and a repository's, read only.
+/// Adds read-only project and repository profiles to the user's profiles.
 fn profiles_with_project() -> arko_studio::backend::profiles::Profiles {
     use arko::profiles::Profile;
     use arko_studio::backend::profiles::{Entry, List, Project, Unreadable};
@@ -1047,8 +1047,8 @@ pub fn feed(&mut self, chunk: &str) -> Vec<Block> {
 The new test streams a document one byte at a time and compares the blocks with a \
 parse of the whole text.";
 
-    /// Calls whose details show what they gave back: a read, a message to a
-    /// worker, and a command of two lines.
+    /// Builds a file read, a message to a worker, and a two-line command
+    /// with their results available in the details.
     pub fn call_contents() -> Feed {
         let feed = Feed::new("main");
         feed.user("Plan the tokenizer's tests.", Source::App, Delivery::Turn);
@@ -1307,8 +1307,8 @@ parse of the whole text.";
         feed
     }
 
-    /// Commands that chain 2, 3 and 5 others, a pipeline among them, a long
-    /// command and a heredoc.
+    /// Builds chains of 2, 3, and 5 commands. The examples include a
+    /// pipeline, a long command, and a heredoc.
     pub fn chains() -> Feed {
         let feed = Feed::new("main");
         feed.user("Test the tokenizer.", Source::App, Delivery::Turn);
@@ -1367,8 +1367,8 @@ parse of the whole text.";
         feed
     }
 
-    /// A worker that started another, and the failure of that one and of
-    /// another worker of the main agent.
+    /// Shows failures of a nested worker and a worker started by the main
+    /// agent.
     pub fn nested_failures() -> Feed {
         let feed = Feed::new("main");
         feed.user(
@@ -1391,10 +1391,10 @@ parse of the whole text.";
         feed
     }
 
-    /// Calls that moved to the background: one whose job runs, three whose
-    /// jobs ended (finished, stopped, failed), and a command that still
-    /// runs, which can move. `now` is the time the rows are read at. Gives
-    /// the running command's item too.
+    /// Builds four background jobs. One is running, one finished, one
+    /// stopped, and one failed. A separate running command can move to the
+    /// background. Returns the feed and that command's item ID. The rows use
+    /// `now` as the display time.
     pub fn background_jobs(now: i64) -> (Feed, u64) {
         use arko::remote::{JobKind, JobStart, JobState, MAIN_AGENT};
 
@@ -1448,10 +1448,10 @@ parse of the whole text.";
         (feed, running)
     }
 
-    /// Calls that started monitors: one that runs and alerted three times,
-    /// one that ended after its time, one stopped, and one whose command
-    /// failed. `now` is the time the rows are read at, 8 minutes after the
-    /// running one started.
+    /// Builds four monitor calls. One has sent three alerts and is still
+    /// running. The others expired, stopped, or had a command fail. The rows
+    /// use `now` as the display time 8 minutes and 10 seconds after the
+    /// running monitor started.
     pub fn monitors(now: i64) -> Feed {
         use arko::remote::{JobKind, JobStart, JobState, MAIN_AGENT};
 
@@ -1499,9 +1499,10 @@ parse of the whole text.";
         feed
     }
 
-    /// Six calls in a row: four finished reads, a monitor that runs and a
-    /// command that runs, which can move. `now` is the time the rows are
-    /// read at. Gives the running command's item too.
+    /// Builds six consecutive calls with four completed reads, a running
+    /// monitor, and a running command that can move to the background.
+    /// Returns the feed and the command's item ID. The rows use `now` as the
+    /// display time.
     pub fn many_calls(now: i64) -> (Feed, u64) {
         use arko::remote::{JobKind, JobStart, MAIN_AGENT};
 
@@ -1568,9 +1569,9 @@ parse of the whole text.";
         feed
     }
 
-    /// A turn that ran a command, with a note the agent hasn't read and a
-    /// second command that runs, which the Quiet row of the first takes
-    /// once it ends.
+    /// Builds a turn with a completed command, an unread note, and a running
+    /// command. When the second command finishes, it joins the first
+    /// command's Quiet row.
     pub fn command_waits() -> Feed {
         let feed = Feed::new("main");
         feed.user("Find where the parser starts.", Source::App, Delivery::Turn);
@@ -1582,8 +1583,8 @@ parse of the whole text.";
         feed
     }
 
-    /// A turn whose thinking and reply hold "parser" in each part of
-    /// Markdown with colors of its own.
+    /// Builds a turn that uses “parser” in the thinking and reply across
+    /// Markdown elements with different text colours.
     pub fn markdown() -> Feed {
         let feed = Feed::new("main");
         feed.user("How does the parser stream?", Source::App, Delivery::Turn);
@@ -1617,11 +1618,10 @@ parse of the whole text.";
     /// The ID of the background job the session below starts.
     pub const DESIGN_JOB: &str = "12345678-1111-2222-3333-444455556666";
 
-    /// A session that thinks between its calls, as the transcript's design
-    /// is drawn on, played to step `until` (1 to 33). It clears a build,
-    /// starts tests in the background, reads three files with thoughts
-    /// between them, thinks at length, edits, asks a worker, runs a test
-    /// that fails and one that passes, and replies.
+    /// Replays the sample session through step `until` (1 to 33). The agent
+    /// clears a build, starts background tests, and reads three files with
+    /// thoughts between reads. After a long thought, the agent edits a file,
+    /// asks a worker, runs a failing test and a passing test, and replies.
     pub fn design(until: usize) -> Feed {
         use arko::remote::{JobKind, JobStart, JobState, WorkerChange};
 
@@ -1926,8 +1926,8 @@ parse of the whole text.";
     }
 }
 
-/// A note the agent hasn't read, outlined and muted below the reply that
-/// goes on streaming above it.
+/// Shows an unread note with an outline and muted text below a streaming
+/// reply.
 fn pending_note_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::transcript::{AgentFilter, TranscriptView};
     use gpui_kit::AppContext as _;
@@ -2017,8 +2017,8 @@ fn transcript_nested_failures_dark() {
     );
 }
 
-/// Calls in the background: how their jobs ended, one that runs with Stop,
-/// and a command that runs with Move to background.
+/// Shows outcomes of completed background jobs, Stop for a running job, and
+/// Move to background for a running command.
 fn background_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::transcript::{AgentFilter, TranscriptView};
     use gpui_kit::AppContext as _;
@@ -2068,8 +2068,8 @@ fn transcript_background_dark() {
     );
 }
 
-/// Calls that started monitors: how three ended, and one that runs with its
-/// alerts, when it ends and Stop.
+/// Shows the outcomes of three monitors and a running monitor with its
+/// alerts, end time, and Stop button.
 fn monitors_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::transcript::{AgentFilter, TranscriptView};
     use gpui_kit::AppContext as _;
@@ -2116,9 +2116,9 @@ fn transcript_monitors_dark() {
     );
 }
 
-/// The Quiet view's rows of six calls, closed, while a monitor and a
-/// command that can move run. The reads are one row, and the monitor and
-/// the command each have one, which offer Stop and Move to background.
+/// Shows six calls in collapsed Quiet rows. The reads share a row. The
+/// running monitor has a row with Stop and the running command has one with
+/// Move to background.
 fn group_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::transcript::{AgentFilter, TranscriptView};
     use gpui_kit::AppContext as _;
@@ -2247,9 +2247,10 @@ fn transcript_command_waits_dark() {
     );
 }
 
-/// The design's session ([`feed::design`]) at `step` in `view`, alone in a
-/// window 900 by `height`, with what `open` opens. It opens Quiet rows and
-/// counts by their first call's line, and calls and thoughts by their own.
+/// Renders [`feed::design`] at `step` in `view` in a window 900 pixels wide
+/// by `height`. The `open` list identifies Quiet rows and counts by the
+/// first call's line. It identifies individual calls and thoughts by their
+/// own lines.
 fn design_window(
     mode: ThemeMode,
     view: prefs::TranscriptView,
@@ -2318,8 +2319,8 @@ fn design_window(
     app.capture(window).unwrap()
 }
 
-/// A state of the design's session, by its name, the view, the step it's
-/// played to, the window's height and what is opened ([`design_window`]).
+/// A screenshot case for [`design_window`] with a name, view, step, window
+/// height, and list of items to open.
 type DesignState = (
     &'static str,
     prefs::TranscriptView,
@@ -2328,10 +2329,10 @@ type DesignState = (
     &'static [(&'static str, &'static str)],
 );
 
-/// The states of the design's session, each in light and dark. They are
-/// Quiet closed, Quiet with the reads' row and two of its calls open, a
-/// thought that streams under the reads' row, Full, Messages, and Messages
-/// with the turn's count open.
+/// Captures each view in light and dark themes. Quiet shows closed rows, an
+/// expanded read group with two calls open, and a thought streaming below
+/// the read group. Other cases show Full and Messages with the turn count
+/// closed or open in Messages.
 #[test]
 fn transcript_design() {
     use prefs::TranscriptView::{Full, Messages, Quiet};
@@ -2375,9 +2376,8 @@ fn transcript_design() {
     }
 }
 
-/// The representative transcript alone in a window `width` wide, its
-/// running times read at a fixed moment. The edit and the failed test show
-/// their details.
+/// Shows the sample transcript at window width `width` with details open for
+/// the edit and failed test. A fixed clock keeps elapsed times constant.
 fn transcript_window(mode: ThemeMode, width: f32) -> Screenshot {
     transcript_window_of(mode, width, feed::representative(), |item| {
         item.tool.as_deref() == Some("edit_file")
@@ -2388,9 +2388,8 @@ fn transcript_window(mode: ThemeMode, width: f32) -> Screenshot {
     })
 }
 
-/// The transcript of `feed` alone in a window `width` wide, its running
-/// times read at a fixed moment, with the details of the items `open`
-/// picks shown.
+/// Shows the transcript for `feed` at window width `width` with details
+/// expanded for items in `open`. A fixed clock keeps elapsed times constant.
 fn transcript_window_of(
     mode: ThemeMode,
     width: f32,
@@ -2415,7 +2414,7 @@ fn transcript_window_of(
         .filter(|item| open(item))
         .map(|item| item.id)
         .collect();
-    // The call and the worker started a moment ago: they show 12 s.
+    // The call and worker should both show 12 s.
     let now = chrono::Utc::now().timestamp_millis() + 12_000;
     let window = app
         .open_window_with(size(px(width), px(1500.)), 1., |options, cx| {
@@ -2506,8 +2505,8 @@ fn calls_window_finding(
     app.capture(window).unwrap()
 }
 
-/// A call of each kind, opened to its content, and a find marking the
-/// numbers and the words of a file's lines.
+/// Shows one expanded call of each kind. Find highlights matches in line
+/// numbers and file text.
 #[test]
 fn transcript_call_kinds() {
     for (mode, scheme) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
@@ -2531,9 +2530,8 @@ fn transcript_call_kinds() {
     );
 }
 
-/// Chains of commands in their strips, each command on a row of its own
-/// with the timeline between them, and at twice the size, where the line
-/// sits on the `$`'s stem.
+/// Shows each command in a chain on a separate row with a timeline between
+/// rows. At double size, the line aligns with the stem of the `$`.
 #[test]
 fn transcript_chains() {
     for (mode, scheme) in [(ThemeMode::Light, "light"), (ThemeMode::Dark, "dark")] {
@@ -2562,8 +2560,8 @@ fn transcript_chains() {
     );
 }
 
-/// A read, a message to a worker and a command of two lines, each opened to
-/// what it gave back.
+/// Shows the results of a read, a message to a worker, and a two-line
+/// command in expanded rows.
 fn call_contents_window(mode: ThemeMode) -> Screenshot {
     transcript_window_of(mode, 1000., feed::call_contents(), |item| {
         item.kind == arko::remote::Kind::Call
@@ -2672,9 +2670,9 @@ fn ended_turn_app(
     (app, window)
 }
 
-/// A session opened again on a turn that ended, in a window `width` wide,
-/// with the pointer on the row `hovered` (a row's name and its entry). The
-/// turn ended with a reply, or without one, stopped.
+/// Reopens a session in a window of width `width` after a reply or a stop
+/// before the reply. The row name and entry in `hovered` determine the
+/// pointer position.
 fn ended_turn_window(
     mode: ThemeMode,
     width: f32,
@@ -2787,7 +2785,7 @@ fn transcript_regenerate_narrow_dark() {
     );
 }
 
-/// The latest reply's "more" button pressed: its menu offers View source.
+/// Shows View source in the latest reply's "more" menu.
 #[test]
 fn transcript_reply_menu_light() {
     goldens().assert(
@@ -2804,8 +2802,8 @@ fn transcript_reply_menu_dark() {
     );
 }
 
-/// A turn stopped before it replied, its footer under the pointer:
-/// Regenerate is at the line's right end, where the reply would be.
+/// Shows Regenerate at the right edge of the hovered footer for a turn that
+/// stopped without a reply.
 #[test]
 fn transcript_stopped_light() {
     goldens().assert(
@@ -2838,8 +2836,8 @@ fn transcript_stopped_narrow_dark() {
     );
 }
 
-/// A user's message under the pointer: Edit, Branch and Copy in a row under
-/// the bubble, at its right edge.
+/// Shows Edit, Branch, and Copy in a right-aligned row below the user
+/// message under the pointer.
 #[test]
 fn transcript_message_actions_light() {
     goldens().assert(
@@ -2872,8 +2870,8 @@ fn transcript_message_actions_narrow_dark() {
     );
 }
 
-/// The representative transcript with a find going on: its matches marked,
-/// the current one stronger, and the keyboard's ring on a row.
+/// Shows Find in the sample transcript. All matches are marked, the current
+/// match has a stronger highlight, and one row has a focus ring.
 fn transcript_find_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::transcript::{AgentFilter, TranscriptView};
     use gpui_kit::AppContext as _;
@@ -2914,7 +2912,7 @@ fn transcript_find_window(mode: ThemeMode) -> Screenshot {
             view.find("parse", cx);
             view.focus_rows(window, cx);
         });
-        // From the keyboard: its ring shows.
+        // Keyboard navigation shows the focus ring.
         window.press("up", cx);
     })
     .unwrap();
@@ -2937,9 +2935,9 @@ fn transcript_find_dark() {
     );
 }
 
-/// Matches in Markdown with the thinking open, in a theme whose muted text,
-/// links, table head and code don't read on its highlights, so each match's
-/// text takes a shade of its part's color that does.
+/// Shows Markdown matches with thinking expanded. The theme's muted text,
+/// links, table headings, and code have poor contrast against the highlight.
+/// Each match uses a more legible shade of the original text colour.
 fn transcript_find_markdown_window(mode: ThemeMode) -> Screenshot {
     use arko_studio::transcript::{AgentFilter, TranscriptView};
     use gpui_kit::AppContext as _;
@@ -3141,7 +3139,7 @@ fn a_thumbnail_is_ringed_from_the_keyboard_alone() {
 fn mention_window(mode: ThemeMode) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
 
-    // A folder of a fixed name: the window shows it.
+    // Use a fixed folder name because it appears in the window.
     let root = std::env::temp_dir().join("arko-mention-list");
     let _ = std::fs::remove_dir_all(&root);
     for dir in ["src/parser", "docs"] {
@@ -3199,9 +3197,9 @@ fn mention_list_dark() {
     goldens().assert("mention-list-dark", &mention_window(ThemeMode::Dark));
 }
 
-/// The workers panel with workers in each state: two running (one past an
-/// hour), one waiting, one that finished and one that failed a moment ago,
-/// and one finished long ago in the collapsed "Finished" group.
+/// Shows two running workers (one for over an hour), a waiting worker, a
+/// recently finished worker, and a recent failure. A worker that finished
+/// much earlier appears in the collapsed "Finished" group.
 fn workers_window(mode: ThemeMode) -> Screenshot {
     use arko::remote::{AgentStatus, WorkerState, WorkerSummary};
     use arko_studio::workers_panel::{PanelSource, WorkersPanel};
@@ -3427,13 +3425,14 @@ fn workers_narrowed_dark() {
 /// The clock of the workers' screenshots, in Unix milliseconds.
 const WORKERS_NOW: i64 = 1_760_000_000_000;
 
-/// A running worker with workers under it, three levels deep, one of them
-/// finished a moment ago, each row with its cost, with its model or profile
-/// where it isn't what workers usually run (Opus at high effort) and with
-/// "API" where it's billed per token, the workers that started others with
-/// what their family cost, and a finished
-/// family in the collapsed group. The session lists them as they started, and
-/// the panel puts a worker's workers under it, joined to it by tree lines.
+/// Builds a three-level worker tree with one recent completion and a
+/// separate completed family in the collapsed group. The session lists
+/// workers in start order. The panel connects each child to its parent with
+/// tree lines.
+///
+/// Each row shows cost and parent rows include family totals. The panel
+/// names the model or profile when it differs from the default (Opus at
+/// high effort). "API" indicates per-token billing.
 fn workers_family_source() -> arko_studio::workers_panel::PanelSource {
     use arko::remote::{AgentStatus, WorkerState, WorkerSummary};
     use arko_studio::workers_panel::PanelSource;
@@ -3717,10 +3716,10 @@ fn workers_docked_dark() {
     );
 }
 
-/// A worker's own view in the docked panel, with the handover size set for
-/// it on a line of its own under its facts, as Arko's list of workers has
-/// it. `narrowest` draws the panel at its narrowest, with Claude Code's
-/// compaction, whose words are longer.
+/// Shows a worker in the docked panel. The handover size appears on a
+/// separate line below the facts as in Arko's worker list. With `narrowest`,
+/// the panel uses its minimum width and the longer wording for Claude Code
+/// compaction.
 fn worker_view_window(mode: ThemeMode, narrowest: bool) -> Screenshot {
     use arko::remote::{Delivery, Feed, Source, WorkerChange};
     use arko_agents::AgentEvent;
@@ -4068,8 +4067,9 @@ mod status {
         }
     }
 
-    /// A session at work: two workers, outside access, the web page, a plan
-    /// near its 5-hour limit, a cost and a context of 142k.
+    /// Builds an active session with two workers, outside access, and the
+    /// web page enabled. The reading includes cost and 142k context tokens.
+    /// The plan is near its 5-hour limit.
     pub fn busy() -> Reading {
         let mut reading = Reading {
             cost: 1.2,
@@ -4147,8 +4147,8 @@ mod status {
         }
     }
 
-    /// An idle session on a plan near its handover size, its 5-minute cache
-    /// in its last minute.
+    /// Builds an idle session on a plan. The context is near the handover
+    /// size and the 5-minute cache is in its last minute.
     pub fn idle() -> Reading {
         let mut reading = Reading {
             api_price: Some(3.4),
@@ -4260,8 +4260,7 @@ fn status_narrow_dark() {
     );
 }
 
-/// The status bar's popovers side by side: the context's, the cost's and
-/// the web page's.
+/// The context, cost, and web page popovers side by side in the status bar.
 struct StatusPopovers {
     reading: Arc<arko::remote::Reading>,
 }
@@ -4356,9 +4355,9 @@ fn status_popovers_dark() {
     goldens().assert("status-popovers-dark", &status_popovers(ThemeMode::Dark));
 }
 
-/// The cost's popover after the main agent moved from the Claude plan to the
-/// ChatGPT plan mid-session, with workers billed per token: a row for each
-/// plan the main agent ran on.
+/// Shows the cost popover after the main agent switches from the Claude plan
+/// to the ChatGPT plan mid-session. Each plan gets a row. Workers use
+/// per-token billing.
 struct CostParts;
 
 impl gpui_kit::Render for CostParts {
@@ -4587,8 +4586,9 @@ fn notification_card_long_title_dark() {
 /// The clock of the notification screenshots, in Unix milliseconds.
 const NOTIFICATIONS_NOW: i64 = 1_760_000_000_000;
 
-/// Four notifications, two of them unread, none older than an hour (older
-/// ones show the time of day, which depends on the time zone).
+/// Builds four notifications including two unread ones. All are under an
+/// hour old because older notifications display a time of day that depends
+/// on the time zone.
 fn notification_entries() -> Vec<arko_studio::notifications::Entry> {
     use arko_studio::notifications::Entry;
     const MINUTE: i64 = 60_000;
@@ -4632,9 +4632,8 @@ fn notification_entries() -> Vec<arko_studio::notifications::Entry> {
     ]
 }
 
-/// A window of Arko Studio, `width` logical pixels wide, with the
-/// notifications `entries` in the history and the clock at
-/// [`NOTIFICATIONS_NOW`], and the notifications panel opened.
+/// Opens the notifications panel with history `entries` in a window `width`
+/// logical pixels wide. The clock is fixed at [`NOTIFICATIONS_NOW`].
 fn notifications_window(
     mode: ThemeMode,
     width: f32,
@@ -4880,10 +4879,10 @@ fn notifications_all_dark() {
     );
 }
 
-/// The sidebar with its marks together: a session that works and has news,
-/// one that asks a question, needs approval and has news, a chat with news,
-/// a closed folder whose session has news, and one with no mark. `width` is
-/// the sidebar's, in rem.
+/// Shows sidebar indicators at `width` rem. One session with news is
+/// working. Another has news, a question, and an approval request. A chat
+/// and a session in a collapsed folder also have news. Another entry has no
+/// indicator.
 fn sidebar_marks(mode: ThemeMode, width: f32) -> Screenshot {
     use arko_studio::live::{Indicator, LiveSessions};
 
@@ -4962,9 +4961,9 @@ fn sidebar_marks_narrow_dark() {
     );
 }
 
-/// A session's conversations listed under it, the first on GPT-6.1 Sol
-/// and the second on Opus 5.5, the model new conversations start on: only
-/// the first names its model.
+/// Lists two conversations under one session. Only the first names its model
+/// (GPT-6.1 Sol). The second uses Opus 5.5, the default for new
+/// conversations.
 fn sidebar_conversations(mode: ThemeMode) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
@@ -5041,7 +5040,7 @@ impl gpui_kit::Render for InfoCard {
     }
 }
 
-/// The sample session's info: what its status and its details say.
+/// Shows status and details for the sample session.
 fn info_sample() -> (
     arko_studio::session_info::Preview,
     arko_studio::session_info::Facts,
@@ -5257,9 +5256,8 @@ fn session_info(mode: ThemeMode) -> Screenshot {
     app.capture(window).unwrap()
 }
 
-/// The info of a session on GPT-6.2 Astra over the ChatGPT login, whose
-/// context window is raised to 500k, with its menu of sizes open when
-/// `menu` is set.
+/// Shows a GPT-6.2 Astra session using the ChatGPT login with the context
+/// window raised to 500k. Setting `menu` opens the size menu.
 fn session_info_context_window(mode: ThemeMode, menu: bool) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
 
@@ -5393,9 +5391,9 @@ fn renaming_dark() {
     goldens().assert("renaming-dark", &renaming(ThemeMode::Dark));
 }
 
-/// A new session's model list, open: Claude by API key, then OpenRouter
-/// with its settings button, the models picked lately and the row that
-/// opens its whole catalog.
+/// Shows a new session's model list. Claude via API key comes first,
+/// followed by OpenRouter with a settings button, recent models, and a row
+/// that opens the full catalog.
 fn model_popover(mode: ThemeMode) -> Screenshot {
     use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
     use gpui_kit::test::TestWindowExt as _;
@@ -5458,10 +5456,10 @@ fn model_popover_dark() {
     goldens().assert("model-popover-dark", &model_popover(ThemeMode::Dark));
 }
 
-/// An open session's model list once its conversation has started on
-/// Opus 5.5 through Claude Code: the main agent's models, where another one
-/// starts a new conversation, a click away from the new workers'. With
-/// `pick`, the dialog that asks before the switch to that row.
+/// Opens the main agent's model list after a conversation starts on Opus 5.5
+/// through Claude Code. Changing the main model starts a new conversation.
+/// One click switches to the list for new workers. With `pick`, shows the
+/// confirmation dialog for that row.
 fn model_popover_started(mode: ThemeMode, pick: Option<&'static str>) -> Screenshot {
     use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
     use gpui_kit::test::TestWindowExt as _;
@@ -5572,8 +5570,9 @@ fn model_popover_started_dark() {
     );
 }
 
-/// The composer while the old model writes its report for a switch: the
-/// message typed waits, the strip above says why, and the button is Stop.
+/// Shows the composer while the old model writes its handover report. The
+/// typed message waits, the strip above explains why, and the button shows
+/// Stop.
 fn composer_reporting(mode: ThemeMode) -> Screenshot {
     use gpui_kit::test::TestWindowExt as _;
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
@@ -5638,8 +5637,8 @@ fn composer_reporting_dark() {
     );
 }
 
-/// A dictation service with its model downloaded, whose dictations keep
-/// their sinks for the test to speak through.
+/// Creates a dictation service with the model downloaded. It saves each
+/// dictation sink so the test can supply speech.
 struct HeardService(std::rc::Rc<std::cell::RefCell<Vec<arko::dictation::Sink>>>);
 
 struct Heard;
@@ -5683,9 +5682,9 @@ impl gpui_kit::component::speech::AudioInput for GivenMicrophone {
     }
 }
 
-/// The composer while it listens: words already in the box, the settled
-/// words of the recording after them, the tentative ones muted and
-/// underlined after the caret, the waveform, and the button that stops.
+/// Shows dictation in progress. Confirmed words follow the existing text.
+/// Tentative words appear muted and underlined after the caret. The waveform
+/// and stop button are visible.
 fn composer_listening(mode: ThemeMode) -> Screenshot {
     use arko::dictation::{DictationEvent, DictationUpdate};
     use gpui_kit::test::TestWindowExt as _;
@@ -5768,8 +5767,8 @@ fn composer_listening_dark() {
     );
 }
 
-/// A dictation service whose model isn't downloaded, which downloads without
-/// asking and keeps the download's sink for the test to speak through.
+/// Creates a dictation service that downloads the missing model without
+/// prompting and saves the download sink for the test.
 struct DownloadingService(std::rc::Rc<std::cell::RefCell<Vec<arko::dictation::Sink>>>);
 
 impl arko_studio::dictation::Service for DownloadingService {
@@ -5796,8 +5795,8 @@ impl arko_studio::dictation::Service for DownloadingService {
     }
 }
 
-/// The composer while the speech model downloads and then prepares, at
-/// `step`, with the shimmer a little way into its sweep or without motion.
+/// Shows the composer during speech model download or preparation at `step`.
+/// The shimmer is partway across when motion is enabled.
 fn composer_preparing(
     mode: ThemeMode,
     step: arko::dictation::Preparing,
@@ -5926,8 +5925,8 @@ fn model_switch_dark() {
     );
 }
 
-/// The agent's questions: one choice with a default, several choices, and
-/// one without choices.
+/// Builds a single-choice question with a default, a multiple-choice
+/// question, and a question without choices.
 fn questions_sample() -> Vec<arko::questions::AgentQuestion> {
     [
         serde_json::json!({
@@ -6028,17 +6027,15 @@ fn asking_window_with(
     app.capture(window).unwrap()
 }
 
-/// The answer panel with choices chosen: Spaces, two of the tests, and
-/// "You decide" for the branch. Each chosen chip is outlined in the text's
-/// color.
+/// Shows the selected answers outlined in the text colour.
 fn questions_chosen_window(mode: ThemeMode) -> Screenshot {
     let mut settings = Prefs::default();
     settings.appearance.theme_mode = mode;
     asking_window_with(settings, questions_sample(), None, false, choose_sample)
 }
 
-/// Chooses Spaces, Unit and Screenshots, and "You decide" for the branch
-/// in the answer panel of `window`.
+/// Selects Spaces, the Unit and Screenshots tests, and "You decide" for the
+/// branch in `window`'s answer panel.
 fn choose_sample(app: &mut ScreenshotApp, window: gpui_kit::AnyWindowHandle) {
     use gpui_kit::test::TestWindowExt as _;
 
@@ -6070,8 +6067,8 @@ fn questions_chosen_dark() {
     );
 }
 
-/// The answer panel above the approval tray, both in the column over the
-/// composer, which take their room from the transcript.
+/// Shows the answer panel above the approval tray. Both take space from the
+/// transcript in the column above the composer.
 fn questions_over_tray_window(mode: ThemeMode) -> Screenshot {
     let mut settings = Prefs::default();
     settings.appearance.theme_mode = mode;
@@ -6176,8 +6173,9 @@ fn release_notes_skill() -> String {
     .join("\n")
 }
 
-/// An update of the skill release-notes an agent saved, which changes lines
-/// of SKILL.md and a script, adds a checklist and removes notes.
+/// Builds an update to the `release-notes` skill saved by an agent. The
+/// update changes `SKILL.md` and a script, adds a checklist, and removes
+/// notes.
 fn skill_update_request() -> arko::approvals::ApprovalRequest {
     use arko::approvals::{
         Approval, ApprovalRequest, Scope, SkillApproval, SkillFile, SkillUpdate,
@@ -6241,10 +6239,10 @@ fn skill_update_request() -> arko::approvals::ApprovalRequest {
     }
 }
 
-/// The approval tray's requests. They are a worker profile, a skill with a
-/// script and a SKILL.md long enough to scroll, an MCP server, a worker
-/// billed per token whose day's spend reached the budget, and an update of
-/// the skill.
+/// Builds requests for a worker profile, a skill, an MCP server, a worker
+/// billed per token, and a skill update. The skill includes a script and a
+/// `SKILL.md` long enough to scroll. The worker's daily spend exceeds the
+/// budget.
 fn approval_requests() -> Vec<arko::approvals::ApprovalRequest> {
     let skill = release_notes_skill();
     let mut requests: Vec<arko::approvals::ApprovalRequest> = [
@@ -6374,9 +6372,9 @@ fn approvals_window_of(
     app.capture(window).unwrap()
 }
 
-/// A sample session with the devices `count` of a phone and a laptop
-/// waiting to be let in to the web page, in a card above the message box,
-/// once it has shown long enough for Allow and Deny to take a click.
+/// Shows `count` pending web page requests from a phone and a laptop in a
+/// card above the message box. The card has been visible long enough for
+/// Allow and Deny to accept clicks.
 fn devices_window(mode: ThemeMode, count: usize) -> Screenshot {
     devices_window_sized(mode, count, size(px(900.), px(800.)), 1.)
 }
@@ -6442,8 +6440,8 @@ fn devices_window_sized(
     app.capture(window).unwrap()
 }
 
-/// The Web page panel of a session whose link a phone opened: the phone's
-/// request in the QR code's place.
+/// Shows the Web page panel after a phone opens the session link. The
+/// request replaces the QR code.
 struct PanelWithDevice {
     session: gpui_kit::Entity<arko_studio::live::LiveSession>,
 }
@@ -6553,8 +6551,8 @@ fn devices_one_dark() {
     goldens().assert("devices-one-dark", &devices_window(ThemeMode::Dark, 1));
 }
 
-/// A window too short for the whole card: the device, where it asked from
-/// and the buttons, so they can be read together.
+/// Shows a window too short for the entire card. The device, request origin,
+/// and buttons still fit together.
 #[test]
 fn devices_short_dark() {
     goldens().assert(
@@ -6577,19 +6575,19 @@ fn devices_two_dark() {
     goldens().assert("devices-two-dark", &devices_window(ThemeMode::Dark, 2));
 }
 
-/// One request: one row, with Reject and Approve and their shortcuts.
+/// Shows a single request with Reject and Approve and their shortcuts.
 fn approvals_one(mode: ThemeMode) -> Screenshot {
     approvals_window(mode, &["a1"], &[])
 }
 
-/// Three requests, all checked, with the skill's row open to its details:
-/// its files as chips and its SKILL.md in a box that scrolls.
+/// Shows three checked requests with the skill expanded. Its files appear as
+/// chips and `SKILL.md` appears in a scrollable box.
 fn approvals_three(mode: ThemeMode) -> Screenshot {
     approvals_window(mode, &["a1", "a2", "a3"], &["approval-row-a2"])
 }
 
-/// Three requests, the server's unchecked, with the worker's row open: the
-/// day's spend over the budget as a warning, and its option on.
+/// Shows three requests with the server unchecked. The expanded worker row
+/// warns that daily spend exceeds the budget and shows its option enabled.
 fn approvals_option(mode: ThemeMode) -> Screenshot {
     approvals_window(
         mode,
@@ -6631,9 +6629,8 @@ fn approvals_option_dark() {
     goldens().assert("approvals-option-dark", &approvals_option(ThemeMode::Dark));
 }
 
-/// An update of a skill, open to its details. They say what it changes and
-/// show SKILL.md's changed lines in a box of their own, above the files and
-/// SKILL.md in theirs.
+/// Shows an expanded skill update. A summary and a box of changed lines in
+/// `SKILL.md` appear above the files and the full `SKILL.md`.
 fn approvals_update(mode: ThemeMode) -> Screenshot {
     approvals_window_of(mode, 1100., &["a5"], &["approval-row-a5"], &[])
 }
@@ -6651,8 +6648,8 @@ fn approvals_update_dark() {
     goldens().assert("approvals-update-dark", &approvals_update(ThemeMode::Dark));
 }
 
-/// The update open to its details from the keyboard, which Tab took to the
-/// box of its changed lines, ringed while it has the keyboard.
+/// Opens the update with the keyboard and tabs to the box of changed lines.
+/// A ring marks keyboard focus.
 fn approvals_update_keyboard(mode: ThemeMode) -> Screenshot {
     approvals_window_of(mode, 1100., &["a5"], &[], &["alt-a", "right", "tab"])
 }
@@ -6673,11 +6670,10 @@ fn approvals_update_keyboard_dark() {
     );
 }
 
-/// A card of the agent's questions in the transcript: its line, and the
-/// record of the questions settled, one in each state. The open one is the
-/// answer panel's. The answers given in the panel are a bubble of the
-/// user's under the card, a choice and "You decide" each with words of the
-/// user's, and an answer typed in the message box follows.
+/// Shows a question card with a record of settled questions in each state.
+/// The open question remains in the answer panel. A user bubble below the
+/// card contains a choice and "You decide" with additional text for each. An
+/// answer typed in the message box follows.
 fn question_card_window(mode: ThemeMode) -> Screenshot {
     use arko::questions::{AskedQuestion, QuestionState};
     use arko::remote::{Delivery, Feed, Source};
@@ -6762,11 +6758,10 @@ fn transcript_question_card_dark() {
     );
 }
 
-/// Code runs (`run_code`) in each state a run's row can be in: done with
-/// code longer than a few lines, a failed call the code threw at, a refused
-/// call the code went on after, stopped while a call ran, and running.
-/// Each row open, its code highlighted, then what the calls of its code
-/// did and its result.
+/// Shows expanded `run_code` rows with highlighted code, nested calls, and
+/// results. Cases cover success with a long script, a failed call that
+/// throws, a refused call after which the script continues, a stop during a
+/// call, and a run still in progress.
 mod code_runs {
     use super::*;
     use arko_agents::{AgentEvent, NestedCallOutcome};
@@ -6868,7 +6863,7 @@ mod code_runs {
         );
         feed.turn_started();
         let ok = |text: &'static str| Some((NestedCallOutcome::Finished, text));
-        // Done, its code longer than a preview.
+        // The completed script exceeds the preview length.
         run(
             &feed,
             "count TODO comments per crate",
@@ -7083,9 +7078,9 @@ mod code_runs {
     }
 }
 
-/// A command's long output: its first 40 lines and the door to the rest,
-/// and unfolded in place with the line that folds it at its end. Its long
-/// lines go on at their own indent.
+/// Shows the first 40 lines of command output and the control for expanding
+/// the rest. The expanded view ends with a collapse control. Continuation
+/// lines keep their indentation.
 mod unfolding {
     use super::*;
     use arko::remote::{Delivery, Feed, Source};
@@ -7184,9 +7179,10 @@ mod unfolding {
         app.capture(window).unwrap()
     }
 
-    /// A follower opened the call, whose output is taller than the screen,
-    /// so its line stops at the top with "↓ end" below, and with `more` the
-    /// reply that came below it, which the marker counts.
+    /// Shows a call expanded while following. Its output is taller than the
+    /// screen, so the call line stops at the top with "↓ end" below. With
+    /// `more`, a new reply arrives below the call and counts toward the
+    /// marker.
     fn capped(mode: ThemeMode, more: bool) -> Screenshot {
         use arko_studio::transcript::{AgentFilter, TranscriptView};
         use gpui_kit::AppContext as _;

@@ -1,4 +1,4 @@
-//! Find in a transcript of a real feed, drawn in a test window.
+//! Tests Find in a window displaying a transcript from a real feed.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -68,8 +68,8 @@ fn command(feed: &Feed, line: &str, output: &str) {
     );
 }
 
-/// A turn that mentions the parser in its message, its thinking, a
-/// command's output and its reply.
+/// A turn that mentions the parser in the user message, a thought, command
+/// output, and the reply.
 fn feed() -> Feed {
     let feed = Feed::new("main");
     feed.user("Make the parser streaming.", Source::App, Delivery::Turn);
@@ -170,17 +170,17 @@ fn entry(cx: &mut TestAppContext, view: &Entity<TranscriptView>, text: &str) -> 
 fn find_counts_collapsed_rows_and_opens_the_one_it_lands_on(cx: &mut TestAppContext) {
     let (window, view) = open(cx, View::Full);
     let status = find(cx, window, &view, "PARSER");
-    // The message, the thinking, a command's output and the reply.
+    // The message, the thinking, a command's output, and the reply.
     assert_eq!(status.total, 4);
-    // It starts at the latest: the reply.
+    // Find starts at the latest match in the reply.
     assert_eq!(status.current, Some(3));
     let thinking = entry(cx, &view, "takes a whole string");
     let listing = entry(cx, &view, "ls src/syntax");
     assert!(!expanded(cx, &view, listing));
-    // Up the transcript: the command's output, which opens.
+    // Moving up opens the command output.
     assert_eq!(next(cx, window, &view, false).current, Some(2));
     assert!(expanded(cx, &view, listing));
-    // Then the thinking, which opens too.
+    // The next match opens the thought.
     assert_eq!(next(cx, window, &view, false).current, Some(1));
     assert!(
         cx.read(|cx| view.read(cx).thinking_open_by_default()) || expanded(cx, &view, thinking)
@@ -198,7 +198,8 @@ fn find_counts_collapsed_rows_and_opens_the_one_it_lands_on(cx: &mut TestAppCont
     assert_eq!(marked, [(9..15, true)]);
     // Around at the top, down to the reply again.
     assert_eq!(next(cx, window, &view, false).current, Some(3));
-    // Fewer words, the same place: no matches, then none at all.
+    // Extending the query to "parsers" finds nothing. Clearing it also
+    // leaves no matches.
     assert_eq!(find(cx, window, &view, "parsers").total, 0);
     assert_eq!(find(cx, window, &view, "").total, 0);
     view.update(cx, |view, cx| view.clear_find(cx));
@@ -232,7 +233,7 @@ fn a_match_in_a_folded_group_of_calls_opens_the_group(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_messages_view_finds_only_what_it_shows(cx: &mut TestAppContext) {
     let (window, view) = open(cx, View::Messages);
-    // The message and the reply: the calls and the thinking aren't shown.
+    // Only the message and reply are visible. Calls and thoughts are hidden.
     assert_eq!(find(cx, window, &view, "parser").total, 2);
 }
 
@@ -247,7 +248,7 @@ fn code_regions_are_the_lines_between_fences_also_in_lists() {
     let regions = code_regions(list);
     assert_eq!(regions.len(), 1);
     assert_eq!(&list[regions[0].clone()], "   echo a\n   echo b\n");
-    // Not closed yet (it streams): to the end.
+    // A streaming block without a closing fence extends to the end.
     let open = "> ~~~\n> one\n";
     assert_eq!(&open[code_regions(open)[0].clone()], "> one\n");
     assert!(code_regions("Just words.\n").is_empty());
@@ -274,9 +275,9 @@ fn matches_ignore_case_and_index_the_text_as_it_is() {
     assert!(find_all("", "x").is_empty());
 }
 
-/// On the real engine: Mod+F opens the find bar over the session's
-/// transcript, Enter moves on, and Esc closes it, giving the keyboard back
-/// to the composer.
+/// Checks that Mod+F opens the Find bar over a session transcript on the
+/// real engine. Enter advances to the next match. Esc closes the bar and
+/// returns focus to the composer.
 #[gpui_kit::test]
 fn mod_f_opens_the_find_bar_and_esc_gives_the_keyboard_back(cx: &mut TestAppContext) {
     use crate::backend::ArkoBackend;
@@ -320,7 +321,7 @@ fn mod_f_opens_the_find_bar_and_esc_gives_the_keyboard_back(cx: &mut TestAppCont
     act(cx, window, |window, _| {
         assert!(window.try_find("find-bar").is_some());
     });
-    // It floats over the transcript: the rows stay where they were.
+    // The bar floats above the transcript without moving the rows.
     assert_eq!(rows(cx), before);
     act(cx, window, |window, cx| window.input("pears", cx));
     let status = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).find_status());
@@ -361,7 +362,8 @@ fn mod_f_opens_the_find_bar_and_esc_gives_the_keyboard_back(cx: &mut TestAppCont
     });
 }
 
-/// `feed`'s transcript in a window `height` high, its rows all ready.
+/// Opens the transcript for `feed` in a window of the given `height` with
+/// all rows ready.
 fn open_feed(
     cx: &mut TestAppContext,
     feed: &Feed,
@@ -525,10 +527,10 @@ fn changing_scope_rejects_an_older_background_search(cx: &mut TestAppContext) {
     assert_eq!(status.total, 0);
 }
 
-/// The find scrolls a plain-text match to the line it is laid out on, so a
-/// match after many short lines lands on screen, whatever its share of the
-/// row's bytes. That holds with Unicode, wrapping, an attachment above the
-/// text and zoom, going down to a match and back up to one.
+/// Checks that Find scrolls to the laid-out line containing a plain text
+/// match. Even after many short lines the match must appear on screen
+/// regardless of its byte position within the row. This applies in both
+/// directions with Unicode, wrapping, zoom, and an attachment above the text.
 #[gpui_kit::test]
 fn plain_matches_reveal_their_shaped_line_with_wrapping_images_and_zoom(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -604,8 +606,8 @@ fn plain_matches_reveal_their_shaped_line_with_wrapping_images_and_zoom(cx: &mut
     }
 }
 
-/// Text with matches stays selectable while the find bar is open: a drag
-/// across a message of the user's with a highlighted match copies it.
+/// Checks that highlighted text stays selectable with the Find bar open.
+/// Dragging across a user message copies the text including the match.
 #[gpui_kit::test]
 fn found_text_stays_selectable(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -634,9 +636,9 @@ fn found_text_stays_selectable(cx: &mut TestAppContext) {
     assert_eq!(copied, "A needle in the hay");
 }
 
-/// The matches on a warning take a shade of its color that reads on their
-/// highlight, the current one's and the others', and so do the matches of
-/// other lines in theirs.
+/// Checks that matches in warnings and other lines use shades of their
+/// original text colours that contrast with both current and other
+/// highlights.
 #[gpui_kit::test]
 fn matches_take_a_shade_of_their_lines_color_that_reads(cx: &mut TestAppContext) {
     use gpui_kit::component::ActiveTheme as _;
@@ -713,8 +715,8 @@ fn markdown_parts_found(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Tra
     (window, view, reply)
 }
 
-/// A match as its view was given it, with its text, its highlight, and
-/// its text in pieces of one color each.
+/// A match supplied to the view with its text, highlight, and single-colour
+/// spans.
 type Drawn = (
     String,
     gpui_kit::Hsla,
@@ -824,9 +826,9 @@ fn markdown_parts_looks() -> Vec<(usize, Vec<Looks>)> {
     ]
 }
 
-/// Checks that each match of [`MARKDOWN_PARTS`] was given the highlight of
-/// the current match or the others', and its pieces the shade of their
-/// look's ink that reads on it, in the theme in force.
+/// Checks that each match in [`MARKDOWN_PARTS`] has the correct highlight
+/// for a current or other match. Each span uses a shade of its own text
+/// colour that contrasts with the highlight in the current theme.
 fn check_markdown_highlights(cx: &mut TestAppContext, view: &Entity<TranscriptView>, reply: u64) {
     cx.update(|cx| {
         let view = view.read(cx);
@@ -865,12 +867,12 @@ fn check_markdown_highlights(cx: &mut TestAppContext, view: &Entity<TranscriptVi
     });
 }
 
-/// Each part of Markdown that looks its own way has its look, and a part
-/// inside another keeps the outer one's where it sets none. The reply has a
-/// link a match spans, emphasis, inline code alone and in a link, a link to
-/// a definition in another block, nested lists and quotes, text after
-/// characters of several bytes, a table's head and body with their code and
-/// links, a footnote and a code block.
+/// Checks that Markdown spans retain their styles and inherit unspecified
+/// styles from enclosing spans. The reply includes a match across a link,
+/// emphasis, standalone inline code, and code inside a link. It also covers a
+/// link defined in another block, nested lists and quotes, text after
+/// multibyte characters, a footnote, and a code block. Both the table header
+/// and body contain code and links.
 #[gpui_kit::test]
 fn each_part_of_markdown_has_its_own_look(cx: &mut TestAppContext) {
     use super::{Code, Look, TableRow, Text};
@@ -988,9 +990,9 @@ fn a_theme_change_recolors_the_matches_in_markdown(cx: &mut TestAppContext) {
     check_markdown_highlights(cx, &view, reply);
 }
 
-/// A block's parts are found once for its text. Moving through the matches
-/// and changing the theme find them again in no block, and new text in the
-/// block has its parts found again.
+/// Checks that Find parses styled spans once per block text. Moving between
+/// matches and changing the theme reuse those spans. Changing a block's text
+/// triggers a fresh parse for that block.
 #[gpui_kit::test]
 fn a_blocks_parts_are_found_once_for_its_text(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -1020,9 +1022,9 @@ fn a_blocks_parts_are_found_once_for_its_text(cx: &mut TestAppContext) {
     assert!(super::blocks_parsed() > parsed);
 }
 
-/// What the find keeps of a block's view goes with the view. Scrolled up
-/// through a long conversation with a match in every block, it keeps the
-/// parts of as many blocks as have views, not of every block with a match.
+/// Checks that Find releases cached spans with each block view. Even when
+/// scrolling up through a long conversation with matches in every block,
+/// only blocks with views retain spans.
 #[gpui_kit::test]
 fn a_blocks_parts_go_with_its_view(cx: &mut TestAppContext) {
     use super::super::tests::{load_all, open, start};
@@ -1072,9 +1074,8 @@ fn top(cx: &mut TestAppContext, view: &Entity<TranscriptView>) -> gpui_kit::List
     cx.read(|cx| view.read(cx).list.top())
 }
 
-/// The reader scrolls away from the match while text streams with the find
-/// bar open: the find searches the new text, and the reader stays where
-/// they scrolled.
+/// Checks that Find searches incoming text without moving a reader who
+/// scrolled away from the match while the Find bar was open.
 #[gpui_kit::test]
 fn the_find_leaves_the_reader_where_they_scrolled_while_text_streams(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -1120,8 +1121,8 @@ fn the_find_leaves_the_reader_where_they_scrolled_while_text_streams(cx: &mut Te
     );
 }
 
-/// The view changes while the find bar is open: the find covers what the
-/// rows show now.
+/// Checks that switching views with the Find bar open updates the search to
+/// cover the newly displayed rows.
 #[gpui_kit::test]
 fn a_view_change_finds_again_in_what_the_rows_show(cx: &mut TestAppContext) {
     let (window, view) = open(cx, View::Full);
@@ -1133,9 +1134,9 @@ fn a_view_change_finds_again_in_what_the_rows_show(cx: &mut TestAppContext) {
     assert_eq!(next(cx, window, &view, true).current, None);
 }
 
-/// A long transcript's first search folds its texts off the UI
-/// thread: the bar says it searches, and the count comes once they're
-/// ready.
+/// Checks that the first search of a long transcript folds text off the UI
+/// thread. The bar shows that a search is underway and displays the count
+/// when the text is ready.
 #[gpui_kit::test]
 fn a_long_transcripts_first_search_runs_off_the_ui_thread(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -1182,9 +1183,9 @@ fn streamed_words_are_found_as_they_come(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| view.read(cx).find_status()).total, 6);
 }
 
-/// Each letter typed lands somewhere and opens what hides the match. What
-/// the find opened closes as it moves on: only the match on show keeps its
-/// row open once the find closes.
+/// Checks that each typed letter selects a match and opens whatever hides
+/// it. Find closes the rows it opened as it moves on. Closing the bar leaves
+/// the current match's row open.
 #[gpui_kit::test]
 fn what_the_find_opened_closes_as_it_moves_on(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -1220,7 +1221,7 @@ fn what_the_find_opened_closes_as_it_moves_on(cx: &mut TestAppContext) {
     assert_eq!(open(cx), [b]);
     find(cx, window, &view, "pa.");
     assert_eq!(open(cx), [a]);
-    // The reader opens b themselves: it stays.
+    // The reader opened b manually, so it stays open.
     view.update(cx, |view, cx| view.set_expanded(b, true, cx));
     view.update(cx, |view, cx| view.clear_find(cx));
     settle(cx, window);
@@ -1264,8 +1265,8 @@ fn landing_scrolls_only_as_far_as_the_match(cx: &mut TestAppContext) {
     assert!(top.offset_in_item > px(3000.), "{top:?}");
 }
 
-/// A long code block in a list item is capped like one at the top level:
-/// landing past its first lines shows it whole.
+/// Checks that long code blocks in list items have the same limit as
+/// top-level blocks. A match beyond the first lines expands the whole block.
 #[gpui_kit::test]
 fn landing_in_a_long_code_block_in_a_list_shows_it_whole(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -1288,17 +1289,17 @@ fn landing_in_a_long_code_block_in_a_list_shows_it_whole(cx: &mut TestAppContext
     let steps = entry(cx, &view, "Run this");
     let uncapped = cx.read(|cx| view.read(cx).ui.get(&steps).unwrap().uncapped.len());
     assert_eq!(uncapped, 1, "the list item's block shows whole");
-    // The find moves on: it shows the first lines again.
+    // Moving to another match restores the preview.
     assert_eq!(find(cx, window, &view, "Done").total, 1);
     let uncapped = cx.read(|cx| view.read(cx).ui.get(&steps).unwrap().uncapped.len());
     assert_eq!(uncapped, 0);
 }
 
-/// Matches past the lines a call's details show (its first 40, up to a line
-/// cut at 500 characters) are found. The text unfolds in place to show the
-/// match, and folds again once the find moves on. In an output too long to
-/// unfold, the find bar says the match is in the full output, which opens
-/// at it.
+/// Checks that Find searches beyond a call preview of 40 lines or up to the
+/// first line truncated at 500 characters. A hidden match expands the text
+/// in place until Find moves on. If the output is too long to expand, the
+/// bar indicates that the match is in the full output and the full output
+/// opens at that match.
 #[gpui_kit::test]
 fn matches_past_an_outputs_first_lines_unfold_it_or_are_in_the_full_output(
     cx: &mut TestAppContext,
@@ -1348,14 +1349,15 @@ fn matches_past_an_outputs_first_lines_unfold_it_or_are_in_the_full_output(
             "{code}"
         );
     }
-    // One the row shows: the others fold again.
+    // This match is visible in the row. Other rows collapse again.
     let status = find(cx, window, &view, "E0425");
     assert_eq!(status.total, 1);
     assert!(!status.in_full_output);
     for id in [build, check] {
         assert!(!cx.read(|cx| view.read(cx).unfolded(id, Place::Output)));
     }
-    // Past the 2,500 lines that unfold: the full output opens at the match.
+    // The output exceeds the 2,500-line limit for expanding in place. The
+    // full output opens at the match.
     let status = find(cx, window, &view, "E0277");
     assert!(status.in_full_output);
     let doc = entry(cx, &view, "cargo doc");
@@ -1372,8 +1374,8 @@ fn matches_past_an_outputs_first_lines_unfold_it_or_are_in_the_full_output(
     .unwrap();
 }
 
-/// The find covers what a row shows beside its text: why a call failed,
-/// a worker card's title, a turn's footer.
+/// Checks that Find also searches call failure reasons, worker card titles,
+/// and turn footers.
 #[gpui_kit::test]
 fn the_find_covers_a_failure_a_workers_title_and_a_turns_footer(cx: &mut TestAppContext) {
     let feed = Feed::new("main");
@@ -1428,7 +1430,8 @@ fn a_match_in_code_keeps_the_codes_colours_around_it() {
         ..HighlightStyle::default()
     };
     let hit = HighlightStyle::default();
-    // "fn a_token_split()": the name 3..17 is blue, the match 5..10.
+    // In "fn a_token_split()" the name at `3..17` is blue and the match
+    // covers `5..10`.
     let kept = super::around(vec![(0..2, blue), (3..17, blue)], &[(5..10, hit)]);
     assert_eq!(kept, vec![(0..2, blue), (3..5, blue), (10..17, blue)]);
     // A match that covers a style whole leaves nothing of it.
@@ -1444,7 +1447,7 @@ fn many_matches_in_code_keep_the_colours_between_them() {
         ..HighlightStyle::default()
     };
     let hit = HighlightStyle::default();
-    // "0+0+0+…": each "0" is a match, each "+" keeps its colour.
+    // In "0+0+0+…" each "0" matches and each "+" keeps its colour.
     let styles: Vec<_> = (0..20_000).map(|at| (at..at + 1, ink)).collect();
     let found: Vec<_> = (0..20_000).step_by(2).map(|at| (at..at + 1, hit)).collect();
     let started = std::time::Instant::now();
@@ -1454,9 +1457,8 @@ fn many_matches_in_code_keep_the_colours_between_them() {
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
 }
 
-/// The find lands on a match far down a long output it unfolds, whose
-/// parts out of sight aren't laid out, and on one far up it, the match's
-/// line on screen each time.
+/// Checks that Find brings matches far down and far up a long expanded
+/// output onto the screen even though off-screen chunks skip layout.
 #[gpui_kit::test]
 fn the_find_lands_far_down_an_unfolded_output(cx: &mut TestAppContext) {
     let feed = Feed::new("main");

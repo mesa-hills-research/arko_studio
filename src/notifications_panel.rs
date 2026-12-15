@@ -1,12 +1,12 @@
-//! The notifications panel: what Arko Studio told the user about their
-//! sessions, newest first, opened on demand at the right (docked on wide
-//! windows, a sheet on narrower ones) from the status bar's unread count,
-//! the View menu, the command palette or Mod+Shift+M.
+//! The notifications panel lists session notifications newest first. It
+//! opens on the right as a docked panel in wide windows or a sheet in
+//! narrower ones. Open it from the unread count in the status bar, the
+//! View menu, the command palette, or Mod+Shift+M.
 //!
-//! Each row gives the session's title, the time and what was said, with a
-//! marker while unread. Opening a row shows its session. A row whose session
-//! is gone keeps its text and has nothing to open. The panel is a list as
-//! the sessions sidebar is, and nothing in it is announced as it changes.
+//! Each row shows the session title, time, message, and an indicator for
+//! unread notifications. Opening a row shows the session. If the session
+//! is gone, the row retains its text but has nothing to open. Like the
+//! sessions sidebar, the panel is a list. It doesn't announce changes.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -47,12 +47,12 @@ actions!(
     ]
 );
 
-/// What the panel asks of the window.
+/// An action the panel asks the window to perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotificationsPanelEvent {
     /// Show this session.
     Open(SessionId),
-    /// Esc in the list: the keyboard goes back to the composer.
+    /// Returns focus to the composer (Esc in the list).
     Leave,
 }
 
@@ -84,8 +84,8 @@ impl Focusable for NotificationsPanel {
 }
 
 impl NotificationsPanel {
-    /// A panel over the notification history, opening the sessions
-    /// `sidebar` lists and those running.
+    /// Creates a panel for the notification history. It can open running
+    /// sessions and those listed in `sidebar`.
     pub fn new(sidebar: Entity<Sidebar>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let subscriptions = vec![
@@ -135,7 +135,8 @@ impl NotificationsPanel {
         self.scroll.scroll_to_item(0);
     }
 
-    /// Says whether the panel shows, so its times move on only then.
+    /// Sets the panel's visibility so timestamps update only while it's
+    /// visible.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown == shown {
             return;
@@ -154,8 +155,8 @@ impl NotificationsPanel {
         cx.notify();
     }
 
-    /// Reads the time from `clock` instead of the system's: for tests and
-    /// screenshots, whose times must not change.
+    /// Uses `clock` instead of the system clock to keep timestamps fixed
+    /// in tests and screenshots.
     #[doc(hidden)]
     pub fn set_clock(&mut self, clock: impl Fn() -> i64 + 'static, cx: &mut Context<Self>) {
         self.clock = Some(Rc::new(clock));
@@ -169,7 +170,7 @@ impl NotificationsPanel {
         }
     }
 
-    /// Gives the list the keyboard.
+    /// Focuses the list.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.cursor.is_none() {
             self.cursor = self.order(cx).first().copied();
@@ -182,10 +183,10 @@ impl NotificationsPanel {
         self.focus_handle.contains_focused(window, cx)
     }
 
-    /// The notification whose row shows the keyboard cursor's ring. It
-    /// shows while the list has the keyboard and the last input was a key,
-    /// so a click rings no row (its press focuses the list while the cursor
-    /// is still on the row before).
+    /// Returns the notification ID for the keyboard focus ring. Show it
+    /// only if the list has focus and the last input was a key. A mouse
+    /// press focuses the list before the cursor moves, so it mustn't
+    /// highlight the previous row.
     fn cursor_ring(&self, window: &Window, cx: &App) -> Option<u64> {
         self.cursor
             .filter(|_| window.last_input_was_keyboard() && self.contains_focus(window, cx))
@@ -201,8 +202,9 @@ impl NotificationsPanel {
             .collect()
     }
 
-    /// The sessions that can still be shown: those the sidebar lists and
-    /// those running (a new one may not be listed yet).
+    /// Finds sessions the panel can still open. Include running sessions
+    /// as well as those in the sidebar because a new session may not be
+    /// listed yet.
     fn existing(&self, cx: &App) -> HashSet<SessionId> {
         let mut known: HashSet<SessionId> = self
             .sidebar
@@ -215,7 +217,7 @@ impl NotificationsPanel {
         known
     }
 
-    /// The session to show for `entry`, when it still exists.
+    /// Returns the session for `entry` if it still exists.
     fn target(&self, entry: &Entry, cx: &App) -> Option<SessionId> {
         let id = entry.session_id()?;
         self.existing(cx).contains(&id).then_some(id)
@@ -392,9 +394,9 @@ impl NotificationsPanel {
             )
     }
 
-    /// A notification's row: the session's title and `when` it came, with
-    /// what was said under them. The marker, and the title in a heavier
-    /// weight, show that it is unread.
+    /// Shows the session title and notification time (`when`) above the
+    /// message. A marker and a heavier title indicate an unread
+    /// notification.
     fn render_row(
         &self,
         index: usize,
@@ -549,8 +551,8 @@ impl NotificationsPanel {
     }
 }
 
-/// What a screen reader says of a row: the session, what was said, when,
-/// and whether it is unread.
+/// Builds the row's screen reader label from the session, message, time,
+/// and unread status.
 pub fn row_label(title: &str, message: &str, when: &str, unread: bool) -> String {
     let said = message.lines().next().unwrap_or("");
     let mut label = format!("{title}, {said}, {when}");
@@ -599,8 +601,6 @@ impl Render for NotificationsPanel {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{NotificationsPanel, row_label};
     use crate::Startup;
     use crate::backend::FakeBackend;
@@ -635,9 +635,9 @@ mod tests {
         }
     }
 
-    /// Four notifications, the oldest read: a turn of the first sample
-    /// session, a reminder about the sixth, a question from a session that
-    /// has since been deleted, and a second turn.
+    /// Creates four notifications. The first sample session's turn is the
+    /// oldest and the only one read. It precedes a reminder for the sixth
+    /// session, a question from a deleted session, and a second turn.
     fn history() -> Vec<Entry> {
         vec![
             entry(
@@ -758,8 +758,8 @@ mod tests {
         );
     }
 
-    /// With nothing unread the status bar has no button. A count shows
-    /// while something is unread, and it opens the panel.
+    /// Show an unread count that opens the panel. Hide the button when
+    /// nothing is unread.
     #[gpui_kit::test]
     fn the_status_bar_shows_a_count_only_while_something_is_unread(cx: &mut TestAppContext) {
         let read: Vec<Entry> = history()
@@ -790,8 +790,8 @@ mod tests {
         assert!(panel.is_open(cx));
     }
 
-    /// Each row names the session and says what was said and when, newest
-    /// first, and the unread ones say so.
+    /// List notifications newest first with the session, message, and
+    /// time. Mark unread entries.
     #[gpui_kit::test]
     fn rows_name_their_session_message_and_time(cx: &mut TestAppContext) {
         let panel = start(history(), 1300., cx);
@@ -815,8 +815,8 @@ mod tests {
         assert!(!panel.shows(cx, "notifications-empty"));
     }
 
-    /// Clicking a row shows its session and reads what was said of it, and
-    /// the rows of other sessions stay unread.
+    /// Clicking a notification opens its session and marks that session's
+    /// notifications as read. Leave other sessions' entries unread.
     #[gpui_kit::test]
     fn clicking_a_row_shows_its_session_and_reads_it(cx: &mut TestAppContext) {
         let panel = start(history(), 1300., cx);
@@ -854,8 +854,8 @@ mod tests {
         );
     }
 
-    /// The keyboard goes through the rows, opens one with Enter, and Esc
-    /// gives the keyboard back to the composer.
+    /// Navigate the rows with the keyboard. Enter opens a row and Esc
+    /// returns focus to the composer.
     #[gpui_kit::test]
     fn the_keyboard_moves_through_the_rows_and_opens(cx: &mut TestAppContext) {
         let panel = start(history(), 1300., cx);
@@ -887,9 +887,9 @@ mod tests {
         assert!(!in_panel);
     }
 
-    /// The ring follows the keyboard alone. A click on a row rings neither
-    /// the row the keyboard was on nor the one clicked, while the button is
-    /// held or after it's let go.
+    /// Reserve the focus ring for keyboard input. A click shouldn't
+    /// highlight either the previous row or the clicked row during or
+    /// after the press.
     #[gpui_kit::test]
     fn a_click_rings_no_row_and_keys_ring_the_cursor(cx: &mut TestAppContext) {
         let panel = start(history(), 1300., cx);
@@ -921,8 +921,8 @@ mod tests {
             "the session opened has the keyboard"
         );
 
-        // Back in the list, a key rings the row clicked, the one row of the
-        // session it opened.
+        // Back in the list, a keystroke highlights the clicked row. Only
+        // one row belongs to the session it opened.
         cx.update_window(panel.window, |_, window, cx| {
             panel.panel.update(cx, |list, cx| list.focus(window, cx))
         })
@@ -932,8 +932,8 @@ mod tests {
         assert_eq!(ring(cx), (Some(2), true));
     }
 
-    /// Mod+Shift+M comes from a letter key, which the platforms send with
-    /// Shift as it reads. A second press closes the panel.
+    /// Platforms preserve Shift for letter keys. Mod+Shift+M opens the
+    /// panel and a second press closes it.
     #[gpui_kit::test]
     fn mod_shift_m_toggles_the_panel(cx: &mut TestAppContext) {
         use gpui_kit::{Keystroke, Modifiers};
@@ -973,13 +973,13 @@ mod tests {
         panel.click(cx, "notifications-clear");
         assert!(cx.read(|cx| notifications::entries(cx).is_empty()));
         assert!(panel.shows(cx, "notifications-empty"));
-        // Nothing to mark or clear: the buttons go with the list.
+        // Hide the buttons with the empty list because there's nothing to
+        // mark or clear.
         assert!(!panel.shows(cx, "notifications-mark-read"));
         assert!(!panel.shows(cx, "notifications-clear"));
     }
 
-    /// A narrow window shows the panel as a sheet over the window, which
-    /// Esc closes.
+    /// In a narrow window Esc closes the sheet over the window.
     #[gpui_kit::test]
     fn a_narrow_window_shows_the_panel_as_a_sheet_that_esc_closes(cx: &mut TestAppContext) {
         let panel = start(history(), 600., cx);

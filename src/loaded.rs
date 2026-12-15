@@ -1,6 +1,6 @@
-//! A value loaded off the UI thread for a key, such as the models listed
-//! for a folder. What was loaded last stays shown while a newer load runs,
-//! and only the load running can change it.
+//! Loads values by key off the UI thread, for example the models
+//! available in a folder. The last value stays visible during a new load.
+//! Only the current load can replace it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// loader that made it.
 static LOADS: AtomicU64 = AtomicU64::new(1);
 
-/// The value loaded last for a key, and the load running, if one is.
+/// The last value loaded for a key and any load in progress.
 pub struct Loaded<K, V, T = gpui_kit::Task<()>> {
     /// What was loaded last, and the key it was loaded for.
     shown: Option<(K, V)>,
-    /// What's shown may be out of date, because what reaches it changed or
-    /// a reload of its key was asked for.
+    /// The displayed value may be stale after a change to its inputs or a
+    /// request to reload its key.
     stale: bool,
     running: Option<Running<K, T>>,
 }
@@ -25,8 +25,8 @@ struct Running<K, T> {
     _task: T,
 }
 
-/// One load's token, which its task gives back with the result. Only
-/// [`Loaded::start`] makes one, and [`Loaded::finish`] takes it.
+/// A token returned by a task with its result. Only [`Loaded::start`]
+/// creates it and [`Loaded::finish`] consumes it.
 #[must_use]
 pub struct Load<K> {
     key: K,
@@ -44,15 +44,15 @@ impl<K, V, T> Default for Loaded<K, V, T> {
 }
 
 impl<K: Clone + PartialEq, V, T> Loaded<K, V, T> {
-    /// The value loaded last, whatever its key. It shows while a newer load
-    /// runs.
+    /// Returns the last value loaded for any key. It stays visible during
+    /// the next load.
     pub fn shown(&self) -> Option<&V> {
         self.shown.as_ref().map(|(_, value)| value)
     }
 
-    /// Takes `key` as the one wanted now, which stops a load running for
-    /// another key. True when a load for `key` should start, because none
-    /// runs for it and what's shown isn't for it or is out of date.
+    /// Requests `key` and cancels any load for a different key. Returns
+    /// true if a load should start because none is running for `key` and
+    /// the displayed value is missing, stale, or for another key.
     pub fn want(&mut self, key: &K) -> bool {
         if self
             .running
@@ -65,10 +65,10 @@ impl<K: Clone + PartialEq, V, T> Loaded<K, V, T> {
             && (self.stale || self.shown.as_ref().is_none_or(|(shown, _)| shown != key))
     }
 
-    /// Loads `key` with the task `spawn` makes, in place of any load
-    /// running. The task gives its result and the token to
-    /// [`finish`](Self::finish). Loading the key shown again marks what's
-    /// shown out of date until the result comes.
+    /// Replaces any current load with the task `spawn` creates for `key`.
+    /// The task passes its result and token to [`finish`](Self::finish).
+    /// Reloading the displayed key marks the value stale until the result
+    /// arrives.
     pub fn start(&mut self, key: K, spawn: impl FnOnce(Load<K>) -> T) {
         let id = LOADS.fetch_add(1, Ordering::Relaxed);
         if self.shown.as_ref().is_some_and(|(shown, _)| *shown == key) {
@@ -86,9 +86,9 @@ impl<K: Clone + PartialEq, V, T> Loaded<K, V, T> {
         });
     }
 
-    /// The result of `load`. It shows, for the key it was loaded for, if
-    /// that load is still the one running, and is dropped otherwise. True
-    /// when it shows.
+    /// Displays the result for the key of `load` if the load is still
+    /// current. Otherwise discards the result. Returns true if the result
+    /// was displayed.
     pub fn finish(&mut self, load: Load<K>, value: V) -> bool {
         if self
             .running
@@ -103,8 +103,8 @@ impl<K: Clone + PartialEq, V, T> Loaded<K, V, T> {
         true
     }
 
-    /// What reaches the value changed. What's shown stays until a new load
-    /// of its key ends. A load running stops, since it began before the
+    /// Marks the displayed value stale and keeps it visible until its key
+    /// reloads. Cancels any running load because it started before the
     /// change.
     pub fn mark_stale(&mut self) {
         self.running = None;
@@ -177,12 +177,13 @@ mod tests {
         let mut loaded = Folders::default();
         let load = start(&mut loaded, "a");
         loaded.finish(load, "a's");
-        // A reload of a, then b before it came.
+        // Request b before a finishes reloading.
         let reload = start(&mut loaded, "a");
         assert!(loaded.want(&"b"));
         assert!(!loaded.finish(reload, "a's again"));
         let other = start(&mut loaded, "b");
-        // Back to a, whose reload never came.
+        // Returning to a requires a fresh reload because we discarded the
+        // earlier result.
         assert!(loaded.want(&"a"));
         assert!(!loaded.finish(other, "b's"));
         let reload = start(&mut loaded, "a");

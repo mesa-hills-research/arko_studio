@@ -1,17 +1,20 @@
-//! The transcript's list of rows, virtualized and laid out by the moves of
-//! each frame (GPUI's queued moves), with a scrollbar and the marker of what
-//! is new below. The transcript owns the reader's choice to follow the end or
-//! read, and the hold of a press. The list owns where the lines are and
-//! reports what each move did, from which [`Following`] sets the choice.
+//! The virtualized transcript list lays out rows using GPUI's queued moves
+//! each frame. It draws a scrollbar and a marker for new lines below the
+//! screen. The transcript tracks whether the reader wants to follow the end
+//! and whether a press holds the view. The list tracks line positions and
+//! reports the effect of each move. [`Following`] uses those reports to
+//! update the reader's choice.
 //!
-//! Every frame of a follower follows, unless a press holds the view or a
-//! fold the follower opened caps it ([`Cap`]). A follower's end stays on
-//! the bottom edge, unless the whole transcript fits, so when it gets
-//! shorter the lines come down with it. A reader's lines never move down by
-//! themselves. When their end gets shorter, blank space opens below it and
-//! stays until what comes fills it. A scroll up that moves the lines reads,
-//! a scroll down that leaves the end in sight follows, and End, Esc, the
-//! marker and sending follow again.
+//! While following, each frame keeps the end at the bottom edge unless the
+//! whole transcript fits. A press can hold the view and an open fold can
+//! limit how far it scrolls ([`Cap`]). If the transcript shrinks while
+//! following, the lines move down with the end.
+//!
+//! When the reader stops following, the lines don't move down on their own.
+//! If the transcript shrinks, blank space remains below the end until new
+//! output fills it. Scrolling up far enough to move the lines stops
+//! following. Scrolling down with the end in view resumes it. End, Esc,
+//! clicking the marker, and sending a message also resume following.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -35,8 +38,7 @@ const OVERDRAW: Pixels = px(400.);
 pub(super) const PADDING: f32 = 0.5;
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
 
-/// What the transcript keeps of following, the reader's choice, the hold
-/// and the cap.
+/// The reader's choice to follow the end and any hold or cap on the view.
 #[derive(Debug)]
 pub(super) struct Following {
     /// The reader's choice to follow the end (or read where they are).
@@ -45,7 +47,7 @@ pub(super) struct Following {
     hold: Option<Hold>,
     /// What holds a follower's view above the end, if anything does.
     cap: Option<Cap>,
-    /// The folds a follower opened, whose moves wait for the next frame
+    /// Folds opened while following. Their moves run next frame
     /// ([`RowList::keep_opened`]).
     opening: Vec<Opening>,
     /// Whether the last frame followed.
@@ -69,22 +71,21 @@ pub(super) enum Fold {
     Code(u64, usize),
 }
 
-/// What holds a follower's view above the end, so its frames stay rather
-/// than follow. A fold the follower opened would have pushed its line above
-/// the top, so the line stays at the top. The cap lasts while the fold is
-/// open, until the end shows again, and through other views.
+/// A limit on scrolling while following. If opening a fold would push its
+/// line above the screen, the line stays at the top instead. The cap
+/// persists across views until the fold closes or the end comes back into
+/// view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Cap {
     /// The fold the follower opened.
     Fold(Fold),
-    /// The row the follower's block was put on in another view, where the
-    /// fold that capped it (`by`) doesn't show, while the fold is open in its
-    /// own view.
+    /// The row containing the same block in another view that hides the fold
+    /// `by`. The fold remains open in its own view.
     Block { key: RowKey, by: Fold },
 }
 
 impl Cap {
-    /// The fold that capped the view.
+    /// Returns the fold that capped the view.
     pub fn fold(self) -> Fold {
         match self {
             Cap::Fold(fold) | Cap::Block { by: fold, .. } => fold,
@@ -92,10 +93,11 @@ impl Cap {
     }
 }
 
-/// A fold a follower opened, and the moves that find whether it caps the
-/// view: its row kept, the end brought to the bottom edge where it went
-/// below, and the row brought back to the top edge where it went above
-/// (and its control `line` into it, where it's inside it).
+/// A fold opened while following and the moves that determine whether it
+/// caps the view. The list keeps the row in place and brings the end up to
+/// the bottom edge if necessary. If the row moved above the top edge, the
+/// list brings it back down to that edge, accounting for the control's
+/// offset within the row when `line` is set.
 #[derive(Debug, Clone, Copy)]
 struct Opening {
     ix: usize,
@@ -134,8 +136,8 @@ struct Hold {
     at: Point<Pixels>,
     /// The pointer moved while the button was down.
     moved: bool,
-    /// The press selects by itself: a double or triple click, a Shift-click
-    /// or a long press.
+    /// Whether the press itself selects text. Double and triple clicks,
+    /// Shift-clicks, and long presses do.
     selects: bool,
     /// The text selected as it began.
     selection: String,
@@ -153,16 +155,19 @@ impl Following {
         }
     }
 
-    /// What a frame does with the end, from what its moves did. A scroll or
-    /// a thumb's drag that moved the lines down a device pixel or more reads,
-    /// and so do Home and a row revealed that moved them down. A scroll down
-    /// that leaves the end in sight follows, also when nothing moved, and so
-    /// do the thumb at the bottom of its track and the end asked for. The
-    /// moves act in order, so the last that sets the choice wins. A frame
-    /// follows when the choice is follow and nothing holds or caps the view.
-    /// A fold a follower opened whose line its moves had to bring back to
-    /// the top caps it there. The cap ends where the end shows, and with the
-    /// choice to read.
+    /// Decides whether the frame should follow the end. Scrolling, dragging
+    /// the thumb, pressing Home, or revealing a row switches to reading in
+    /// place if the lines move down by at least one device pixel.
+    ///
+    /// Scrolling down with the end visible resumes following even if nothing
+    /// moves. Dragging the thumb to the bottom of the track or requesting
+    /// the end also resumes following. The last move that changes the choice
+    /// wins.
+    ///
+    /// The frame follows only if there's no hold or cap. Opening a fold
+    /// while following can cap the view if the list must bring the fold back
+    /// to the top. The cap clears when the end becomes visible or the reader
+    /// switches to reading in place.
     fn decide(&mut self, frame: &ListFrame<'_>) -> Follow {
         // (The moves of the folds a follower opened are the list's, not the
         // reader's.)
@@ -239,12 +244,12 @@ impl Following {
     }
 }
 
-/// The list's state (its rows, their measured heights and where the reader
-/// is), and what the reader chose.
+/// The list's rows, measured heights, and scroll position along with the
+/// reader's choice to follow or read in place.
 pub(super) struct RowList {
     state: ListState,
     following: Rc<RefCell<Following>>,
-    /// The marker last drawn, whose words stay while it fades.
+    /// The last marker drawn. Its wording stays the same while it fades.
     shown_marker: Cell<Option<Marker>>,
 }
 
@@ -274,25 +279,26 @@ impl RowList {
         self.following.borrow().followed
     }
 
-    /// Whether the reader scrolled, or asked for the end or the start, since
-    /// the last time this was asked.
+    /// Returns whether the reader scrolled or requested the start or end
+    /// since the previous call.
     pub fn take_reader_moved(&self) -> bool {
         std::mem::take(&mut self.following.borrow_mut().reader_moved)
     }
 
-    /// Whether moves wait for the next frame.
+    /// Returns whether any moves are queued for the next frame.
     pub fn moves_waiting(&self) -> bool {
         self.state.moves_waiting()
     }
 
-    /// Whether the end showed in the last frame, with no device pixel row of
-    /// it below the bottom edge.
+    /// Returns whether the last frame showed the end with less than one
+    /// device pixel below the bottom edge.
     pub fn end_shows(&self) -> bool {
         self.state.report().end_shows
     }
 
-    /// How far the end was below the bottom edge in the last frame, and
-    /// below zero by the blank's height where blank showed below it.
+    /// Returns the distance from the bottom edge to the end in the last
+    /// frame. A negative value gives the height of the blank space below the
+    /// end.
     pub fn below(&self) -> Pixels {
         self.state.report().below
     }
@@ -307,13 +313,13 @@ impl RowList {
         self.state.queue_move(ListMove::ToEnd);
     }
 
-    /// What caps the follower's view, if anything does.
+    /// Returns the current scroll cap, if any.
     pub fn cap(&self) -> Option<Cap> {
         self.following.borrow().cap
     }
 
-    /// Puts the cap on the row `key` of another view, or back on its fold,
-    /// or ends it (`None`), as the transcript finds what shows of it.
+    /// Moves the cap to a row in another view or back to its fold as
+    /// visibility changes. `None` clears the cap.
     pub fn set_cap(&self, cap: Option<Cap>) {
         let mut following = self.following.borrow_mut();
         if following.follow {
@@ -335,24 +341,26 @@ impl RowList {
         }
     }
 
-    /// Measures the rows in `range` in the next frame, wherever they are.
+    /// Schedules measurement of `range` in the next frame even for
+    /// off-screen rows.
     pub fn measure(&self, range: Range<usize>) {
         self.state.measure_items(range);
     }
 
-    /// The height of row `ix`, where it was measured since it last changed.
+    /// Returns the height of row `ix` if measured since its last change.
     pub fn height(&self, ix: usize) -> Option<Pixels> {
         self.state.item_height(ix)
     }
 
-    /// The row at the top of the screen, and how far into it the screen
-    /// starts.
+    /// Returns the top row and the offset of the screen's top edge within
+    /// it.
     pub fn top(&self) -> ListOffset {
         self.state.logical_scroll_top()
     }
 
-    /// Puts the row `ix` at the top of the screen, `offset` into it, as the
-    /// rows made again keep the reader's place. The choice stays.
+    /// Positions the top edge at `offset` within row `ix` to preserve the
+    /// reader's place after rebuilding rows. Leaves the choice to follow
+    /// unchanged.
     pub fn scroll_to(&self, ix: usize, offset: Pixels) {
         self.state.queue_move(ListMove::To(ListOffset {
             item_ix: ix,
@@ -360,25 +368,25 @@ impl RowList {
         }));
     }
 
-    /// The end on the bottom edge, following from there, as End, the marker
-    /// and sending ask.
+    /// Aligns the end with the bottom edge and resumes following. End,
+    /// clicking the marker, and sending a message request this move.
     pub fn scroll_to_end(&self) {
         self.state.queue_move(ListMove::ToEnd);
     }
 
-    /// The start on the top edge, as Home asks. It reads where the lines
-    /// moved.
+    /// Aligns the start with the top edge for Home. Stops following if the
+    /// lines moved.
     pub fn scroll_to_start(&self) {
         self.state.queue_move(ListMove::ToStart);
     }
 
-    /// Follows, with the end on the bottom edge, as Esc asks.
+    /// Resumes following with the end at the bottom edge on Esc.
     pub fn follow_here(&self) {
         self.scroll_to_end();
     }
 
-    /// The reader's scroll by `distance`, down when positive, as Page Up and
-    /// Page Down ask.
+    /// Scrolls by `distance` for Page Up and Page Down. Positive values
+    /// scroll down.
     pub fn scroll_by(&self, distance: Pixels) {
         self.state.queue_move(ListMove::Scroll {
             delta: distance,
@@ -386,25 +394,27 @@ impl RowList {
         });
     }
 
-    /// Where blank shows below the end and rows are hidden above, the end
-    /// comes down to the bottom edge, as after another view (rule 9) and a
-    /// fold closed.
+    /// Moves the end down to the bottom edge if there's blank space below it
+    /// and hidden rows above. This applies after switching views (rule 9) or
+    /// closing a fold.
     pub fn close_blank(&self) {
         self.state.queue_move(ListMove::CloseBlank);
     }
 
-    /// Keeps row `ix`'s top `by` below where the last frame drew it, and
-    /// every row above with it. A row the reader opened or closed keeps its
-    /// line still this way while the space above it changes by `-by`.
+    /// Moves the top of row `ix` down by `by` from its position in the last
+    /// frame. Rows above it move with it. This keeps the line still when
+    /// opening or closing a row changes the space above the line by `-by`.
     pub fn keep_top(&self, ix: usize, by: Pixels) {
         self.state.queue_move(ListMove::KeepTop { ix, by });
     }
 
-    /// Keeps row `ix` as [`Self::keep_top`] does, for the fold `fold` opened
-    /// in it, whose control is `line` into the row. For a follower that
-    /// nothing holds or caps, every line goes up as far as it takes to keep
-    /// the end in view, but the control no higher than the top edge, where
-    /// the fold caps the view until it closes.
+    /// Keeps row `ix` in place as [`Self::keep_top`] does when `fold` opens.
+    /// The control is `line` pixels below the row's top.
+    ///
+    /// While following without a hold or cap, the list shifts up just enough
+    /// to keep the end visible. If that would push the control above the top
+    /// edge, it stays at the edge and the fold caps the view until it
+    /// closes.
     pub fn keep_opened(&self, ix: usize, by: Pixels, fold: Fold, line: Pixels) {
         self.keep_top(ix, by);
         let mut following = self.following.borrow_mut();
@@ -428,10 +438,10 @@ impl RowList {
         });
     }
 
-    /// The left button or a long press went down at `at` in the transcript,
-    /// as a press that `selects` by itself (a double or triple click, a
-    /// Shift-click, a long press) or not, with `selection` the text selected
-    /// then. The view holds until its release.
+    /// Holds the view until release after a left click or long press at
+    /// `at`. `selection` is the text selected at the time. `selects` is true
+    /// for actions that select on their own (a double or triple click,
+    /// Shift-click, or long press).
     pub fn press(&self, at: Point<Pixels>, selects: bool, selection: String) {
         self.following.borrow_mut().hold = Some(Hold {
             at,
@@ -441,7 +451,7 @@ impl RowList {
         });
     }
 
-    /// The pointer moved to `at` with the button down.
+    /// Records pointer movement to `at` with the button down.
     pub fn drag(&self, at: Point<Pixels>) {
         if let Some(hold) = self.following.borrow_mut().hold.as_mut()
             && at != hold.at
@@ -450,13 +460,14 @@ impl RowList {
         }
     }
 
-    /// The hold ends, as the button came up, the long press ended or the
-    /// window lost the focus, with `selection` the text selected now. A
-    /// press that made a selection reads, so the selection stays where it
-    /// is: one that moved or selects by itself and leaves text selected, or
-    /// one after which other text is selected. After any other press a
-    /// follower catches up with the end that output took off the screen
-    /// meanwhile. Returns whether the hold ended.
+    /// Ends a hold on button release, the end of a long press, or loss of
+    /// window focus. Returns whether a hold ended.
+    ///
+    /// A selection stops following to keep the selected text in place. This
+    /// requires nonblank `selection` after a drag, a press that selects by
+    /// itself, or a change in the selected text. Otherwise a view that was
+    /// following catches up with output that pushed the end off screen
+    /// during the hold.
     pub fn release(&self, selection: &str) -> bool {
         let mut following = self.following.borrow_mut();
         let Some(hold) = following.hold.take() else {
@@ -471,37 +482,37 @@ impl RowList {
         true
     }
 
-    /// Whether a press holds the view.
+    /// Returns whether a press holds the view.
     pub fn held(&self) -> bool {
         self.following.borrow().hold.is_some()
     }
 
-    /// Whether the end is off the screen (tests).
+    /// Returns whether the end is off screen (tests).
     #[cfg(test)]
     pub fn is_scrolled_up(&self) -> bool {
         !self.end_shows()
     }
 
-    /// Puts the row `ix` at the top of the screen, `offset` into it, as a
-    /// reader who scrolled there and reads (tests).
+    /// Simulates scrolling to `offset` within row `ix` at the top of the
+    /// screen and reading there without following (tests).
     #[cfg(test)]
     pub fn read_at(&self, ix: usize, offset: Pixels) {
         self.following.borrow_mut().follow = false;
         self.scroll_to(ix, offset);
     }
 
-    /// The screen's height, as last laid out.
+    /// Returns the viewport height from the last layout.
     pub fn viewport_height(&self) -> Pixels {
         self.state.viewport_bounds().size.height
     }
 
-    /// The screen's bounds in the window, as last laid out.
+    /// Returns the viewport bounds in the window from the last layout.
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.state.viewport_bounds()
     }
 
-    /// The rows on screen, wholly or in part, top to bottom, as last laid
-    /// out.
+    /// Returns all fully or partly visible rows from top to bottom in the
+    /// last layout.
     pub fn on_screen(&self) -> Vec<usize> {
         let viewport = self.state.viewport_bounds();
         let mut rows = Vec::new();
@@ -518,9 +529,9 @@ impl RowList {
         rows
     }
 
-    /// The row on screen at `position` in the window, as last laid out, in
-    /// a window whose rem is `rem` wide. The list's bounds for a row leave
-    /// out the space above the first one.
+    /// Returns the visible row at window `position` in the last layout with
+    /// a rem of `rem`. The list excludes the space above the first row from
+    /// its bounds.
     pub fn row_at(&self, position: Point<Pixels>, rem: Pixels) -> Option<usize> {
         let position = position - point(px(0.), rem * PADDING);
         self.on_screen().into_iter().find(|&ix| {
@@ -530,7 +541,7 @@ impl RowList {
         })
     }
 
-    /// Whether row `ix` is wholly on screen, as last laid out.
+    /// Returns whether the whole row `ix` was visible in the last layout.
     pub fn shows_whole(&self, ix: usize) -> bool {
         let viewport = self.state.viewport_bounds();
         self.state.bounds_for_item(ix).is_some_and(|bounds| {
@@ -538,19 +549,19 @@ impl RowList {
         })
     }
 
-    /// Scrolls row `ix` into view, by as little as it takes: to the top of
-    /// the screen when it is above, its bottom to the screen's bottom when
-    /// it is below (its top, if it's taller than the screen). A row that
-    /// goes down onto the screen reads.
+    /// Scrolls just enough to reveal row `ix`. A row above the screen moves
+    /// down to the top edge and stops following. A row below the screen
+    /// aligns with the bottom edge unless it's taller than the screen. In
+    /// that case it aligns with the top.
     pub fn reveal(&self, ix: usize) {
         self.state.queue_move(ListMove::Reveal(ix));
     }
 }
 
-/// What the marker of what is new below says.
+/// The marker for new lines below the viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Marker {
-    /// "↓ end", where the end is off the screen and nothing new came below.
+    /// "↓ end" when the end is off screen and nothing new has arrived below.
     End,
     /// "↓ N new lines".
     New(usize),
@@ -566,10 +577,9 @@ impl Marker {
     }
 }
 
-/// Draws `list`, each row by `row`, with the marker while the end is off
-/// the screen (`marker`), a click on which is End. The scrollbar counts the
-/// rows not drawn yet at the heights `estimate` gives them at a width, if
-/// given.
+/// Draws `list` using `row` for each row. The `marker` appears when the end
+/// is off screen. Clicking it acts like End. If supplied, `estimate` gives
+/// the scrollbar heights for undrawn rows at the current width.
 pub(super) fn render(
     id: &'static str,
     list: &RowList,
@@ -580,7 +590,7 @@ pub(super) fn render(
     cx: &mut App,
 ) -> AnyElement {
     let state = list.state.clone();
-    // (The view the list is in, which draws again when the marker is clicked.)
+    // Clicking the marker redraws the view that contains the list.
     let view = window.current_view();
     let visibility = transition(
         "transcript-jump-button",

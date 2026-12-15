@@ -1,8 +1,8 @@
-//! A device that opened a link to the web page waits in a card above the
-//! message box, whose Allow and Deny take a click once its line and its
-//! buttons have been in sight together for half a second, also in short
-//! windows where the card scrolls with the answer panel and the approval
-//! tray, and let it in or turn it away.
+//! A device that opens a web page link waits for approval in a card above
+//! the message box. Allow and Deny accept clicks only after the device line
+//! and both buttons have been visible together for half a second. The same
+//! rule applies in short windows where the card scrolls with the answer
+//! panel and approval tray.
 
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use crate::backend::FakeBackend;
 use crate::live::LiveSession;
 use crate::tests::{act, open};
 
-/// Sends `request` to the page's server at `address`, and gives the answer.
+/// Sends `request` to the page server at `address` and returns its response.
 fn http(address: std::net::SocketAddr, request: &str) -> String {
     let mut stream = std::net::TcpStream::connect(address).unwrap();
     stream.write_all(request.as_bytes()).unwrap();
@@ -29,7 +29,8 @@ fn http(address: std::net::SocketAddr, request: &str) -> String {
     answer
 }
 
-/// A browser that traded the link's code, and its cookie, which waits.
+/// Simulates a browser exchanging the link code for a cookie and returns the
+/// cookie while the device waits.
 fn a_device_asks(address: std::net::SocketAddr, pairing: &Pairing) -> String {
     let body = format!(r#"{{"key": "{}"}}"#, pairing.code());
     let answer = http(
@@ -48,8 +49,8 @@ fn a_device_asks(address: std::net::SocketAddr, pairing: &Pairing) -> String {
         .to_string()
 }
 
-/// What the page answers the cookie `cookie`: 202 while its device waits,
-/// 204 once it's let in, 401 once it's turned away.
+/// Returns the HTTP status for `cookie`. The server responds with 202 while
+/// the device waits, 204 after approval, and 401 after denial.
 fn standing(address: std::net::SocketAddr, cookie: &str) -> String {
     let answer = http(
         address,
@@ -127,7 +128,7 @@ fn a_waiting_device_is_let_in_from_its_card(cx: &mut TestAppContext) {
     let laptop = a_device_asks(address, &pairing);
     status(cx);
     assert!(shows(cx, "device-card"));
-    // At once, a click was meant for something else.
+    // An immediate click was intended for another control.
     click(cx, "device-allow");
     assert_eq!(pairing.requests().len(), 2);
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -136,7 +137,8 @@ fn a_waiting_device_is_let_in_from_its_card(cx: &mut TestAppContext) {
     assert_eq!(standing(address, &phone), "204");
     status(cx);
     assert!(shows(cx, "device-card"), "the laptop waits");
-    // It shows for its own half second, though it came with the phone.
+    // The next device needs its own half second on screen even though it
+    // arrived with the phone.
     click(cx, "device-deny");
     assert_eq!(standing(address, &laptop), "202");
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -158,9 +160,9 @@ impl arko::remote::Meter for Still {
     }
 }
 
-/// With the status bar's Web page popover open, the device that waits shows
-/// there, in the QR code's place, and the card above the message box gives
-/// way, so it shows once.
+/// When the status bar's Web page popover opens, the pending device replaces
+/// the QR code. The card above the message box disappears so the request
+/// appears only once.
 #[gpui_kit::test]
 fn the_web_page_popover_shows_the_device_in_the_cards_place(cx: &mut TestAppContext) {
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
@@ -209,7 +211,7 @@ fn the_web_page_popover_shows_the_device_in_the_cards_place(cx: &mut TestAppCont
     assert!(!shows(cx, "device-card".into()));
 }
 
-/// The phone of the tests in short windows, request 71.
+/// Returns phone request 71 for the short window tests.
 fn phone() -> DeviceRequest {
     DeviceRequest {
         id: 71,
@@ -218,12 +220,11 @@ fn phone() -> DeviceRequest {
     }
 }
 
-/// How far the scroll the card is in reaches under the transcript above it
-/// and the composer below it, for its shadows (the session view's
-/// `SHADOW_ROOM`).
+/// Space for shadows where the scroll area extends under the transcript and
+/// composer. Matches `SHADOW_ROOM` in the session view.
 const ROOM: Pixels = px(12.);
 
-/// Where `id` is drawn, if it is.
+/// Returns the bounds of `id` if the window drew it.
 fn bounds(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -236,8 +237,8 @@ fn bounds(
     .unwrap()
 }
 
-/// Clicks Allow on `allow`, if it can be seen, and says whether it took
-/// the click, letting in `session`'s device.
+/// Clicks Allow if `allow` is visible and returns whether the click admitted
+/// the device to `session`.
 fn allows(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -259,14 +260,15 @@ fn allows(
     cx.read(|cx| session.read(cx).devices().is_empty())
 }
 
-/// A window `width` by `height` at `zoom` with the composer expanded, whose
-/// session has a long transcript, open questions in the answer panel, the
-/// phone waiting and five approvals, all stacked above the composer, as
-/// in a short window they scroll together. The card's line and buttons
-/// take a click only once they have been whole in sight together, clear of
-/// the transcript and the composer, for half a second: never while the
-/// scroll keeps them out of sight, however long, and always once scrolled
-/// into it, where the card fits by showing less of itself.
+/// Tests the device card in a `width` by `height` window at `zoom` with the
+/// composer expanded. Above the composer are a long transcript, open
+/// questions in the answer panel, a waiting phone, and five approval
+/// requests. In a short window the card, panel, and tray scroll together.
+///
+/// The device line and buttons must be fully visible together for half a
+/// second. Time out of sight or behind the transcript or composer doesn't
+/// count. Once scrolled into view, the card shows less detail to fit and
+/// accepts a click after the delay.
 fn a_card_in_a_short_window(cx: &mut TestAppContext, width: f32, height: f32, zoom: f32) {
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
@@ -316,8 +318,8 @@ fn a_card_in_a_short_window(cx: &mut TestAppContext, width: f32, height: f32, zo
         act(cx, window, |window, cx| window.press("alt-q", cx));
     }
     let case = format!("{width}×{height} at {zoom}×");
-    // What of the scroll can be seen: clear of the transcript above it and
-    // of the composer below it, unless the composer scrolls with it.
+    // Exclude the transcript above and the composer below from the visible
+    // area unless the composer scrolls with the card.
     let sight = |cx: &mut TestAppContext| {
         let view = bounds(cx, window, "composer-above".into()).unwrap();
         let composer = bounds(cx, window, "composer".into()).unwrap();
@@ -346,8 +348,8 @@ fn a_card_in_a_short_window(cx: &mut TestAppContext, width: f32, height: f32, zo
         cx.executor().advance_clock(Duration::from_millis(ms));
         cx.run_until_parked();
     };
-    // However long it waits where the scroll put it, Allow takes a click
-    // only if the line and the buttons are in sight together.
+    // Waiting longer can't enable Allow unless the device line and buttons
+    // are visible together.
     round(cx, 510);
     round(cx, 510);
     let in_sight = whole(cx, "device-line") && whole(cx, "device-deny");
@@ -356,7 +358,7 @@ fn a_card_in_a_short_window(cx: &mut TestAppContext, width: f32, height: f32, zo
     if took {
         return;
     }
-    // Scrolled so the buttons are in sight, the line is too.
+    // Scrolling the buttons into view also reveals the device line.
     let (view, top, bottom) = sight(cx);
     let buttons = bounds(cx, window, "device-deny".into()).unwrap();
     let line = bounds(cx, window, "device-line".into()).unwrap();
@@ -459,15 +461,16 @@ fn a_card_in_a_tall_window_shows_all_of_itself(cx: &mut TestAppContext) {
     assert!(allows(cx, window, &session, "device-allow".into()));
 }
 
-/// Settings › Web page shows the card of a shared session's device, whose
-/// Allow takes a click once it has been in sight there for half a second.
+/// Settings › Web page shows the device card for a shared session. Allow
+/// accepts a click after half a second in view.
 #[gpui_kit::test]
 fn settings_shows_the_card_and_it_takes_a_click_once_read(cx: &mut TestAppContext) {
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
     let (window, workspace) = open(cx, 1300.);
     act(cx, window, |window, _| window.activate_window());
-    // Tall enough for the Web page page's last group, the pages shared.
+    // The window is tall enough to show the shared pages at the bottom of
+    // Web page settings.
     cx.simulate_window_resize(window, size(px(1300.), px(1600.)));
     let session = cx.new(|cx| LiveSession::for_tests("s1", cx));
     cx.update(|cx| crate::live::LiveSessions::add_for_tests(session.clone(), cx));

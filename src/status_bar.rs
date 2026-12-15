@@ -1,11 +1,12 @@
-//! The status bar under the window. It shows only what the user may act on:
-//! a turn's state while one runs, workers, unusual states such as outside
-//! access, and on the right the cache timer, plan usage, cost and context.
-//! An idle window with nothing unusual has an empty bar.
+//! The status bar at the bottom of the window shows information the user
+//! can act on. It shows the state of a running turn, workers, and unusual
+//! conditions such as outside access. The cache timer, plan usage, cost,
+//! and context appear on the right. An idle window with nothing unusual
+//! has an empty bar.
 //!
-//! The bar is a view of its own, which the window keeps from frame to frame
-//! (a cached view): its clock ticks once a second only while it shows a
-//! running time, and then the bar draws again, not the panes around it.
+//! The window caches the bar as a separate view between frames. Its clock
+//! ticks once per second only when a running time is visible. Each tick
+//! redraws the bar without redrawing the surrounding panes.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,8 +38,7 @@ use crate::menus;
 use crate::session_view::{HomeFolder, shown_folder};
 use crate::web_page::WebPagePanel;
 
-/// Where the bar's figures come from: the shown session, or fixed ones (a
-/// preview).
+/// The active session or a fixed set of figures for a preview.
 enum Source {
     None,
     Session(Entity<LiveSession>),
@@ -48,19 +48,20 @@ enum Source {
     },
 }
 
-/// The time the bar reads, in Unix milliseconds.
+/// The status bar clock in Unix milliseconds.
 pub type Clock = Rc<dyn Fn() -> i64>;
 
-/// The bar's height: the window lays it out at this height without drawing
-/// it again.
+/// The fixed height the window uses to lay out the bar without redrawing
+/// it.
 pub const STATUS_BAR_HEIGHT: Rems = rems(1.75);
 
-/// Digits of equal width, so a running time keeps its width as it counts.
+/// Returns equal-width digits so running times keep their width as they
+/// count.
 pub fn tabular_figures() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// The status bar of one window, for the session it shows.
+/// A window's status bar for the current session.
 pub struct StatusBar {
     source: Source,
     width: WidthClass,
@@ -71,7 +72,8 @@ pub struct StatusBar {
     web_page_open: bool,
     /// It opens as soon as the page is served (Share web page).
     web_page_asked: bool,
-    /// The session's latest Stop or Close, invalidating older popovers.
+    /// The session's most recent Stop or Close invalidates older
+    /// popovers.
     web_page_epoch: u64,
     _session: Option<Subscription>,
     _tick: Option<Task<()>>,
@@ -94,8 +96,8 @@ impl StatusBar {
         }
     }
 
-    /// A bar showing fixed figures, at the time `clock` gives (previews and
-    /// screenshots). Its buttons do nothing.
+    /// Creates a preview or screenshot bar with fixed figures at the time
+    /// given by `clock`. Its buttons do nothing.
     pub fn fixed(reading: Reading, activity: Activity, clock: Clock) -> Self {
         Self {
             source: Source::Fixed {
@@ -113,13 +115,15 @@ impl StatusBar {
         cx.notify();
     }
 
-    /// The cost the cost's popover shows, in place of reading it (previews).
+    /// Sets the cost popover's figures for previews instead of fetching
+    /// them.
     pub fn set_cost(&mut self, cost: CostReport, cx: &mut Context<Self>) {
         self.cost = Some(cost);
         cx.notify();
     }
 
-    /// Shows `session`'s figures, or none.
+    /// Shows the figures for `session` or clears them if there's no
+    /// session.
     pub fn set_session(&mut self, session: Option<Entity<LiveSession>>, cx: &mut Context<Self>) {
         let same = match (&self.source, &session) {
             (Source::Session(shown), Some(session)) => shown.entity_id() == session.entity_id(),
@@ -160,7 +164,7 @@ impl StatusBar {
         }
     }
 
-    /// The bar shows a chat's figures.
+    /// Checks whether the active session is a chat.
     fn is_chat(&self, cx: &App) -> bool {
         self.session()
             .is_some_and(|session| session.read(cx).mode() == crate::backend::Mode::Chat)
@@ -211,22 +215,25 @@ impl StatusBar {
             .detach();
     }
 
-    /// Whether the web page's popover shows.
+    /// Returns whether the web page popover is visible.
     pub fn is_web_page_open(&self) -> bool {
         self.web_page_open
     }
 
-    /// Whether its clock ticks: a running time shows.
+    /// Returns whether a running time is visible and the clock is
+    /// ticking.
     pub fn is_ticking(&self) -> bool {
         self._tick.is_some()
     }
 
-    /// What `/cost` said when the cost's popover last opened.
+    /// Returns the `/cost` result from the last time the cost popover
+    /// opened.
     pub fn cost(&self) -> Option<&CostReport> {
         self.cost.as_ref()
     }
 
-    /// The figures shown: the session's latest status and activity.
+    /// Returns the session's latest status and activity or the fixed
+    /// figures from a preview.
     fn status(&self, cx: &App) -> Option<(Arc<Reading>, Activity)> {
         match &self.source {
             Source::None => None,
@@ -238,7 +245,7 @@ impl StatusBar {
         }
     }
 
-    /// Reads what `/cost` says, off the UI thread, for the cost's popover.
+    /// Fetches `/cost` for the popover off the UI thread.
     fn load_cost(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self
             .session()
@@ -296,9 +303,9 @@ impl Default for StatusBar {
     }
 }
 
-/// How long until a running time the bar shows changes, in milliseconds:
-/// the turn's clock and the cache timer move each second. `None` when
-/// nothing shown moves.
+/// Returns the milliseconds until the next visible time change. The turn
+/// clock and cache timer update once a second. Returns `None` if no
+/// visible time is changing.
 pub fn next_change(reading: &Reading, activity: &Activity, now: i64) -> Option<i64> {
     let turn = match Turn::of(activity) {
         Some(Turn::Working { since: Some(since) }) => Some(1000 - (now - since).rem_euclid(1000)),
@@ -309,8 +316,8 @@ pub fn next_change(reading: &Reading, activity: &Activity, now: i64) -> Option<i
             0 => 1000,
             part => part,
         }),
-        // A refresh moves the lapse, and the status says so. Without one,
-        // the timer counts again from there.
+        // A refresh changes the expiry time in the session status. If none
+        // arrives, check again at expiry.
         Some(CacheTimer::KeptWarm { .. }) => reading
             .cache
             .expires_at()
@@ -320,8 +327,8 @@ pub fn next_change(reading: &Reading, activity: &Activity, now: i64) -> Option<i
     turn.into_iter().chain(cache).min()
 }
 
-/// Sends a command line to the session, as if typed, and says why not when
-/// it can't.
+/// Sends a command to the session as if typed and reports the reason if
+/// it can't be sent.
 pub(crate) fn run(session: &Entity<LiveSession>, command: &str, window: &mut Window, cx: &mut App) {
     let input = arko::Input::Message(arko::Message {
         text: command.to_string(),
@@ -354,8 +361,8 @@ fn names(ids: &[String]) -> String {
     }
 }
 
-/// The Outside access popover's heading and what it says under it, with the
-/// session's folder as it shows (`None` before it has one).
+/// Returns the Outside access heading and explanation using the displayed
+/// session folder (`None` before one is available).
 fn outside_words(folder: Option<&str>) -> (&'static str, String) {
     let text = match folder {
         Some(folder) => format!(
@@ -489,8 +496,8 @@ impl StatusBar {
                 let panel = WebPagePanel::new(&page)
                     .explained()
                     .on_settings(cx.listener(|state, _, window, cx| {
-                        // Once the focus is back in the window: sent from
-                        // inside the popover, the action would go with it.
+                        // Wait for focus to return to the window. Dismissing the popover
+                        // would discard an action sent from inside it.
                         state.dismiss(window, cx);
                         window.defer(cx, |window, cx| {
                             window.dispatch_action(Box::new(menus::OpenWebPageSettings), cx)
@@ -567,7 +574,8 @@ impl StatusBar {
     }
 }
 
-/// What the bar shows, part by part: each `None` (or `false`) while hidden.
+/// The visible parts of the status bar. Hidden items are `None` or
+/// `false`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     /// "Working 1:23", "Waiting for your answer".
@@ -576,19 +584,19 @@ pub struct Shown {
     pub workers: Vec<String>,
     pub outside: bool,
     pub web_page: bool,
-    /// "cache 3:12", and whether it warns.
+    /// The cache label ("cache 3:12") and warning flag.
     pub cache: Option<(String, bool)>,
     /// "5 h limit 84%".
     pub plan: Option<String>,
     /// "$1.20".
     pub cost: Option<String>,
-    /// "142k / 1M", and whether it warns.
+    /// The context label ("142k / 1M") and warning flag.
     pub context: Option<(String, bool)>,
 }
 
 impl StatusBar {
-    /// What the bar shows now. Narrow windows keep the context, the cost
-    /// and the warnings.
+    /// Returns the current status bar contents. Narrow windows retain
+    /// context, cost, and warnings.
     pub fn shown(&self, cx: &App) -> Shown {
         let Some((reading, activity)) = self.status(cx) else {
             return Shown::default();
@@ -665,7 +673,7 @@ impl Render for StatusBar {
         }
         match &reading.page {
             Some(page) => {
-                // Shared at the user's asking: its links show at once.
+                // Show the links immediately when the user starts sharing.
                 if std::mem::take(&mut self.web_page_asked) {
                     self.web_page_open = true;
                 }
@@ -700,8 +708,7 @@ impl Render for StatusBar {
     }
 }
 
-/// The count of the notifications not seen yet, which opens the
-/// notifications panel.
+/// Shows the unread count on a button that opens the notifications panel.
 fn unread_button(unread: usize) -> AnyElement {
     let label = figures::plural(unread, "unread notification", "unread notifications");
     Button::new("status-notifications")
@@ -750,16 +757,17 @@ fn plans_cover(
     }
 }
 
-/// The cost's popover: what was billed and what it would cost at API
-/// prices, the main agent's part and the workers', the search indexes'
-/// embeddings and the plans' usage.
+/// The cost popover compares billed amounts with API prices and shows
+/// costs for the main agent, workers, and search index embeddings. It also
+/// shows plan usage.
 #[derive(IntoElement)]
 pub struct CostDetails {
     report: Option<CostReport>,
 }
 
 impl CostDetails {
-    /// `report` as `/cost` says it, `None` while it is read.
+    /// Creates the popover from the `/cost` report. Pass `None` while the
+    /// report loads.
     pub fn new(report: Option<CostReport>) -> Self {
         Self { report }
     }
@@ -808,8 +816,9 @@ impl RenderOnce for CostDetails {
             Some(report) => {
                 let billed = report.billed();
                 let api = report.main.api + report.workers.api;
-                // The main agent's part for each way it was paid, when there
-                // are several (after a switch to a model on another plan).
+                // Break down the main agent's charges by payment method when
+                // several apply (for example, after switching to a model on
+                // another plan).
                 let parts = match report.main_parts.as_slice() {
                     [_, _, ..] => report.main_parts.as_slice(),
                     _ => std::slice::from_ref(&report.main),
@@ -899,8 +908,6 @@ impl RenderOnce for CostDetails {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{names, next_change, outside_words, plans_cover};
     use arko::details::CostShare;
     use arko::remote::{Activity, Reading};
@@ -946,17 +953,18 @@ mod tests {
             ..Activity::default()
         };
         let reading = Reading::default();
-        // 1.7 s into the turn: the clock moves in 300 ms.
+        // At 1.7 s into a turn the clock should update in 300 ms.
         assert_eq!(next_change(&reading, &activity, 12_000), Some(300));
-        // Idle with no cache known: nothing moves.
+        // An idle session with no known cache needs no update.
         activity.working = false;
         assert_eq!(next_change(&reading, &activity, 12_000), None);
-        // The cache lapses at 300 s: at 12.25 s it moves in 750 ms.
+        // The cache expires at 300 s. At 12.25 s the next update is 750 ms
+        // away.
         let mut reading = Reading::default();
         reading.cache.lifetime = Some(Duration::from_secs(300));
         reading.cache.refreshed_at = Some(0);
         assert_eq!(next_change(&reading, &activity, 12_250), Some(750));
-        // Expired: still.
+        // Stop updating at expiry.
         assert_eq!(next_change(&reading, &activity, 400_000), None);
     }
 

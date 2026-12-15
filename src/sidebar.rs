@@ -1,6 +1,7 @@
-//! The sessions sidebar: every session in Arko's folder, chats first, then
-//! one group per folder, most recently used first, with a filter, keyboard
-//! navigation, inline rename and a context menu.
+//! The sidebar lists all sessions in Arko's data folder. Chats come
+//! first, followed by groups for each folder in order of most recent use.
+//! The sidebar supports filtering, keyboard navigation, inline renaming,
+//! and a context menu.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use crate::menus::{DeleteSession, NewSession, RenameSession};
 use crate::notifications::{self, NotificationHistory};
 use crate::prefs;
 
-/// The key contexts of the list, the filter and a rename in place.
+/// The key contexts of the list, the filter, and a rename in place.
 pub const LIST_CONTEXT: &str = "SessionList";
 pub const FILTER_CONTEXT: &str = "SessionFilter";
 pub const RENAME_CONTEXT: &str = "SessionRename";
@@ -48,7 +49,7 @@ actions!(
     ]
 );
 
-/// What the sidebar asks of the window.
+/// An action the sidebar asks the window to perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SidebarEvent {
     /// Start an agent session in this folder.
@@ -56,10 +57,11 @@ pub enum SidebarEvent {
     Open(SessionId),
     OpenConversation(SessionId, u32),
     OpenInNewWindow(SessionId),
-    /// Branch the session from its latest message: a new session with its
-    /// conversation, which the window opens.
+    /// A request to open a new session branched from the latest message
+    /// with the current conversation.
     Branch(SessionId),
-    /// A session was renamed; the window updates its title if it shows it.
+    /// A session was renamed. The window updates its title if it shows
+    /// that session.
     Renamed(SessionId, String),
     Deleted(SessionId),
     /// The sessions were listed again.
@@ -82,7 +84,7 @@ pub enum Row {
         id: SessionId,
         title: String,
         time: String,
-        /// The session has several conversations, listed under it.
+        /// Multiple conversations listed under the session.
         conversations: bool,
         expanded: bool,
     },
@@ -90,8 +92,8 @@ pub enum Row {
         session: SessionId,
         number: u32,
         title: String,
-        /// Its model, as the chip names it, when it isn't the one new
-        /// conversations start on.
+        /// The model name from the chip if it differs from the default for
+        /// new conversations.
         model: Option<String>,
         current: bool,
     },
@@ -117,7 +119,7 @@ enum RowKey {
     Conversation(SessionId, u32),
 }
 
-/// The group a session belongs to: the chats, or its folder.
+/// Returns the group key for the session (chats or a folder path).
 pub fn group_key(entry: &SessionEntry) -> String {
     match (&entry.mode, &entry.workspace) {
         (Mode::Agent, Some(folder)) => folder.display().to_string(),
@@ -131,9 +133,10 @@ fn folder_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// The rows to show: the chats first, then each folder, most recently used
-/// first, with each group's sessions newest first. A filter keeps the
-/// sessions whose title or folder contains it, in open groups.
+/// Lists chats first and then folders in order of most recent use. Within
+/// each group the newest sessions appear first. Filtering opens matching
+/// groups and keeps sessions if the folder, session title, or a
+/// conversation title contains the filter text.
 pub fn rows(
     sessions: &[SessionEntry],
     collapsed: &[String],
@@ -240,8 +243,8 @@ pub struct Sidebar {
     collapsed: Vec<String>,
     scroll: UniformListScrollHandle,
     loaded: bool,
-    /// The sessions running in this app when the list was last read: one
-    /// more means a new session to list.
+    /// Session IDs running in this app at the last listing. A new ID
+    /// means another session needs to be listed.
     live_ids: Vec<SessionId>,
     live_titles: std::collections::HashMap<SessionId, SharedString>,
     _subscriptions: Vec<Subscription>,
@@ -264,11 +267,10 @@ impl Sidebar {
                     this.rebuild(cx)
                 }
             }),
-            // The running sessions' indicators. A session created here gets
-            // its row.
-            // A name an engine gives a session that is open (a model's, a
-            // while after the first message) is listed again, whichever
-            // session the window shows.
+            // Update indicators for running sessions and add a row for each
+            // new session here. Refresh the list when a model names an open
+            // session after the first message, even if the window now shows a
+            // different session.
             cx.observe_global::<LiveSessions>(|this, cx| {
                 let ids = LiveSessions::ids(cx);
                 let titles = LiveSessions::titles(cx);
@@ -470,8 +472,8 @@ impl Sidebar {
         self.move_cursor(self.rows.len().saturating_sub(1), cx);
     }
 
-    /// ←: closes a group or a session's conversations, or goes up to the
-    /// row they're in.
+    /// Collapses a group or a session's conversations with ← or moves up
+    /// to the containing row.
     fn collapse(&mut self, _: &Collapse, _: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.cursor_index() else {
             return;
@@ -505,7 +507,7 @@ impl Sidebar {
         }
     }
 
-    /// →: opens a group or a session's conversations.
+    /// Expands a group or a session's conversations with →.
     fn expand(&mut self, _: &Expand, _: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.cursor_index() else {
             return;
@@ -645,7 +647,7 @@ impl Sidebar {
         }
     }
 
-    /// Ends renaming `id`: saves `title` unless it's `None` or unchanged.
+    /// Ends renaming `id`. Saves `title` unless it's `None` or unchanged.
     fn finish_rename(
         &mut self,
         id: &SessionId,
@@ -661,8 +663,8 @@ impl Sidebar {
             return;
         }
         self.renaming = None;
-        // The keyboard goes back to the list, unless a click took it
-        // elsewhere, such as to the composer.
+        // Return focus to the list unless a click moved it elsewhere (for
+        // example, to the composer).
         if self.focus_handle.contains_focused(window, cx) {
             self.focus_handle.focus(window, cx);
         }
@@ -678,8 +680,8 @@ impl Sidebar {
             entry.title = title.clone();
         }
         self.rebuild(cx);
-        // A session running here is renamed by its engine, which tells its
-        // status too.
+        // Rename a running session through its engine to update its status
+        // too.
         if let Some(session) = LiveSessions::find(id, cx)
             .filter(|session| session.read(cx).link().is_some() && session.read(cx).is_running())
         {
@@ -714,8 +716,8 @@ impl Sidebar {
         }
     }
 
-    /// Asks before deleting a session's saved data, naming what stays: the
-    /// folder's files, and its workers' worktrees with changes.
+    /// Asks before deleting saved session data. Explains that files in
+    /// the folder and worker worktrees with changes will remain.
     pub fn confirm_delete(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.entry(&id).cloned() else {
             return;
@@ -779,8 +781,8 @@ impl Sidebar {
                 .ok_text("Delete")
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, window, cx| {
-                    // After this dialog closes: closing the session may ask
-                    // about its work in a dialog of its own.
+                    // Wait for this dialog to close. Closing the session may open
+                    // another dialog about work in progress.
                     let (sidebar, id) = (sidebar.clone(), id.clone());
                     window.defer(cx, move |window, cx| {
                         sidebar
@@ -826,11 +828,11 @@ impl Sidebar {
         .detach();
     }
 
-    /// The row that shows the keyboard cursor's ring. It shows while the list
-    /// has the keyboard and the last input was a key, so a click rings no
-    /// row (its press focuses the list while the cursor is still on the row
-    /// before). It doesn't show while a row's name is being edited, whose
-    /// field shows the focus then.
+    /// Returns the row for the keyboard cursor ring. The list must have
+    /// focus and the last input must be a key. A mouse press focuses the
+    /// list before the cursor moves, so a click mustn't draw a ring on
+    /// the previous row. During a rename the text field shows focus
+    /// instead.
     fn cursor_ring(&self, window: &Window, cx: &App) -> Option<&RowKey> {
         let keyed =
             window.last_input_was_keyboard() && self.focus_handle.contains_focused(window, cx);
@@ -1012,9 +1014,9 @@ impl Sidebar {
                     });
                 let focus = self.focus_handle.clone();
                 let sidebar = cx.entity().downgrade();
-                // What the session does here, when it is unusual: working or
-                // asking while another is shown, and news (a turn that ended
-                // or a question that came while the user looked elsewhere).
+                // Show background activity and pending questions or approvals only
+                // while another session is open. Mark news the user missed,
+                // including completed turns and new questions.
                 let indicator = LiveSessions::indicator(&id, cx);
                 let background = !is_active;
                 let waiting = indicator.question || indicator.approval;
@@ -1061,10 +1063,8 @@ impl Sidebar {
                                 .min_w_0()
                                 .key_context(RENAME_CONTEXT)
                                 .on_action(cx.listener(Self::cancel_rename))
-                                // Enter in the field confirms the name. The
-                                // field passes the key on, and the list's
-                                // Enter would open the session too, taking
-                                // the keyboard to the composer.
+                                // Enter confirms the name. Stop it here or the list will also open
+                                // the session and move focus to the composer.
                                 .on_action(cx.listener(|_, _: &OpenSelected, _, _| {}))
                                 .child(Input::new(&input).xsmall()),
                         ),
@@ -1261,8 +1261,9 @@ struct RowMarks {
     news: bool,
 }
 
-/// A session row as a screen reader names it: the title, and the state the
-/// row's marks show. The dot for news isn't read, the label says it.
+/// Builds a screen reader label from the session title and states
+/// indicated by row markers. The label conveys new activity instead of
+/// announcing the dot.
 fn row_label(title: &str, marks: RowMarks) -> String {
     let mut label = title.to_string();
     if marks.working {
@@ -1328,8 +1329,8 @@ impl Render for Sidebar {
                     .flex_none()
                     .p_2()
                     .gap_2()
-                    // Laid out as a row of the list, its icon in the
-                    // chevrons' place and its label where group names start.
+                    // Align the icon with the list's chevrons and the label with the
+                    // group names.
                     .child(
                         h_flex()
                             .id("new-session")
@@ -1417,8 +1418,6 @@ impl Render for Sidebar {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{CHATS, Row, RowMarks, row_label, rows};
     use crate::backend::Backend as _;
     use crate::backend::{ConversationEntry, FakeBackend, Mode, SessionEntry, SessionId};
@@ -1658,8 +1657,6 @@ mod tests {
 
 #[cfg(test)]
 mod focus_tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{RowKey, Sidebar};
     use crate::backend::SessionId;
     use crate::tests::{act, open, open_title, press_mouse, row_of};
@@ -1677,7 +1674,7 @@ mod focus_tests {
         cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
     }
 
-    /// The row that shows the cursor's ring, whether a name is being edited
+    /// The row that shows the cursor's ring, whether a name is being edited,
     /// and whether the keyboard is in the sidebar.
     fn focus(
         sidebar: &Entity<Sidebar>,
@@ -1762,7 +1759,7 @@ mod focus_tests {
         let split = row_of(&workspace, split_title, cx);
         let fonts = row_of(&workspace, fonts_title, cx);
 
-        // From the keyboard, the ring shows on the cursor and moves with it.
+        // The focus ring follows the keyboard cursor.
         to_list(cx);
         assert_eq!(
             focus(&sidebar, window, cx),
@@ -1794,7 +1791,7 @@ mod focus_tests {
             assert_eq!(open_title(&workspace, cx).as_deref(), Some(title));
         }
 
-        // The keyboard rings its row again, the one clicked last.
+        // Keyboard navigation restores the ring on the last row clicked.
         to_list(cx);
         assert_eq!(
             focus(&sidebar, window, cx),

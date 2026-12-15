@@ -1,7 +1,7 @@
-//! The app started as run_code's runner, as Arko starts it for a run of the
-//! agent's code: with the runner's argument, no environment, and pipes for
-//! standard input and output. It answers as the runner before anything of
-//! the app starts, so the code runs in a process with no window.
+//! Starts the app as Arko's `run_code` runner with the runner argument, an
+//! empty environment, and pipes for standard input and output. The process
+//! answers as the runner before app startup so the code runs without a
+//! window.
 #![cfg(feature = "code-mode")]
 
 use std::io::{Read, Write};
@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 /// How long the runner may take to answer.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// What the runner writes before its first frame starts with this.
+/// Prefix of the line the runner writes before the first frame.
 const MAGIC: &[u8] = b"\0arko-code-runner ";
 
-/// The app's program, which Cargo builds for this test. A compiler run
-/// through a POSIX shell (a wrapper such as sccache's) may lose the variable
-/// that names it, whose name has a hyphen, so the program is also found
-/// beside the test's own folder, where Cargo puts it.
+/// Finds the app binary Cargo built for the test. A compiler wrapper that
+/// uses a POSIX shell can drop `CARGO_BIN_EXE_arko-studio` because the
+/// variable name contains a hyphen. In that case, look for the binary in the
+/// Cargo profile directory above the test binary's directory.
 fn program() -> PathBuf {
     if let Some(path) = option_env!("CARGO_BIN_EXE_arko-studio") {
         return path.into();
@@ -31,8 +31,8 @@ fn program() -> PathBuf {
     profile.join(format!("arko-studio{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// `message` as a frame, its length in 4 bytes, little-endian, then its
-/// JSON.
+/// Encodes `message` as a 4-byte little-endian length followed by the JSON
+/// payload.
 fn frame(message: &Value) -> Vec<u8> {
     let body = serde_json::to_vec(message).unwrap();
     let mut frame = u32::try_from(body.len()).unwrap().to_le_bytes().to_vec();

@@ -1,33 +1,33 @@
-//! Exporting a conversation as Markdown (Session › Export as Markdown…):
-//! the user's messages and the agent's replies as they were written, its
-//! thinking folded, its tool calls as one line each, and what Arko said
-//! along the way.
+//! Session › Export as Markdown… preserves the user's messages and
+//! agent's replies as written. It folds the agent's thinking, uses one
+//! line per tool call, and includes Arko's messages during the
+//! conversation.
 
 use std::path::{Path, PathBuf};
 
 use arko::remote::{CallStatus, Item, Kind, Level};
 
-/// What the export's header says of the session.
+/// Session details in the export header.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Header {
     pub title: String,
     /// "Agent" or "Chat".
     pub mode: String,
-    /// The main agent's model, as people say it.
+    /// The display name of the main agent's model.
     pub model: String,
     /// The folder an agent worked in, as shown (`~/src/arko`).
     pub folder: Option<String>,
     /// When it was exported, as shown.
     pub when: String,
-    /// The conversation's first messages aren't in the items: the
-    /// transcript keeps the latest part of a long conversation.
+    /// Whether the first messages are missing. The transcript retains the
+    /// most recent part of a long conversation.
     pub starts_partway: bool,
 }
 
-/// The whole saved conversation as Markdown, with the reports of its
-/// handovers after it, and whether it starts partway (after a handover).
-/// The session gives it once nothing can still add to it. Render the
-/// Markdown off the UI thread.
+/// Renders the full saved conversation as Markdown followed by its
+/// handover reports. Also returns whether the conversation starts partway
+/// through (after a handover). The session provides this data once
+/// nothing can append to it. Render off the UI thread.
 pub fn with_saved(mut header: Header, saved: arko::sessions::SavedConversation) -> (String, bool) {
     header.starts_partway = !saved.reports.is_empty();
     let mut text = markdown(&header, &saved.items);
@@ -40,7 +40,7 @@ pub fn with_saved(mut header: Header, saved: arko::sessions::SavedConversation) 
     (text, header.starts_partway)
 }
 
-/// The conversation `items` (one agent's, in order) as a Markdown
+/// Renders one agent's ordered conversation `items` as a Markdown
 /// document.
 pub fn markdown(header: &Header, items: &[Item]) -> String {
     let mut out = String::new();
@@ -53,7 +53,7 @@ pub fn markdown(header: &Header, items: &[Item]) -> String {
     if header.starts_partway {
         out.push_str(&format!("\n*{STARTS_PARTWAY}*\n"));
     }
-    // Who said the last section: a new heading only when it changes.
+    // Start a new section only when the speaker changes.
     let mut speaker: Option<&'static str> = None;
     let mut calls = false;
     for item in items {
@@ -70,7 +70,7 @@ pub fn markdown(header: &Header, items: &[Item]) -> String {
         match item.kind {
             Kind::User => {
                 section(&mut out, "You");
-                // As typed: the app shows it with Markdown off.
+                // Preserve the user's text. The app displays it without Markdown.
                 let mut text = as_typed(trimmed(&item.text));
                 if !item.is_main() {
                     text = format!("*(to {})* {text}", item.agent);
@@ -80,10 +80,9 @@ pub fn markdown(header: &Header, items: &[Item]) -> String {
                     out.push_str(&format!("\n*[Image · {}]*\n", image_label(&image.label)));
                 }
             }
-            // The agent's questions, numbered in their batch as the card
-            // shows them, each with what became of it. The answers given in
-            // the answer panel follow as the user's, as the bubble under the
-            // card shows them.
+            // Number the agent's questions within each batch and include each
+            // outcome as on the card. Answers from the panel follow as a user
+            // message to match the bubble below the card.
             Kind::Question if item.questions.as_ref().is_some_and(|q| !q.is_empty()) => {
                 let asked = item.questions.as_deref().unwrap_or_default();
                 section(&mut out, "Arko");
@@ -207,8 +206,8 @@ fn code(text: &str) -> String {
 /// What the export says under its header when it starts partway.
 const STARTS_PARTWAY: &str = "This export leaves out the earliest messages.";
 
-/// The fence a block of `text` needs: a backtick more than its longest run
-/// of them, and three at least.
+/// Returns a fence one backtick longer than the longest run in `text`,
+/// with a minimum of three backticks.
 fn fence_for(text: &str) -> String {
     let mut longest = 0;
     let mut run = 0;
@@ -235,9 +234,9 @@ fn trimmed(text: &str) -> &str {
     &text[blank..]
 }
 
-/// Markdown `text` with a code fence it leaves open closed (a reply
-/// stopped halfway through a code block), so that what follows it in the
-/// export isn't code too.
+/// Closes an unmatched Markdown code fence in `text`. If a reply stops in
+/// the middle of a block, the next part of the export won't appear as
+/// code.
 fn closed(text: &str) -> String {
     use markdown::mdast::Node;
 
@@ -293,9 +292,9 @@ fn protect_details(text: &str) -> String {
     out
 }
 
-/// The user's `text` as they typed it, read as Markdown: what would start
-/// a heading, a quote, a list, a code block or HTML at a line's start is
-/// escaped, and its line breaks are kept.
+/// Preserves line breaks in the user's `text` and escapes Markdown at the
+/// start of each line that would create a heading, quote, list, code
+/// block, or HTML.
 fn as_typed(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::with_capacity(text.len() + 16);
@@ -309,7 +308,8 @@ fn as_typed(text: &str) -> String {
         let indent = line.len() - line.trim_start_matches(' ').len();
         let rest = &line[indent..];
         if indent >= 4 {
-            // Four spaces start a code block: the first one as an entity.
+            // Four leading spaces would start a code block. Encode the first
+            // space as an entity.
             out.push_str("&#32;");
             out.push_str(&line[1..indent]);
         } else {
@@ -355,7 +355,7 @@ fn image_label(label: &str) -> &str {
     if label.is_empty() { "image" } else { label }
 }
 
-/// A file name for the export of a session titled `title`.
+/// Returns a file name for the export of the session titled `title`.
 pub fn file_name(title: &str) -> String {
     let name: String = title
         .chars()
@@ -399,9 +399,9 @@ fn is_reserved(name: &str) -> bool {
         })
 }
 
-/// Whether `character` is an invisible formatting character: one that
-/// turns text right to left, joins or hides, which a file name shouldn't
-/// carry.
+/// Checks for invisible formatting characters that change text direction,
+/// join characters, or hide them. File names should exclude these
+/// characters.
 fn is_format(character: char) -> bool {
     matches!(
         character,
@@ -417,8 +417,8 @@ fn is_format(character: char) -> bool {
     )
 }
 
-/// A file in `folder` named `name`, or `name` with a number when that one
-/// is taken (`Notes 2.md`).
+/// Returns a free path in `folder`. Uses `name` or adds a number if the
+/// name is taken ("Notes 2.md").
 pub fn free_path(folder: &Path, name: &str) -> PathBuf {
     let path = folder.join(name);
     if !path.exists() {
@@ -431,8 +431,8 @@ pub fn free_path(folder: &Path, name: &str) -> PathBuf {
         .expect("a free name")
 }
 
-/// Writes `text` to `path` whole: to a file beside it first, which then
-/// takes its name. A failed write leaves the file that was there as it was.
+/// Writes `text` to a temporary file beside `path` and then renames it to
+/// `path`. A failed write leaves the existing file intact.
 pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
 
@@ -443,7 +443,7 @@ pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Why a write failed, in plain words.
+/// Explains the write failure in plain language.
 pub fn why(error: &std::io::Error) -> String {
     use std::io::ErrorKind;
     match error.kind() {
@@ -455,8 +455,8 @@ pub fn why(error: &std::io::Error) -> String {
     }
 }
 
-/// Where the save dialog opens: the folder the session worked in, else the
-/// home folder.
+/// Returns the session's working folder or the home folder as the
+/// starting point for the save dialog.
 pub fn folder(workspace: Option<&Path>, home: Option<&Path>) -> PathBuf {
     workspace
         .or(home)
@@ -468,9 +468,9 @@ pub fn folder(workspace: Option<&Path>, home: Option<&Path>) -> PathBuf {
 #[path = "export_tests.rs"]
 mod engine_tests;
 
-/// A card of the agent's questions in Markdown: each question (numbered
-/// in its ask when it came with others), and what became of it in italics
-/// unless the user answered it in the answer panel ([`answers`]).
+/// Formats a question card as Markdown. Numbers questions within a group
+/// and shows each outcome in italics except for answers from the panel
+/// ([`answers`]).
 fn questions(questions: &[arko::questions::AgentQuestion]) -> String {
     let mut out = String::new();
     for question in questions {
@@ -498,9 +498,9 @@ fn questions(questions: &[arko::questions::AgentQuestion]) -> String {
     out
 }
 
-/// The answers given in the answer panel to a card's questions, as typed,
-/// each on its own line with its question's number when the ask numbered
-/// them. `None` when there are none.
+/// Returns the user's answers from the panel as typed. Each answer has
+/// its own line with the question number if present. Returns `None` if
+/// there are no answers.
 fn answers(questions: &[arko::questions::AgentQuestion]) -> Option<String> {
     let lines: Vec<String> = questions
         .iter()
@@ -521,10 +521,9 @@ mod tests {
         Header, STARTS_PARTWAY, code, file_name, free_path, markdown, why, with_saved, write,
     };
 
-    /// A card of questions exports as a list numbered in its ask, with
-    /// what became of each, without the agent's ids. The answers given in
-    /// the answer panel follow as the user's words, numbered as their
-    /// questions, as the transcript shows them.
+    /// Number questions within each request and export their outcomes
+    /// without internal IDs. As in the transcript, answers from the panel
+    /// follow as the user's text with matching numbers.
     #[test]
     fn questions_export_numbered_with_their_states() {
         let questions: Vec<arko::questions::AgentQuestion> = [
@@ -754,8 +753,8 @@ Thanks.
         assert!(text.contains("> **Note**\n>\n> Try again."));
     }
 
-    /// What a reply, an output, a thinking or the user's text holds keeps
-    /// to its place in the export.
+    /// Keep unusual text within its original reply, tool output,
+    /// reasoning, or user message in the export.
     #[test]
     fn odd_text_keeps_its_place() {
         let header = Header {
@@ -822,8 +821,8 @@ Thanks.
         );
     }
 
-    /// Arko's own messages to the user, as it works, carry no sender. A
-    /// worker's say whose they are.
+    /// Omit the sender on messages from Arko while it works. Identify the
+    /// sender on messages from workers.
     #[test]
     fn arkos_own_messages_carry_no_sender() {
         let header = Header {

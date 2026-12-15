@@ -1,15 +1,15 @@
-//! The notification history: what Arko Studio told the user about their
-//! sessions (turns that ended, questions, cache reminders), kept across
-//! restarts in `<arko folder>/studio-notifications.json`. It holds the
-//! latest [`KEPT`], each with the session's title and what was said, so the
-//! text stays when the session is gone. Changes are written after a pause,
-//! on a background thread, never on the UI thread.
+//! Studio saves the latest [`KEPT`] notifications in `<arko
+//! folder>/studio-notifications.json` across restarts. Each entry
+//! includes the session title and message so notices about completed
+//! turns, questions, and cache reminders remain readable after the session
+//! is gone. A background thread writes changes after a pause to keep
+//! writes off the UI thread.
 //!
-//! The file also holds which sessions have news, the ones the sidebar marks
-//! with a dot: a turn ended or a question came while the user was looking at
-//! another session. It is read the way the unread notifications are (opening
-//! the session clears both), and it doesn't depend on which notifications
-//! Settings has on.
+//! The file also records which sessions have unseen activity. The sidebar
+//! marks these with a dot even if notifications are off. For example, a
+//! turn might end or a question arrive while the user views another
+//! session. Opening a session clears its dot and marks its notifications
+//! as read.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,10 +23,10 @@ use crate::backend::SessionId;
 /// How many notifications the history keeps.
 pub const KEPT: usize = 200;
 
-/// How long changes rest before they are written.
+/// The delay between the last change and the next write.
 pub const SAVE_DELAY: Duration = Duration::from_secs(1);
 
-/// The history file in Arko's folder.
+/// Returns the path to the history file in Arko's data folder.
 pub fn file(arko: &Path) -> PathBuf {
     arko.join("studio-notifications.json")
 }
@@ -35,17 +35,17 @@ pub fn file(arko: &Path) -> PathBuf {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Entry {
-    /// Tells it from the others while the app runs.
+    /// An ID that distinguishes notifications while the app runs.
     pub id: u64,
-    /// The session it was about, when it had an id.
+    /// The session ID, if the session had one.
     pub session: Option<String>,
-    /// The session's title when it was notified.
+    /// The session title at the time of the notification.
     pub title: String,
-    /// What it said, a line break between lines.
+    /// The notification text with line breaks preserved.
     pub message: String,
-    /// When, in Unix milliseconds.
+    /// The notification time in Unix milliseconds.
     pub at: i64,
-    /// The user has seen it, or opened its session.
+    /// Whether the user has seen the notification or opened its session.
     pub read: bool,
 }
 
@@ -63,7 +63,7 @@ impl Default for Entry {
 }
 
 impl Entry {
-    /// The session it was about.
+    /// Returns the session ID for this notification.
     pub fn session_id(&self) -> Option<SessionId> {
         self.session.clone().map(SessionId)
     }
@@ -81,11 +81,13 @@ struct HistoryFile {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Saved {
     pub entries: Vec<Entry>,
-    /// The sessions with news and when (Unix milliseconds) it came.
+    /// Sessions with unseen activity and its timestamp in Unix
+    /// milliseconds.
     pub news: BTreeMap<String, i64>,
 }
 
-/// Every notification kept, oldest first, and the sessions with news.
+/// Notifications in chronological order and sessions with unseen
+/// activity.
 pub struct NotificationHistory {
     entries: Vec<Entry>,
     news: BTreeMap<String, i64>,
@@ -97,9 +99,9 @@ pub struct NotificationHistory {
 
 impl Global for NotificationHistory {}
 
-/// Reads the history in `path` (before the app starts). A missing file
-/// gives none, and so does one that isn't JSON. Entries and sessions that
-/// can't be read are left out.
+/// Reads the history from `path` before startup. Returns an empty history
+/// if the file is missing or isn't JSON. Skips unreadable entries and
+/// sessions.
 pub fn load(path: &Path) -> Saved {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -145,7 +147,7 @@ fn trim(entries: &mut Vec<Entry>) {
     entries.drain(..excess);
 }
 
-/// Keeps the sessions whose news is newest, [`KEPT`] at the most.
+/// Retains up to [`KEPT`] sessions with the most recent news.
 fn trim_news(news: &mut BTreeMap<String, i64>) {
     if news.len() > KEPT {
         let mut by_time: Vec<_> = news.iter().map(|(id, at)| (*at, id.clone())).collect();
@@ -156,7 +158,8 @@ fn trim_news(news: &mut BTreeMap<String, i64>) {
     }
 }
 
-/// Keeps what was `saved`, written to `path` (none: in memory only).
+/// Initializes the history from `saved` and writes changes to `path`.
+/// Without a path the history stays in memory.
 pub fn init(mut saved: Saved, path: Option<PathBuf>, cx: &mut App) {
     trim(&mut saved.entries);
     trim_news(&mut saved.news);
@@ -188,20 +191,21 @@ pub fn init(mut saved: Saved, path: Option<PathBuf>, cx: &mut App) {
     .detach();
 }
 
-/// Every notification, oldest first.
+/// Returns all notifications in chronological order.
 pub fn entries(cx: &App) -> &[Entry] {
     cx.try_global::<NotificationHistory>()
         .map_or(&[], |history| &history.entries)
 }
 
-/// Whether the session `session` has news the user hasn't seen: a turn
-/// ended or a question came while they were looking at another session.
+/// Checks whether `session` has unseen activity. For example, a turn
+/// ended or a question arrived while the user was viewing another
+/// session.
 pub fn has_news(session: &SessionId, cx: &App) -> bool {
     cx.try_global::<NotificationHistory>()
         .is_some_and(|history| history.news.contains_key(session.as_str()))
 }
 
-/// Says the session `session` has news since the user last looked at it.
+/// Marks `session` as having new activity since the user last viewed it.
 pub fn mark_news(session: &SessionId, cx: &mut App) {
     let at = crate::cache_reminders::now(cx);
     cx.update_global::<NotificationHistory, _>(|history, _| {
@@ -212,14 +216,14 @@ pub fn mark_news(session: &SessionId, cx: &mut App) {
     schedule_save(cx);
 }
 
-/// How many notifications the user hasn't seen.
+/// Counts unread notifications.
 pub fn unread(cx: &App) -> usize {
     entries(cx).iter().filter(|entry| !entry.read).count()
 }
 
-/// Adds a notification about the session `session` titled `title`, which
-/// says `message`, and gives its number. `read` when the user is looking at
-/// the session as it comes.
+/// Records `message` with the session `title` and returns the
+/// notification ID. Set `read` if the user is viewing `session` when the
+/// notification arrives.
 pub fn record(
     session: Option<&SessionId>,
     title: &str,
@@ -247,8 +251,8 @@ pub fn record(
     id
 }
 
-/// Marks the notification `id` read. (It doesn't take its session's news
-/// away, opening the session does.)
+/// Marks notification `id` as read. The session keeps its activity dot
+/// until the user opens it.
 pub fn mark_read(id: u64, cx: &mut App) {
     let Some(history) = cx.try_global::<NotificationHistory>() else {
         return;
@@ -269,8 +273,9 @@ pub fn mark_read(id: u64, cx: &mut App) {
     schedule_save(cx);
 }
 
-/// Marks what was said of the session `session` read and takes its news
-/// away: the user opened it. Nothing is written when there was none.
+/// Marks all notifications for `session` as read and clears its activity
+/// dot when the user opens it. Skips the write if there's nothing to
+/// clear or mark as read.
 pub fn mark_session_read(session: &SessionId, cx: &mut App) {
     let Some(history) = cx.try_global::<NotificationHistory>() else {
         return;
@@ -294,7 +299,7 @@ pub fn mark_session_read(session: &SessionId, cx: &mut App) {
     schedule_save(cx);
 }
 
-/// Marks every notification read, and takes every session's news away.
+/// Marks all notifications as read and clears every activity dot.
 pub fn mark_all_read(cx: &mut App) {
     let Some(history) = cx.try_global::<NotificationHistory>() else {
         return;
@@ -335,7 +340,7 @@ pub fn clear_session(session: &SessionId, cx: &mut App) {
     schedule_save(cx);
 }
 
-/// Forgets every notification, and every session's news.
+/// Clears all notifications and activity dots.
 pub fn clear(cx: &mut App) {
     let Some(history) = cx.try_global::<NotificationHistory>() else {
         return;
@@ -351,7 +356,7 @@ pub fn clear(cx: &mut App) {
     schedule_save(cx);
 }
 
-/// What to write, when it changed since the last save.
+/// Returns the data to save if it changed since the last write.
 fn unsaved(cx: &App) -> Option<(PathBuf, Saved)> {
     let history = cx.global::<NotificationHistory>();
     let path = history.path.clone()?;
@@ -379,7 +384,7 @@ fn schedule_save(cx: &mut App) {
     if cx.global::<NotificationHistory>().path.is_none() {
         return;
     }
-    // Replacing the task drops the one waiting: only a pause saves.
+    // Replacing the waiting task postpones the save until changes stop.
     let task = cx.spawn(async move |cx| {
         cx.background_executor().timer(SAVE_DELAY).await;
         let Some((path, saved)) = cx.update(|cx| {
@@ -518,9 +523,9 @@ mod tests {
         });
     }
 
-    /// Notifications are saved once after a pause, off the UI thread, and
-    /// come back as they were when the app starts again, with the sessions
-    /// that had news.
+    /// Save notifications off the UI thread after a pause. Restarting the
+    /// app should restore both the history and the sessions marked with
+    /// news.
     #[gpui_kit::test]
     async fn the_history_is_saved_after_a_pause_and_read_back(cx: &mut TestAppContext) {
         let folder = tempfile::tempdir().unwrap();
@@ -575,9 +580,9 @@ mod tests {
         assert_eq!(next, 3);
     }
 
-    /// A session has news from when something happened in it out of sight
-    /// until the user opens it, which reads what was said of it too. Reading
-    /// all, or clearing, takes every session's news away.
+    /// Mark a session when news arrives out of view. Opening it clears
+    /// the mark and reads its notifications. Marking all as read or
+    /// clearing the history removes every session's mark.
     #[gpui_kit::test]
     fn news_marks_a_session_until_it_is_opened(cx: &mut TestAppContext) {
         cx.update(|cx| init(Saved::default(), None, cx));
@@ -604,8 +609,8 @@ mod tests {
         assert!(!news(cx, &two));
     }
 
-    /// A missing file, a damaged one and one with bad entries give what can
-    /// be read, never a failure.
+    /// Load any readable entries even if the file is missing, damaged, or
+    /// contains invalid entries.
     #[test]
     fn a_missing_or_damaged_file_gives_what_can_be_read() {
         let folder = tempfile::tempdir().unwrap();
@@ -615,8 +620,8 @@ mod tests {
             std::fs::write(&path, damaged).unwrap();
             assert_eq!(load(&path), Saved::default(), "{damaged}");
         }
-        // Entries that read are kept, the rest are dropped, a missing field
-        // takes its default, and the numbers are made afresh.
+        // Skip invalid entries, fill in missing fields with defaults, and
+        // assign fresh numbers.
         std::fs::write(
             &path,
             r#"{"entries":[

@@ -1,12 +1,14 @@
-//! Cache reminders (Settings › Notifications › Cache reminders): before a
-//! session's prompt cache lapses while it is idle, a notification says so.
-//! Five minutes before (for caches that last 15 minutes or more) a short
-//! one, and at one minute a persistent one with a live countdown, what
-//! each choice costs, and Refresh, which keeps the cache warm. While a
-//! question waits for the user, the last one says that answering keeps it
-//! warm instead. One pair for each idle period, and none for sessions the
-//! user hasn't touched for an hour. In the background the reminders go to
-//! the OS's notifications too.
+//! Cache reminders notify users before an idle session's prompt cache
+//! expires. Enable them in Settings › Notifications › Cache reminders.
+//! Caches that last at least 15 minutes get a brief reminder five minutes
+//! before expiry. With one minute left, a persistent reminder shows a
+//! live countdown, the cost of each choice, and a Refresh button to keep
+//! the cache warm. If a question is pending, it explains that answering
+//! keeps the cache warm instead.
+//!
+//! Each idle period gets at most one pair of reminders. Sessions
+//! untouched for an hour when the idle period begins get none. When the
+//! app is in the background it also posts system notifications.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -31,12 +33,12 @@ use crate::notify::SessionLink;
 use crate::status_bar::{Clock, tabular_figures};
 use crate::{notify, prefs};
 
-/// The longest the reminders wait before they look again. Timers stand
-/// still while the computer sleeps, and the cache's lifetime runs on: a
-/// reminder due meanwhile comes this long after it wakes, at the most.
+/// The maximum delay between checks. Timers pause while the computer
+/// sleeps but cache lifetimes don't. An overdue reminder appears within
+/// this interval after wakeup.
 pub const RECHECK_MS: i64 = 30_000;
-/// Sessions the user hadn't touched for this long when their idle period
-/// started get no reminders.
+/// The inactivity threshold at the start of an idle period. Sessions
+/// untouched for this long get no reminders.
 pub const UNTOUCHED_MS: i64 = 60 * 60_000;
 
 /// The reminders an idle period has had.
@@ -51,24 +53,25 @@ pub struct Sent {
 pub enum Due {
     /// The first reminder.
     Early,
-    /// The last one, which stays until the cache lapses.
+    /// The final reminder stays until the cache expires.
     Last,
-    /// The cache has lapsed: the last reminder goes.
+    /// Remove the last reminder when the cache expires.
     Lapsed,
-    /// Keep-warm will refresh the cache before it lapses, so the reminders
-    /// shown go. They count as not sent, and come again if keep-warm stops
-    /// before its refresh.
+    /// Withdraw reminders if keep-warm will refresh the cache in time.
+    /// Treat them as unsent so they can reappear if keep-warm stops
+    /// before the refresh.
     Withdrawn,
 }
 
-/// What is due for `cache` at `now` (Unix milliseconds), and how long until
-/// it is worth looking again. Nothing while requests run (each one
-/// refreshes the cache, see [`requests_run`]), with reminders off, or where
-/// the cache's lifetime isn't known. While keep-warm will refresh it before
-/// it lapses, at `refresh_at` ([`kept_warm`]), the reminders shown are
-/// withdrawn. Nothing new for a session the user had left alone for an hour
-/// when the cache was last refreshed (`touched_at` is when they last
-/// touched it).
+/// Determines which reminder is due for `cache` at `now` (Unix
+/// milliseconds) and how long to wait before checking again. Returns
+/// nothing if reminders are off, the lifetime is unknown, or requests are
+/// running. Each request refreshes the cache (see [`requests_run`]).
+///
+/// If keep-warm will refresh the cache at `refresh_at` before expiry
+/// ([`kept_warm`]), withdraws any visible reminders. Suppresses new
+/// reminders if an hour or more passed between the user's last
+/// interaction (`touched_at`) and the latest cache refresh.
 pub fn plan(
     cache: &CacheStatus,
     requests_run: bool,
@@ -87,8 +90,8 @@ pub fn plan(
     if now >= expires {
         return (sent.last.then_some(Due::Lapsed), None);
     }
-    // Keep-warm refreshes the cache before it lapses, which starts a new
-    // idle period. Until its refresh is due, nothing is.
+    // Keep-warm will refresh the cache before expiry and start a new idle
+    // period. Nothing is due until then.
     if let Some(refresh) = refresh_at {
         let shown = sent.early || sent.last;
         return (
@@ -101,8 +104,8 @@ pub fn plan(
         .is_some_and(|lifetime| lifetime >= EARLY_FROM_LIFETIME)
         .then_some(expires - EARLY_MS);
     let last = expires - FINAL_MS;
-    // Up to the start of the idle period: the cache's own lifetime (an hour,
-    // say) and the turn before it don't count.
+    // Count inactivity from the user's last interaction to the latest
+    // refresh. The cache's own lifetime doesn't count toward the hour.
     let refreshed = cache.refreshed_at.unwrap_or(now);
     let touched = refreshed - touched_at < UNTOUCHED_MS;
     let due = if now >= last && !sent.last {
@@ -112,8 +115,8 @@ pub fn plan(
     } else {
         None
     };
-    // The next moment something may be due: a reminder not sent yet, or the
-    // lapse, which takes the last reminder away.
+    // Check next at the first unsent reminder or at expiry to remove the
+    // final reminder.
     let next = [
         early.filter(|early| *early > now && !sent.early),
         Some(last).filter(|last| *last > now && !sent.last),
@@ -126,8 +129,8 @@ pub fn plan(
     (due, next)
 }
 
-/// When keep-warm's next refresh comes, if it comes before `cache` lapses,
-/// as the cache timer says ([`CacheTimer::KeptWarm`]).
+/// Returns the next keep-warm refresh time if the timer indicates it
+/// precedes cache expiry ([`CacheTimer::KeptWarm`]).
 pub fn kept_warm(cache: &CacheStatus, now: i64) -> Option<i64> {
     match CacheTimer::of(cache, false, now) {
         Some(CacheTimer::KeptWarm { .. }) => cache.keep_warm.and_then(|kept| kept.next_at),
@@ -135,8 +138,8 @@ pub fn kept_warm(cache: &CacheStatus, now: i64) -> Option<i64> {
     }
 }
 
-/// The clock the reminders read, in Unix milliseconds (tests set their
-/// own).
+/// The reminder clock in Unix milliseconds. Tests can supply their own
+/// clock.
 pub struct ReminderClock(pub Clock);
 
 impl Global for ReminderClock {}
@@ -157,21 +160,22 @@ impl Global for Reminders {}
 /// Identifies a session's reminder among the window's notifications.
 struct CacheReminder;
 
-/// What one idle period has had of its reminders.
+/// The most recent reminder in an idle period.
 #[derive(Default)]
 enum Step {
     /// None yet.
     #[default]
     None,
-    /// The first came. It shows in `shown_in` until it goes.
+    /// The first reminder appeared in `shown_in`.
     Early { shown_in: Option<AnyWindowHandle> },
-    /// The last came (a short cache gets only this one). It shows in
-    /// `shown_in` until the lapse, a Refresh or a turn takes it away.
+    /// The final reminder stays in `shown_in` until the cache expires,
+    /// the user chooses Refresh, or a turn starts. Short caches get only
+    /// this reminder.
     Last { shown_in: Option<AnyWindowHandle> },
 }
 
 impl Step {
-    /// The window the reminder shows in, while one was sent.
+    /// Returns the window slot for a reminder that's been sent.
     fn shown_in(&mut self) -> Option<&mut Option<AnyWindowHandle>> {
         match self {
             Step::None => None,
@@ -183,22 +187,22 @@ impl Step {
 /// One session's reminders.
 pub struct CacheReminders {
     session: WeakEntity<LiveSession>,
-    /// The session's key, which tells its notifications apart.
+    /// A key to distinguish this session's notifications from others.
     key: u64,
-    /// The idle period the reminders sent belong to: when the cache was
-    /// last refreshed.
+    /// The last cache refresh marks the start of the idle period for
+    /// these reminders.
     period: Option<i64>,
-    /// What the period had. Its window shows the reminder (the last one
-    /// stays there, and an OS copy of either waits in the notification
-    /// center).
+    /// The most recent reminder for this period and its window. The final
+    /// reminder stays visible. The notification center keeps an OS copy
+    /// of either reminder.
     step: Step,
     _timer: Option<Task<()>>,
     _refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Reminds the user of `session`'s cache, as Settings say. Called once for
-/// each session the app opens.
+/// Starts cache reminders for `session` according to Settings. Called
+/// once per session the app opens.
 pub fn watch(session: &Entity<LiveSession>, cx: &mut App) -> Entity<CacheReminders> {
     let reminders = cx.new(|cx| {
         let subscriptions = vec![
@@ -240,7 +244,7 @@ pub fn watch(session: &Entity<LiveSession>, cx: &mut App) -> Entity<CacheReminde
 }
 
 impl CacheReminders {
-    /// The reminders the idle period has had.
+    /// Returns the reminders already sent for this idle period.
     pub fn sent(&self) -> Sent {
         Sent {
             early: !matches!(self.step, Step::None),
@@ -248,24 +252,24 @@ impl CacheReminders {
         }
     }
 
-    /// Looks at the session's cache: shows what is due, and looks again
-    /// when something next may be.
+    /// Checks the session's cache, shows any reminder due, and schedules
+    /// the next check.
     fn check(&mut self, cx: &mut Context<Self>) {
         self.check_with(false, cx)
     }
 
-    /// As [`Self::check`]. With `quiet`, a reminder it shows comes without
-    /// a sound, an OS copy or a history entry, as the one a failed Refresh
-    /// brings back.
+    /// Checks the cache as in [`Self::check`]. With `quiet`, skips the
+    /// sound, OS notification, and history entry. A failed Refresh
+    /// restores the reminder this way.
     fn check_with(&mut self, quiet: bool, cx: &mut Context<Self>) {
         let Some(session) = self.session.upgrade() else {
             return;
         };
         let now = now(cx);
         let enabled = prefs::get(cx).notifications.cache_reminders;
-        // A refresh of the cache (a request, a Refresh here or elsewhere)
-        // starts a new idle period: what was said of the one before no
-        // longer holds.
+        // A request or a Refresh here or elsewhere can renew the cache.
+        // Start a new idle period and discard reminders from the previous
+        // one.
         let period = session.read(cx).reading().cache.refreshed_at;
         if period != self.period {
             tracing::debug!(
@@ -360,8 +364,7 @@ impl CacheReminders {
         self.step = Step::None;
     }
 
-    /// Takes the reminder away, from the app and from the OS's
-    /// notifications.
+    /// Removes the reminder from the app and the OS notification center.
     fn dismiss(&mut self, cx: &mut App) {
         if let Some(window) = self.step.shown_in().and_then(Option::take) {
             let key = self.key;
@@ -373,10 +376,10 @@ impl CacheReminders {
         }
     }
 
-    /// Shows a reminder: the first (`last` false) or the one that stays.
-    /// While a question waits (`asking`), answering it keeps the cache warm,
-    /// and the session takes no Refresh. A `quiet` one comes without a
-    /// sound, an OS copy or a history entry.
+    /// Shows the first reminder or the persistent one (`last`). If a
+    /// question is pending (`asking`), answering it keeps the cache warm.
+    /// The session won't accept Refresh then. A `quiet` reminder skips
+    /// the sound, OS notification, and history entry.
     fn remind(
         &mut self,
         session: &Entity<LiveSession>,
@@ -392,7 +395,8 @@ impl CacheReminders {
         let Some(expires) = cache.expires_at() else {
             return;
         };
-        // The first reminder has no Refresh: it says what the lapse costs.
+        // The first reminder explains the cost of expiry without offering
+        // Refresh.
         let choices = match (asking, last) {
             (true, _) => answer_choices(&cache),
             (false, true) => refresh_choices(&cache),
@@ -429,9 +433,8 @@ impl CacheReminders {
             .update(cx, |_, window, cx| {
                 if system {
                     window.push_notification(
-                        // The same id as the app's: taking the reminder away
-                        // takes it out of the OS's notifications too, and the
-                        // last one takes the place of the first.
+                        // Reuse the app's ID so dismissing a reminder removes the OS
+                        // notification too. The final reminder replaces the first.
                         Notification::new()
                             .id1::<CacheReminder>(ElementId::Integer(key))
                             .title(title)
@@ -463,9 +466,9 @@ impl CacheReminders {
         }
     }
 
-    /// Keeps the cache warm (the reminder's Refresh). The refresh starts a
-    /// new idle period, with its own reminders, once the session's status
-    /// says when it was.
+    /// Refreshes the cache from the reminder's Refresh button. A new idle
+    /// period with its own reminders begins once the session status
+    /// reports the refresh time.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.session.upgrade() else {
             return;
@@ -488,7 +491,8 @@ impl CacheReminders {
                         NotificationType::Info,
                         format!("Cache refreshed ({}).", figures::dollars(cost)),
                     )),
-                    // A short turn keeps it warm: the transcript shows it.
+                    // The short turn that keeps the cache warm appears in the
+                    // transcript.
                     Ok(arko::Refreshed::Message) => None,
                     Err(why) => {
                         // The reminder comes back, quietly, with its
@@ -520,8 +524,8 @@ impl CacheReminders {
     }
 }
 
-/// A reminder's text for the OS's notifications, under the session's title:
-/// the headline, then `text` on a line of its own.
+/// Formats a system notification under the session title with the
+/// headline followed by `text` on a separate line.
 pub fn os_text(headline: &str, text: &str) -> String {
     if text.is_empty() {
         headline.to_string()
@@ -530,8 +534,8 @@ pub fn os_text(headline: &str, text: &str) -> String {
     }
 }
 
-/// The first reminder's card: the session's link, the headline and what
-/// the lapse costs under it.
+/// The first reminder card shows the session link, headline, and cost of
+/// letting the cache expire.
 #[derive(IntoElement)]
 struct ReminderText {
     link: SessionLink,
@@ -559,8 +563,9 @@ impl RenderOnce for ReminderText {
     }
 }
 
-/// What a failed refresh says: the session's own sentence when it tells
-/// what wasn't refreshed, else why, after what.
+/// Formats a failed refresh. Uses the session's message if it already
+/// says the cache wasn't refreshed. Otherwise prepends that information
+/// to the reason.
 pub fn refresh_failed(why: &str) -> String {
     if why.starts_with("The cache wasn") {
         why.to_string()
@@ -569,8 +574,8 @@ pub fn refresh_failed(why: &str) -> String {
     }
 }
 
-/// The last reminder's text: the session, the time left, what each choice
-/// costs. It counts down each second until the cache lapses.
+/// The final reminder shows the session, time left, and cost of each
+/// choice. It updates once per second until the cache expires.
 pub struct Countdown {
     link: SessionLink,
     choices: String,
@@ -579,8 +584,8 @@ pub struct Countdown {
 }
 
 impl Countdown {
-    /// A countdown to `expires` (Unix milliseconds) for the session `link`
-    /// leads to, with `choices` under it.
+    /// Creates a countdown to `expires` (Unix milliseconds) for the
+    /// session opened by `link`. Shows `choices` below the countdown.
     pub fn new(link: SessionLink, choices: String, expires: i64, cx: &mut Context<Self>) -> Self {
         let tick = cx.spawn(async move |this, cx| {
             loop {
@@ -636,22 +641,24 @@ impl Render for Countdown {
     }
 }
 
-/// Keeps `session`'s cache warm now (Session › Refresh cache), from
-/// `window`, saying how it went as the reminder's Refresh does.
+/// Refreshes the cache for `session` from `window` (Session › Refresh
+/// cache). Reports the result the same way as the reminder's Refresh
+/// button.
 pub fn refresh(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     let reminders = cx
         .try_global::<Reminders>()
         .and_then(|reminders| reminders.0.get(&session.entity_id()).cloned())
         .unwrap_or_else(|| watch(session, cx));
     let key = session.read(cx).key();
-    // (This window is busy with the command: its reminder goes through it.)
+    // Remove the reminder directly because this window is handling the
+    // command.
     window.remove_notification1::<CacheReminder>(ElementId::Integer(key), cx);
     reminders.update(cx, |reminders, cx| reminders.refresh(cx));
 }
 
-/// The first reminder: the session's link, the `headline` ("The prompt
-/// cache expires in 5 minutes") and what the lapse costs (`text`). `key`
-/// tells the session's reminder apart.
+/// Builds the first reminder with the session link, `headline` ("The
+/// prompt cache expires in 5 minutes"), and the cost of expiry (`text`).
+/// `key` identifies the session's reminder.
 pub fn first_reminder(key: u64, link: SessionLink, headline: String, text: String) -> Notification {
     Notification::new()
         .id1::<CacheReminder>(ElementId::Integer(key))
@@ -666,10 +673,11 @@ pub fn first_reminder(key: u64, link: SessionLink, headline: String, text: Strin
         })
 }
 
-/// The last reminder: what the prompt cache's lapse is about, a live
-/// countdown with what each choice costs, and Refresh, which runs
-/// `refresh` (the reminder goes first). It stays until it is closed or the
-/// cache lapses. `key` tells the session's reminder apart.
+/// Builds the final reminder with an explanation of expiry, a live
+/// countdown, the cost of each choice, and a Refresh button. Refresh
+/// dismisses the reminder before calling `refresh`. Otherwise it stays
+/// until dismissed or the cache expires. `key` identifies the session's
+/// reminder.
 pub fn last_reminder(
     key: u64,
     countdown: Entity<Countdown>,
@@ -683,17 +691,17 @@ pub fn last_reminder(
             .small()
             .label("Refresh")
             .on_click(move |_, window, cx| {
-                // (This window is busy with the click: the reminder goes
-                // through it.)
+                // Remove the reminder directly because this window is handling the
+                // click.
                 window.remove_notification1::<CacheReminder>(ElementId::Integer(key), cx);
                 refresh(window, cx);
             })
     })
 }
 
-/// The last reminder while a question waits: what the prompt cache's lapse
-/// is about and a live countdown, with what answering and letting it lapse
-/// do. It stays until it is closed or the cache lapses.
+/// Builds the final reminder while a question is pending. It explains
+/// expiry, shows a live countdown, and compares answering with letting the
+/// cache expire. It stays until dismissed or the cache expires.
 pub fn last_reminder_while_asking(key: u64, countdown: Entity<Countdown>) -> Notification {
     Notification::new()
         .id1::<CacheReminder>(ElementId::Integer(key))
@@ -702,7 +710,7 @@ pub fn last_reminder_while_asking(key: u64, countdown: Entity<Countdown>) -> Not
         .autohide(false)
 }
 
-/// A session's reminders (tests).
+/// Returns a session's reminders for tests.
 #[cfg(test)]
 pub fn of(session: &Entity<LiveSession>, cx: &App) -> Option<Entity<CacheReminders>> {
     cx.try_global::<Reminders>()?
@@ -713,8 +721,6 @@ pub fn of(session: &Entity<LiveSession>, cx: &App) -> Option<Entity<CacheReminde
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{Due, EARLY_MS, FINAL_MS, ReminderClock, Sent, UNTOUCHED_MS, plan};
     use crate::Startup;
     use crate::backend::FakeBackend;
@@ -742,17 +748,17 @@ mod tests {
 
     const HOUR: i64 = 3_600_000;
 
-    /// How long before its lifetime ends Arko counts a cache as lapsed.
+    /// How early Arko treats the cache as expired.
     const MARGIN: i64 = 30_000;
 
-    /// An hour's cache lapses 30 seconds early, as Arko counts it, and the
-    /// reminders count from then.
+    /// Schedule both reminders relative to Arko's expiry time for an
+    /// hour-long cache, 30 seconds before the provider's.
     #[test]
     fn an_hour_long_cache_gets_both_reminders() {
         let cache = cache(60);
         let none = Sent::default();
         let lapses = HOUR - MARGIN;
-        // At first: nothing, look again 5 minutes before it lapses.
+        // Wait until five minutes before expiry to check again.
         assert_eq!(
             plan(&cache, false, None, 0, none, true, 0),
             (None, Some(lapses - EARLY_MS))
@@ -770,7 +776,7 @@ mod tests {
             plan(&cache, false, None, 0, early, true, lapses - FINAL_MS),
             (Some(Due::Last), Some(FINAL_MS))
         );
-        // It lapses: the last one goes.
+        // Remove the final reminder at expiry.
         let both = Sent {
             early: true,
             last: true,
@@ -800,9 +806,9 @@ mod tests {
         );
     }
 
-    /// A reminder shown before keep-warm turned on is withdrawn while its
-    /// refresh will come in time, and counts as not sent. Keep-warm stopped
-    /// before refreshing, the reminder comes again.
+    /// Withdraw a reminder when keep-warm starts and will refresh in
+    /// time. Treat it as unsent so it reappears if keep-warm stops before
+    /// the refresh.
     #[test]
     fn a_reminder_withdrawn_for_keep_warm_comes_back_without_a_refresh() {
         let cache = cache(5);
@@ -840,7 +846,8 @@ mod tests {
             ..cache.clone()
         };
         assert_eq!(plan(&unknown, false, None, 0, none, true, at), (None, None));
-        // Last touched an hour before the cache was refreshed: nothing.
+        // A full hour passed between the user's last interaction and the
+        // refresh. Skip the reminder.
         assert_eq!(
             plan(&cache, false, None, -UNTOUCHED_MS, none, true, at).0,
             None
@@ -851,8 +858,9 @@ mod tests {
         );
     }
 
-    /// The hour without the user counts up to the cache's last refresh:
-    /// a long turn or an hour-long cache doesn't use it up.
+    /// Count inactivity only up to the last cache refresh. An hour-long
+    /// cache can still get reminders after a turn lasting several
+    /// minutes.
     #[test]
     fn the_hour_left_alone_counts_up_to_the_idle_period() {
         let minute = 60_000;
@@ -860,8 +868,9 @@ mod tests {
             refreshed_at: Some(refreshed_at),
             ..cache(60)
         };
-        // Sent at 0:00, the turn's last request at 2:00: the cache lapses at
-        // 61:30, the last reminder at 60:30.
+        // The user sent a message at 0:00. The last request went out at
+        // 2:00, so the cache expires at 61:30 and the final reminder is
+        // due at 60:30.
         let early = Sent {
             early: true,
             last: false,
@@ -870,7 +879,7 @@ mod tests {
             plan(&hour(2 * minute), false, None, 0, early, true, 61 * minute).0,
             Some(Due::Last)
         );
-        // A 6-minute turn: the first reminder at 61:00.
+        // After a six-minute turn the first reminder is due at 61:00.
         assert_eq!(
             plan(
                 &hour(6 * minute),
@@ -886,8 +895,8 @@ mod tests {
         );
     }
 
-    /// A session showing its cache's figures, its reminders on the test's
-    /// clock, in a window in front.
+    /// A session in the front window with cache figures and reminders
+    /// driven by the test clock.
     struct Reminded {
         window: AnyWindowHandle,
         session: Entity<LiveSession>,
@@ -897,9 +906,9 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     impl Reminded {
-        /// A session whose cache of `lifetime_minutes` has `refreshed_ago`
-        /// of its lifetime gone, as Arko counts it, which ends 30 seconds
-        /// before the provider's does.
+        /// Creates a session with a cache lifetime of `lifetime_minutes`
+        /// and `refreshed_ago` milliseconds elapsed on Arko's clock. Arko
+        /// counts expiry 30 seconds before the provider does.
         fn new(cx: &mut TestAppContext, lifetime_minutes: u64, refreshed_ago: i64) -> Self {
             let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
             cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
@@ -931,8 +940,8 @@ mod tests {
             }
         }
 
-        /// Moves both clocks on by `ms`, a second at a time: the wall clock
-        /// the reminders read, and GPUI's (its timers).
+        /// Advances the wall clock for reminders and GPUI's timer clock by
+        /// `ms` milliseconds in steps of up to one second.
         fn advance(&self, cx: &mut TestAppContext, ms: i64) {
             let mut left = ms;
             while left > 0 {
@@ -949,8 +958,8 @@ mod tests {
             cx.read(|cx| super::of(&self.session, cx).unwrap().read(cx).sent())
         }
 
-        /// The session's status says `ago` milliseconds of its cache's
-        /// lifetime are gone, as Arko counts it.
+        /// Sets session status to show `ago` milliseconds elapsed in the
+        /// cache lifetime as Arko measures it.
         fn refreshed(&self, cx: &mut TestAppContext, lifetime_minutes: u64, ago: i64) {
             let reading = Reading {
                 cache: CacheStatus {
@@ -1007,10 +1016,10 @@ mod tests {
         }
     }
 
-    /// Each reminder is kept in the history with its session's title and
-    /// what it said, the first with what the lapse costs and the last with
-    /// what each choice costs. The one that comes back after a failed
-    /// Refresh isn't kept again, and the failure is.
+    /// Keep each reminder's session title and message in the history. The
+    /// first includes the cost of expiry and the last compares both
+    /// choices. A failed Refresh adds the failure to the history without
+    /// duplicating the restored reminder.
     #[gpui_kit::test]
     fn reminders_are_kept_in_the_history(cx: &mut TestAppContext) {
         use crate::notifications::{entries, unread};
@@ -1033,8 +1042,7 @@ mod tests {
         );
         assert!(kept[0].at < kept[1].at);
         assert_eq!(cx.read(unread), 2);
-        // Refresh fails (this session never opened): the reminder comes
-        // back, and the failure is the one new entry.
+        // Refresh fails because the session never opened.
         let key = cx.read(|cx| reminded.session.read(cx).key());
         reminded.click(cx, ("refresh-cache", key));
         reminded.advance(cx, 1_000);
@@ -1044,8 +1052,8 @@ mod tests {
         assert_eq!(kept[2].title, "Fonts");
     }
 
-    /// A 5-minute cache: at its last minute a reminder comes that counts
-    /// down, with Refresh. It goes when the cache lapses.
+    /// Show a countdown and Refresh in the last minute of a five-minute
+    /// cache. Dismiss the reminder at expiry.
     #[gpui_kit::test]
     fn the_last_minute_brings_a_reminder_that_counts_down(cx: &mut TestAppContext) {
         // 70 s left.
@@ -1058,15 +1066,13 @@ mod tests {
         assert!(reminded.shows(cx, "cache-countdown"));
         let key = cx.read(|cx| reminded.session.read(cx).key());
         assert!(reminded.shows(cx, ("refresh-cache", key)));
-        // It lapses: the reminder goes.
         reminded.advance(cx, 61_000);
         reminded.advance(cx, 1_000);
         assert!(!reminded.shows(cx, "cache-countdown"));
     }
 
-    /// The last reminder goes once keep-warm turns on to refresh the cache
-    /// before it lapses, and comes back when keep-warm stops before its
-    /// refresh, since the cache lapses on time then.
+    /// Hide the last reminder if keep-warm will refresh the cache before
+    /// expiry. Restore it if keep-warm stops before refreshing.
     #[gpui_kit::test]
     fn a_reminder_goes_while_kept_warm_and_comes_back_when_that_stops(cx: &mut TestAppContext) {
         let reminded = Reminded::new(cx, 5, 230_000);
@@ -1085,8 +1091,9 @@ mod tests {
         assert!(reminded.sent(cx).last);
     }
 
-    /// The headline says the minutes left, and the OS shows it under the
-    /// session's title, with what the lapse costs on a line of its own.
+    /// Show the minutes left in the headline. In the OS notification put
+    /// the session title above the headline and the cost of expiry on its
+    /// own line.
     #[test]
     fn reminders_read_well() {
         assert_eq!(
@@ -1112,8 +1119,8 @@ mod tests {
         );
     }
 
-    /// A failed refresh says why once: the session's sentence as it is,
-    /// the app's own after what failed.
+    /// Report a failed refresh once. Keep the session's sentence intact
+    /// or add the app's explanation before the reason.
     #[test]
     fn a_failed_refresh_says_why_once() {
         assert_eq!(
@@ -1126,9 +1133,9 @@ mod tests {
         );
     }
 
-    /// Refresh asks the session to keep the cache warm, and says why it
-    /// couldn't (this session never opened). The reminder comes back, its
-    /// countdown running on, so Refresh can be tried again.
+    /// Refresh asks the session to keep the cache warm. This session
+    /// never opened, so the app explains the failure and restores the
+    /// reminder with its countdown still running. The user can retry.
     #[gpui_kit::test]
     fn refresh_asks_the_session_and_says_why_not(cx: &mut TestAppContext) {
         let reminded = Reminded::new(cx, 5, 250_000);
@@ -1143,9 +1150,9 @@ mod tests {
         assert_eq!(reminded.notes(cx), 2);
     }
 
-    /// A Refresh that fails once the cache has lapsed brings nothing back,
-    /// and the next idle period's reminder comes as any other does, kept in
-    /// the history and sent to the OS.
+    /// A Refresh failure after expiry shouldn't bring back the reminder.
+    /// Record the next idle period's reminder in the history and send it
+    /// to the OS as usual.
     #[gpui_kit::test]
     fn a_refresh_failing_after_the_lapse_leaves_the_next_reminder_as_it_is(
         cx: &mut TestAppContext,
@@ -1182,8 +1189,8 @@ mod tests {
         );
     }
 
-    /// A Refresh that fails after a new idle period began leaves that
-    /// period's reminders as they would have come.
+    /// A late Refresh failure leaves the new idle period's reminders
+    /// unchanged.
     #[gpui_kit::test]
     fn a_refresh_failing_in_a_later_idle_period_leaves_it_alone(cx: &mut TestAppContext) {
         use crate::notifications::entries;
@@ -1225,12 +1232,12 @@ mod tests {
         );
     }
 
-    /// Refresh keeps the cache warm out of band. arko answers before its
-    /// status says when the cache was refreshed: the reminder stays away,
-    /// and the new idle period gets its own.
+    /// Refresh keeps the cache warm outside a turn. Arko replies before
+    /// the new refresh time appears in its status. Keep the reminder
+    /// hidden until the next idle period needs one.
     #[gpui_kit::test]
     fn a_refresh_starts_an_idle_period_with_reminders_of_its_own(cx: &mut TestAppContext) {
-        // 50 s left: the last reminder shows.
+        // The final reminder is due with 50 seconds left.
         let reminded = Reminded::new(cx, 5, 250_000);
         assert!(reminded.sent(cx).last);
         reminded.session.update(cx, |session, _| {
@@ -1289,12 +1296,12 @@ mod tests {
         }
     }
 
-    /// A reminder due while the computer slept comes after it wakes: its
-    /// timers stood still, the cache's lifetime didn't.
+    /// Deliver overdue reminders after wakeup. Sleep pauses timers but
+    /// doesn't extend the cache lifetime.
     #[gpui_kit::test]
     fn a_reminder_due_during_sleep_comes_after_waking(cx: &mut TestAppContext) {
-        // An hour-long cache. The computer sleeps 57 minutes, and wakes with
-        // 3 minutes left: the first reminder is overdue.
+        // After 57 minutes asleep, the hour-long cache has three minutes
+        // left. The first reminder is overdue.
         let reminded = Reminded::new(cx, 60, 0);
         reminded.now.set(reminded.now.get() + 57 * 60_000);
         reminded.advance(cx, 30_000);
@@ -1302,9 +1309,9 @@ mod tests {
         assert_eq!(reminded.notes(cx), 1);
     }
 
-    /// While a question waits, no request keeps the cache warm: the last
-    /// reminder comes, saying answering keeps it warm, without Refresh (the
-    /// session takes none in the middle of a turn).
+    /// No request keeps the cache warm while a question is pending. The
+    /// final reminder explains that answering keeps the cache warm. It
+    /// omits Refresh because the session can't accept it during a turn.
     #[gpui_kit::test]
     fn a_question_waiting_gets_a_reminder_to_answer(cx: &mut TestAppContext) {
         let reminded = Reminded::new(cx, 5, 230_000);
@@ -1404,12 +1411,12 @@ mod tests {
         assert!(reminded.sent(cx).last);
     }
 
-    /// The reminders of the sessions open in the app, the window in front
-    /// and the one behind it showing two of them.
+    /// All open sessions' reminders and two windows showing different
+    /// sessions, one behind the other.
     struct Apart {
         front: AnyWindowHandle,
         front_workspace: Entity<crate::workspace::Workspace>,
-        /// In front, behind and shown nowhere.
+        /// In front, behind, and shown nowhere.
         sessions: [Entity<LiveSession>; 3],
         titles: [String; 3],
         now: Rc<Cell<i64>>,
@@ -1457,8 +1464,8 @@ mod tests {
             }
         }
 
-        /// The session's cache lasts `lifetime_minutes`, and `ago`
-        /// milliseconds of it are gone, as Arko counts it.
+        /// Sets a cache lifetime of `lifetime_minutes` with `ago`
+        /// milliseconds elapsed by Arko's count.
         fn cache(&self, cx: &mut TestAppContext, session: usize, lifetime_minutes: u64, ago: i64) {
             let reading = Reading {
                 cache: CacheStatus {
@@ -1488,9 +1495,9 @@ mod tests {
         }
     }
 
-    /// Reminders come for every session open in the app, the one in front of
-    /// the user and those out of view. Each card names its session in a link
-    /// that brings it forward.
+    /// Show reminders for every open session, even those out of view.
+    /// Each card links to its session by name and brings it forward on
+    /// click.
     #[gpui_kit::test]
     fn reminders_come_for_sessions_out_of_view_too(cx: &mut TestAppContext) {
         let apart = Apart::new(cx);
@@ -1507,7 +1514,7 @@ mod tests {
             }
         );
         assert!(apart.sent(cx, 2).early);
-        // The cards come up in the window in front, where the user looks.
+        // Show the cards in the front window.
         let notes = cx
             .update_window(apart.front, |_, window, cx| window.notifications(cx).len())
             .unwrap();
@@ -1551,7 +1558,8 @@ mod tests {
                 .filter_map(|session| session.read(cx).id().cloned())
                 .count()
         });
-        // The three opened here; the sample sidebar lists more.
+        // Only the three sessions opened here count. The sample sidebar
+        // lists more.
         assert_eq!(listed, 3);
         let more = cx.read(|cx| {
             apart
@@ -1565,9 +1573,9 @@ mod tests {
         assert!(more > listed);
     }
 
-    /// A one-hour cache is reminded of twice, at 5 minutes and at 1 minute
-    /// left, and the reminders say so. The OS shows the session's title
-    /// above them.
+    /// For an hour-long cache, show reminders with five minutes left and
+    /// one minute left. The OS displays the session title above the time
+    /// remaining.
     #[gpui_kit::test]
     fn an_hour_long_cache_is_reminded_at_five_and_at_one_minute_left(cx: &mut TestAppContext) {
         let reminded = Reminded::new(cx, 60, 0);

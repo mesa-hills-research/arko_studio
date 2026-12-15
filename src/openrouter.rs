@@ -1,6 +1,6 @@
-//! OpenRouter's models in the app: telling a model of OpenRouter's by its
-//! name, and the browser of OpenRouter's whole catalog, which the
-//! composer's model list and the model settings open.
+//! Studio identifies OpenRouter models by name. The composer's model list
+//! and the model settings both open the full OpenRouter catalog in this
+//! browser.
 
 use std::rc::Rc;
 
@@ -12,38 +12,39 @@ use gpui_kit::*;
 
 use crate::backend::{Catalog, Listed, SharedBackend};
 
-/// How `/model` names a model of OpenRouter's: `openrouter:vendor/slug`.
+/// The prefix for OpenRouter names in `/model` syntax
+/// (`openrouter:vendor/slug`).
 pub const PREFIX: &str = "openrouter:";
 
-/// The slug of `name` when it names one of OpenRouter's models
-/// (`openrouter:moonshotai/kimi-k3`), as arko takes it: any slug that
-/// isn't empty and has no spaces.
+/// Returns the OpenRouter slug from `name` (for example,
+/// `openrouter:moonshotai/kimi-k3`). Arko accepts any nonempty slug
+/// without whitespace.
 pub fn slug(name: &str) -> Option<&str> {
     name.strip_prefix(PREFIX)
         .filter(|slug| !slug.is_empty() && !slug.contains(char::is_whitespace))
 }
 
-/// Sets a place's model to one of OpenRouter's.
+/// A callback that sets the selected OpenRouter model.
 pub type OnChoose = Rc<dyn Fn(Listed, &mut Window, &mut App)>;
 
 /// How the browser opens.
 #[derive(Debug, Clone, Default)]
 pub struct Browse {
-    /// The search it opens on.
+    /// The initial search query.
     pub query: String,
-    /// The model the place has now, checked in the list.
+    /// The current model marked with a check in the list.
     pub current: Option<String>,
-    /// What OpenRouter's models need that isn't there: "an OpenRouter key".
+    /// A missing requirement for OpenRouter models ("an OpenRouter key").
     pub needs: Option<String>,
-    /// Its models can't be chosen while they need something (a session
-    /// about to start). Settings can still name one.
+    /// Whether missing requirements block selection. A session about to
+    /// start requires a usable model. Settings can still select one.
     pub refuse_unusable: bool,
 }
 
-/// Opens OpenRouter's catalog in a dialog, on `browse.query`, once what
-/// opens it is done (a menu closing gives the focus back). Choosing a
-/// model closes it and calls `choose`. The catalog is fetched again first
-/// when the one arko keeps is stale.
+/// Opens the catalog at `browse.query` after the invoking action finishes
+/// so a closing menu can restore focus. Refreshes Arko's cached catalog
+/// first if stale. Selecting a model closes the dialog and calls
+/// `choose`.
 pub fn browse(browse: Browse, choose: OnChoose, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| open(browse, choose, window, cx));
 }
@@ -61,8 +62,7 @@ fn open(browse: Browse, choose: OnChoose, window: &mut Window, cx: &mut App) {
     browser.update(cx, |browser, cx| browser.focus(window, cx));
 }
 
-/// The browser's content: the search, the models and what is known of
-/// them.
+/// The search field, models, and available model details in the browser.
 pub struct Browser {
     list: Entity<ListState<CatalogList>>,
     needs: Option<String>,
@@ -112,7 +112,7 @@ impl Browser {
         self.list.update(cx, |list, cx| list.focus(window, cx));
     }
 
-    /// Lists `catalog`, searched as typed so far.
+    /// Lists `catalog` entries matching the current query.
     fn show(&mut self, catalog: Catalog, window: &mut Window, cx: &mut Context<Self>) {
         let models = catalog.models.clone();
         self.catalog = Some(catalog);
@@ -120,8 +120,8 @@ impl Browser {
             list.delegate_mut().models = models;
             let query = list.delegate().query.clone();
             list.set_query(&query, window, cx);
-            // On the current model, else the first found. (The search
-            // just made found nothing, the list being empty before.)
+            // The first search ran on an empty list. Select the current model
+            // in the results if possible, otherwise the first match.
             match list.delegate().current_position() {
                 Some(at) => {
                     list.set_selected_index(Some(at), window, cx);
@@ -136,7 +136,8 @@ impl Browser {
         cx.notify();
     }
 
-    /// The catalog's models, `None` while they're fetched (tests).
+    /// Returns the catalog's models or `None` while fetching them
+    /// (tests).
     pub fn models(&self) -> Option<&[Listed]> {
         self.catalog
             .as_ref()
@@ -202,8 +203,8 @@ impl Render for Browser {
     }
 }
 
-/// The indexes of the models of `models` that match the search `query`,
-/// those that start with it first, as [`Catalog::search`] orders them.
+/// Returns indices into `models` for matches to `query`. Prefix matches
+/// come first as in [`Catalog::search`].
 pub fn search(models: &[Listed], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<usize> = (0..models.len())
@@ -225,7 +226,7 @@ pub struct CatalogList {
     /// Indexes into `models`.
     shown: Vec<usize>,
     current: Option<String>,
-    /// The search, as typed.
+    /// The search query as typed.
     query: String,
     /// Its models can't be chosen.
     locked: bool,
@@ -334,8 +335,9 @@ impl ListDelegate for CatalogList {
         });
     }
 
-    /// Esc goes on to the browser's dialog, which closes it: closing it
-    /// here too would close the dialog under it (a profile's editor).
+    /// Passes Esc to the browser dialog to close it. Closing it here as
+    /// well would dismiss the underlying dialog (for example, a profile
+    /// editor).
     fn cancel(&mut self, _: &mut Window, _: &mut Context<ListState<Self>>) {}
 }
 

@@ -1,5 +1,5 @@
-//! Fonts: the ones Arko Studio bundles, and the font files the user adds,
-//! which it keeps in `<arko folder>/fonts` and registers at start-up.
+//! Studio registers bundled and user fonts at startup. It stores user
+//! font files in `<arko folder>/fonts`.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -17,14 +17,14 @@ use gpui_kit::{
 /// Font files Arko Studio reads from the fonts folder.
 const FONT_EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 
-/// The code font's OpenType features with ligatures turned off. JetBrains
-/// Mono draws its ligatures through `calt`, and other fonts through `liga`.
+/// Returns OpenType features that disable code ligatures. JetBrains Mono
+/// uses `calt` for ligatures and other fonts use `liga`.
 pub fn no_ligatures() -> FontFeatures {
     FontFeatures(Arc::new(vec![("calt".into(), 0), ("liga".into(), 0)]))
 }
 
-/// Sets an element's text in the code font, with the features the "Code
-/// ligatures" setting gives it.
+/// Styles an element with the code font and the features selected by the
+/// "Code ligatures" setting.
 pub trait CodeFont: Styled + Sized {
     fn code_font(self, theme: &Theme) -> Self {
         self.font_family(theme.mono_font_family.clone())
@@ -34,13 +34,14 @@ pub trait CodeFont: Styled + Sized {
 
 impl<T: Styled> CodeFont for T {}
 
-/// The fonts Arko Studio bundles, from GPUI Kit: Work Sans for the
-/// interface and JetBrains Mono for code, both variable, upright and italic.
+/// Returns GPUI Kit's bundled fonts. Studio uses Work Sans for the
+/// interface and JetBrains Mono for code. Both are variable fonts with
+/// upright and italic styles.
 pub fn bundled() -> Vec<Cow<'static, [u8]>> {
     gpui_kit::assets::fonts::all()
 }
 
-/// The font files the user added earlier, read from `folder`.
+/// Reads previously added font files from `folder`.
 pub fn added(folder: &Path) -> Vec<Cow<'static, [u8]>> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
@@ -62,9 +63,9 @@ pub fn added(folder: &Path) -> Vec<Cow<'static, [u8]>> {
         .collect()
 }
 
-/// A font file's data, kept for as long as the app runs, as the text
-/// system keeps it once it's registered: handing it to the font lists then
-/// copies no bytes.
+/// Keeps font data for the lifetime of the app so font lists can borrow
+/// the bytes without copying. The text system also retains registered
+/// fonts for that long.
 pub fn keep(data: Vec<u8>) -> Cow<'static, [u8]> {
     Cow::Borrowed(Box::leak(data.into_boxed_slice()))
 }
@@ -75,7 +76,7 @@ fn is_font_file(path: &Path) -> bool {
         .is_some_and(|extension| FONT_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
 }
 
-/// The fonts the app registered, kept for the font pickers.
+/// Registered fonts available to the font pickers.
 #[derive(Default)]
 pub struct Fonts {
     bundled: Vec<Cow<'static, [u8]>>,
@@ -104,22 +105,21 @@ pub fn init(bundled: Vec<Cow<'static, [u8]>>, added: Vec<Cow<'static, [u8]>>, cx
     cx.set_global(Fonts { bundled, added });
 }
 
-/// Whether the text system can draw `family`, a font the system has or
-/// one registered with it.
+/// Returns whether the text system can draw `family` from the system
+/// fonts or the fonts registered by the app.
 pub fn is_available(family: &str, cx: &App) -> bool {
     cx.text_system().has_font_family(family)
 }
 
-/// Records a font file the user just added and registered with the text
-/// system. The font lists made later list it, and so do the ones there,
-/// once its families are read in the background. One added while the
-/// lists are read waits for them.
+/// Records a font the user just added and registered. New font lists
+/// include it. Existing lists update once the background task has read
+/// its families. If a list is still loading, the update waits for it.
 pub fn note_added(data: Cow<'static, [u8]>, cx: &mut App) {
     let fonts = cx.default_global::<Fonts>();
     fonts.added.push(data.clone());
     let picker = cx.default_global::<PickerCatalog>();
-    // Before the lists are read, the reading takes it with the other
-    // added fonts.
+    // The first scan picks up this font along with the others already
+    // added.
     if picker.catalog.is_none() && picker.loading.is_none() {
         return;
     }
@@ -127,15 +127,16 @@ pub fn note_added(data: Cow<'static, [u8]>, cx: &mut App) {
     add_waiting(cx);
 }
 
-/// The families the font pickers list: the system's, the bundled ones and
-/// the ones the user added, with their faces. Reading them takes a while
-/// (every installed font file is opened), so it's done once, in the
-/// background, a moment after the start ([`warm_up`]) or as Settings opens
-/// if that's sooner. The pickers wait for it.
+/// System, bundled, and user font families and faces for the font pickers.
+/// Building the catalog opens every installed font file. Studio does this
+/// once in the background shortly after startup ([`warm_up`]) or when
+/// Settings opens, whichever comes first. Font pickers wait for the
+/// catalog.
 #[derive(Default)]
 pub struct PickerCatalog {
     catalog: Option<FontCatalog>,
-    /// Counts the catalogs: font lists made from an older one are behind.
+    /// The current catalog version. Lists based on an older version need
+    /// updating.
     version: u64,
     loading: Option<gpui_kit::Task<()>>,
     /// Fonts added while the catalog is read, or while it takes others.
@@ -146,19 +147,21 @@ pub struct PickerCatalog {
 
 impl Global for PickerCatalog {}
 
-/// The fonts the pickers list, once they're read ([`load_picker_catalog`]).
+/// Returns the fonts available to the pickers once
+/// [`load_picker_catalog`] finishes.
 pub fn picker_catalog(cx: &App) -> Option<FontCatalog> {
     cx.try_global::<PickerCatalog>()?.catalog.clone()
 }
 
-/// Which catalog [`picker_catalog`] gives: a new one has a higher number.
+/// Returns the version of the catalog from [`picker_catalog`]. Each new
+/// catalog has a higher version.
 pub fn picker_catalog_version(cx: &App) -> u64 {
     cx.try_global::<PickerCatalog>()
         .map_or(0, |picker| picker.version)
 }
 
-/// How long [`warm_up`] waits before reading the font pickers' catalog,
-/// once the first window has drawn and the sessions are listed.
+/// The delay before [`warm_up`] reads the font catalog. This gives the
+/// first window time to draw and list sessions.
 pub const WARM_UP_AFTER: Duration = Duration::from_secs(2);
 
 /// Prepares the app's font weights in the background before a transcript
@@ -195,8 +198,9 @@ fn app_fonts(theme: &Theme) -> Vec<Font> {
     ]
 }
 
-/// Starts reading the fonts the pickers list, unless that's done or under
-/// way. Observers of [`PickerCatalog`] hear when it's ready.
+/// Starts reading fonts for the pickers unless the catalog is ready or
+/// loading. Notifies observers of [`PickerCatalog`] when the catalog is
+/// ready.
 pub fn load_picker_catalog(cx: &mut App) {
     let picker = cx.default_global::<PickerCatalog>();
     if picker.catalog.is_some() || picker.loading.is_some() {
@@ -232,8 +236,8 @@ pub fn load_picker_catalog(cx: &mut App) {
     cx.global_mut::<PickerCatalog>().loading = Some(loading);
 }
 
-/// Adds the fonts waiting to the catalog, in the background, once it's
-/// read and isn't taking others.
+/// Adds queued fonts to the catalog in the background. Waits for the
+/// initial scan and any earlier batch to finish.
 fn add_waiting(cx: &mut App) {
     let picker = cx.global_mut::<PickerCatalog>();
     if picker.adding.is_some() || picker.waiting.is_empty() {
@@ -263,17 +267,19 @@ fn add_waiting(cx: &mut App) {
     cx.global_mut::<PickerCatalog>().adding = Some(adding);
 }
 
-/// A font file the user chose, copied into the fonts folder.
+/// A user-selected font file copied to the fonts folder.
 pub struct ImportedFont {
     pub data: Vec<u8>,
     /// The families in the file.
     pub families: Vec<SharedString>,
-    /// The folder had this file already, so it is registered already.
+    /// Whether the folder already contained the file and the font was
+    /// already registered.
     pub already_imported: bool,
 }
 
-/// Copies the font file at `path` into `folder`, keeping its name, unless
-/// the folder has the same file already. Blocks: call it off the UI thread.
+/// Copies the font file at `path` into `folder` under its original name
+/// unless the same file is already there. This call blocks, so run it off
+/// the UI thread.
 pub fn import(path: &Path, folder: &Path) -> anyhow::Result<ImportedFont> {
     let data = std::fs::read(path).with_context(|| format!("Couldn’t read {}.", path.display()))?;
     let families: Vec<SharedString> = FontCatalog::from_fonts(&[&data])

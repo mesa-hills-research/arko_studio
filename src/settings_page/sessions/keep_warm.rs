@@ -1,12 +1,14 @@
-//! Keep-warm for every session in Settings › Sessions › Prompt cache, for
-//! up to some hours after the last message, and a limit on what its
-//! refreshes cost. It is arko's setting in Arko's folder, which the terminal and the
-//! web page change too, and it's off unless the user turns it on. Studio
-//! alone writes it for its sessions. A choice is saved through the app's
-//! queue of writes, off the UI thread, which goes on after Settings closes,
-//! and each save that goes through has every open session read it again and
-//! take it, saving nothing. The page shows the choice being saved, and once
-//! the saves end, what the file holds and why a save failed.
+//! Settings › Sessions › Prompt cache sets how many hours to keep the cache
+//! warm after the last message and how much to spend on refreshes. The
+//! setting applies to all sessions and defaults to off. The terminal and web
+//! page can also change it in Arko's folder.
+//!
+//! Only Studio writes the setting for its sessions. The app queues writes
+//! off the UI thread and completes them even after Settings closes. After
+//! each successful save, every open session reloads and applies the setting
+//! without writing it back. The page shows the pending choice until the
+//! queue drains, then shows the value on disk and any error from the last
+//! save.
 
 use arko::keep_warm::{self, Limits, SETTING_DOLLARS, SETTING_HOURS};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
@@ -18,20 +20,20 @@ use crate::backend::{SharedBackend, begin_read, observe_saves, save_state, write
 use crate::live::LiveSessions;
 use crate::workers::curly;
 
-/// What the group shows and the writes it waits for.
+/// The keep-warm setting and pending writes.
 #[derive(Default)]
 pub(super) struct KeepWarm {
-    /// The setting as last read or chosen, `None` while off.
+    /// The last setting read or chosen. `None` means off.
     setting: Option<Limits>,
-    /// It shows a choice whose save hasn't ended.
+    /// Whether the displayed choice is still being saved.
     saving: bool,
     /// Why the last save failed.
     error: Option<SharedString>,
-    /// The reading of the file as the page opens, until a choice replaces it.
+    /// The initial file read. Choosing a value supersedes it.
     reading: Option<Task<()>>,
 }
 
-/// Each open session reads the setting again and takes it, saving nothing.
+/// Reloads and applies the setting in every open session without saving it.
 fn reload_sessions(cx: &mut App) {
     for session in LiveSessions::all(cx) {
         session
@@ -41,7 +43,7 @@ fn reload_sessions(cx: &mut App) {
     }
 }
 
-/// The hours as the menu says them: "Off", "1 hour", "15 hours".
+/// Formats the hours for the menu ("Off", "1 hour", "15 hours").
 fn hours_label(hours: u32) -> SharedString {
     match hours {
         0 => "Off".into(),
@@ -49,7 +51,7 @@ fn hours_label(hours: u32) -> SharedString {
     }
 }
 
-/// The dollars as the menu says them: "None", "$5.00".
+/// Formats the spending limit for the menu ("None", "$5.00").
 fn dollars_label(dollars: f64) -> SharedString {
     if dollars > 0.0 {
         format!("${dollars:.2}").into()
@@ -58,7 +60,8 @@ fn dollars_label(dollars: f64) -> SharedString {
     }
 }
 
-/// The setting with `hours` (0 for off), keeping its dollars.
+/// Sets `hours` without changing the spending limit. Zero turns keep-warm
+/// off and clears the hours and the spending limit.
 pub fn with_hours(setting: Option<Limits>, hours: u32) -> Option<Limits> {
     (hours > 0).then(|| {
         let mut limits = Limits::default();
@@ -68,7 +71,8 @@ pub fn with_hours(setting: Option<Limits>, hours: u32) -> Option<Limits> {
     })
 }
 
-/// The setting with `dollars` (0 for none), keeping its hours.
+/// Sets `dollars` without changing the hours. Zero clears the spending
+/// limit. Keep-warm must be on to set a limit.
 pub fn with_dollars(setting: Option<Limits>, dollars: f64) -> Option<Limits> {
     setting.map(|mut limits| {
         limits.dollars = (dollars > 0.0).then_some(dollars);
@@ -76,8 +80,8 @@ pub fn with_dollars(setting: Option<Limits>, dollars: f64) -> Option<Limits> {
     })
 }
 
-/// The menu's steps (arko's, as the terminal's settings step through
-/// them), with `current` among them where a command set another.
+/// Returns the same steps as Arko's terminal settings. Includes `current`
+/// even if a command set a value outside those steps.
 fn steps<T: PartialEq + Copy>(steps: &[T], current: T) -> Vec<T> {
     let mut steps = steps.to_vec();
     if !steps.contains(&current) {
@@ -87,13 +91,13 @@ fn steps<T: PartialEq + Copy>(steps: &[T], current: T) -> Vec<T> {
 }
 
 impl SessionsPage {
-    /// Follows the app's saves of the setting.
+    /// Subscribes to saves of the keep-warm setting.
     pub(super) fn observe_keep_warm(cx: &mut Context<Self>) -> Subscription {
         observe_saves::<Option<Limits>, _>(cx, |page, cx| page.follow_keep_warm_saves(cx))
     }
 
-    /// Shows the choice being saved. Once the saves end, shows what the file
-    /// holds, and why the last save failed if it did.
+    /// Shows the pending choice until all saves finish, then displays the
+    /// value on disk and any error from the last save.
     fn follow_keep_warm_saves(&mut self, cx: &mut Context<Self>) {
         let state = save_state::<Option<Limits>>(cx);
         match state.pending {
@@ -109,8 +113,8 @@ impl SessionsPage {
         cx.notify();
     }
 
-    /// Reads the setting from Arko's folder, in the background, or takes
-    /// the choice whose save hasn't ended, with why the last save failed.
+    /// Reads the setting from Arko's folder in the background or uses the
+    /// pending choice. Includes any error from the last save.
     pub(super) fn read_keep_warm(&mut self, cx: &mut Context<Self>) {
         let state = save_state::<Option<Limits>>(cx);
         self.keep_warm.error = state.error.as_deref().map(|why| curly(why).into());
@@ -135,7 +139,7 @@ impl SessionsPage {
         }));
     }
 
-    /// Sets keep-warm for every session to `setting`, or off.
+    /// Applies `setting` to all sessions or turns keep-warm off.
     pub fn set_keep_warm(&mut self, setting: Option<Limits>, cx: &mut Context<Self>) {
         self.keep_warm.reading = None;
         self.keep_warm.setting = setting;
@@ -150,13 +154,13 @@ impl SessionsPage {
         cx.notify();
     }
 
-    /// The setting as the page shows it (tests).
+    /// Returns the displayed setting (tests).
     #[cfg(test)]
     pub fn keep_warm_setting(&self) -> Option<Limits> {
         self.keep_warm.setting
     }
 
-    /// Why the last save failed, as the page says it (tests).
+    /// Returns the displayed error from the last save (tests).
     #[cfg(test)]
     pub fn keep_warm_error(&self) -> Option<SharedString> {
         self.keep_warm.error.clone()
@@ -262,8 +266,9 @@ mod tests {
         assert_eq!(hours_label(2), "2 hours");
     }
 
-    /// Hours keep the dollars, and off drops both. Dollars need hours, and
-    /// none clears them.
+    /// Checks that changing hours preserves the spending limit and Off
+    /// clears both. A spending limit requires hours and None clears the
+    /// limit.
     #[test]
     fn hours_and_dollars_change_one_at_a_time() {
         let on = with_hours(None, 15).unwrap();
@@ -280,9 +285,9 @@ mod tests {
         assert_eq!(steps(&[0, 1, 8], 8), vec![0, 1, 8]);
     }
 
-    /// The page shows the setting in Arko's folder. A choice is saved there,
-    /// by the app alone, and each open session then takes it again from the
-    /// file, saving nothing.
+    /// Checks that the page loads the setting from Arko's folder. Only the
+    /// app saves changes there. Open sessions then reload the file without
+    /// writing it back.
     #[gpui_kit::test]
     fn a_choice_is_saved_once_and_open_sessions_reload_it(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
@@ -332,8 +337,8 @@ mod tests {
         assert_eq!(cx.read(|cx| page.read(cx).keep_warm_setting()), None);
     }
 
-    /// Settings opened again while a save is on its way hears how it ended.
-    /// A failed save says why, and the page shows what the file holds.
+    /// Checks that reopening Settings during a save still shows the result.
+    /// If the save fails, the page shows the error and the value on disk.
     #[gpui_kit::test]
     fn settings_opened_during_a_save_hears_that_it_failed(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;
@@ -376,9 +381,8 @@ mod tests {
         assert_eq!(cx.read(|cx| page.read(cx).keep_warm_setting()), None);
     }
 
-    /// A save that went through reaches the open sessions also when a later
-    /// one fails, and the page shows the saved value with why the later one
-    /// failed.
+    /// Checks that open sessions pick up a successful save even if the next
+    /// save fails. The page shows the saved value and the later error.
     #[gpui_kit::test]
     fn a_save_that_went_through_reaches_the_sessions_before_a_later_failure(
         cx: &mut gpui_kit::TestAppContext,
@@ -429,8 +433,8 @@ mod tests {
         assert_eq!(error.as_deref(), Some("The disk is full"));
     }
 
-    /// The last choice is written also when Settings closes before the
-    /// write ends.
+    /// Checks that the last choice is saved even if Settings closes during
+    /// the write.
     #[gpui_kit::test]
     fn the_last_choice_is_written_after_settings_closes(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext as _;

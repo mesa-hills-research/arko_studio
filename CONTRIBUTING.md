@@ -11,21 +11,23 @@ cargo clippy --all-targets --locked -- --deny warnings
 cargo fmt --check
 ```
 
-Interaction tests drive windows on GPUI's test platform by element ID, with `TestWindowExt`
-from GPUI Kit. Elements a test looks up opt in with `.test_support()`, called before
-`.track_focus()`. Tests use `FakeBackend` for session fixtures or Arko's engine with local mock
-provider servers.
+Include a test for each change in behavior. Interaction tests use GPUI Kit's `TestWindowExt` to
+drive windows by element ID on GPUI's test platform. To make an element available to tests, call
+`.test_support()` before `.track_focus()`. Tests use `FakeBackend` for session fixtures or run
+Arko's engine against local mock provider servers.
 
-Changes in behavior should include a test.
+In a test module, import items by name if the parent module imports `gpui_kit::*`.
+`use super::*` would bring in GPUI's `test` macro and shadow Rust's `#[test]`.
 
 ### Screenshots
 
 On Linux, `tests/screenshots.rs` renders windows headlessly with Mesa's software Vulkan driver
-(lavapipe, from `mesa-vulkan-drivers` on Ubuntu). It compares the result with PNG goldens in
-`tests/screenshots`. `tests/fonts.rs` checks font loading and rendering.
+(lavapipe, part of `mesa-vulkan-drivers` on Ubuntu). It compares the results with PNG goldens
+in `tests/screenshots`. `tests/fonts.rs` checks font loading and rendering.
 
-A mismatch writes the actual image and a diff to `tests/screenshots/failures`. After an
-intentional visual change, inspect those images, then update the goldens.
+If a screenshot differs from its golden, the test writes the actual image and a diff to
+`tests/screenshots/failures`. Inspect both images. If the change is intentional, update the
+goldens:
 
 ```sh
 UPDATE_GOLDENS=1 cargo test --locked --test screenshots
@@ -36,34 +38,36 @@ that changed and explain why.
 
 ## Where dependencies come from
 
-Every dependency comes from crates.io. `cargo deny check sources` (run on every push by the
-Sources workflow) fails on a git dependency or another registry, so a local override like the ones
-below has to stay out of the committed `Cargo.lock`.
+Every dependency comes from crates.io. The Sources workflow runs `cargo deny check sources` on
+every push. The check fails for git dependencies and other registries.
+
+Cargo records local overrides in `Cargo.lock`. Before committing, remove any overrides and
+regenerate `Cargo.lock`.
 
 ## Building against a local GPUI Kit
 
-`Cargo.toml` takes GPUI Kit (the `mhr-gpui-kit` package) from crates.io at an exact version. The
-kit takes GPUI from the published `mhr-gpui` crates, so the app has no GPUI dependency of its own
-besides the screenshot harness. To try a change in a local kit checkout, add this override to the
-ignored `.cargo/config.toml`. The kit's other crates come from the checkout with it.
+`Cargo.toml` pins `mhr-gpui-kit` to an exact version on crates.io. GPUI Kit uses the published
+`mhr-gpui` crates. Only the Linux test harness depends on GPUI crates directly.
+
+To try changes in a local GPUI Kit checkout, add this override to the ignored `.cargo/config.toml`.
+Cargo will also use the kit's other crates from the checkout.
 
 ```toml
 [patch.crates-io]
 mhr-gpui-kit = { path = "../gpui_kit/crates/kit" }
 ```
 
-The kit checkout's version must match the one `Cargo.toml` asks for, and it must use the same
-`mhr-gpui` release as the app. When updating the kit, change both `gpui-kit` entries in
-`Cargo.toml`. If the kit moves to another `mhr-gpui` release, also set the `=` versions of
-`mhr-gpui-screenshot` and `mhr-gpui-wgpu` to the kit's. Cargo records the override in
-`Cargo.lock`, so regenerate it without the override before committing.
+The local kit version must match `Cargo.toml`. The kit and the app must also use the same
+`mhr-gpui` release. When updating the kit, change both `gpui-kit` entries in `Cargo.toml`. If the
+kit changes `mhr-gpui` versions, update the `=` pins for `mhr-gpui-screenshot` and `mhr-gpui-wgpu`
+to match.
 
 ## Building against local Arko and framework checkouts
 
-`Cargo.toml` takes Arko (the `arko-tui` package) and its framework crates from crates.io. To work
-on them together with the app, clone [Arko](https://github.com/mesa-hills-research/arko) and
-[arko_framework](https://github.com/mesa-hills-research/arko_framework) beside this repository
-and add this override to the ignored `.cargo/config.toml`.
+Cargo fetches Arko (`arko-tui`) and its framework crates from crates.io. To work on them alongside
+the app, clone [Arko](https://github.com/mesa-hills-research/arko) and
+[arko_framework](https://github.com/mesa-hills-research/arko_framework) next to this repository.
+Add these overrides to the ignored `.cargo/config.toml`:
 
 ```toml
 [patch.crates-io]
@@ -74,87 +78,100 @@ arko_workflows = { path = "../arko_framework/arko_workflows" }
 arko_index = { path = "../arko_framework/arko_index" }
 ```
 
-Override all five, so the app and Arko use the same framework crates. The checkouts' versions
-must match the ones `Cargo.toml` asks for. Cargo records the override in `Cargo.lock`, so
-regenerate it without the override before committing.
+Override all five packages so the app and Arko use the same framework crates. The local versions
+must match the requirements in `Cargo.toml`.
 
 ## App icon
 
-The artwork is in `assets/`. The mark has three levels of detail. The arch, the stem and the arrow
-come first, then the nodes, then the thin links and the gap in the top of the arch. The full mark
-sits in a wide margin, so scaled down as it is, it fills only part of a small icon. Sizes from 48 px
-up use `icon.svg` as it is. The sizes below 48 px use the same mark scaled to fill the canvas.
+The artwork in `assets/` has three levels of detail. The basic mark has an arch, a stem, and an
+arrow. The next level adds nodes. The full mark includes thin links and a gap in the top of the
+arch.
 
-`CHOICE` in `assets/make-icons.py` gives the drawing for 16, 20, 22, 24, 32 and 40 px as a letter.
-It is `d` at every size. To switch a size, change its letter and run the script again.
+Icons at 48 px and above use `icon.svg` with its wide margin. At smaller sizes the margin would
+leave little room for the mark, so the script scales it to fill the canvas.
+
+In `assets/make-icons.py`, `CHOICE` selects a drawing for each size below 48 px (16, 20, 22, 24,
+32, and 40 px). Each defaults to `d`. To use a different drawing at one size, change its letter
+and rerun the script.
 
 | Letter | Drawing |
 |---|---|
-| `d` | The full mark scaled to fill the canvas. This is the default |
-| `n` | The full mark scaled to the size with its margin, as it was before `d` |
-| `e` | `d` with weight added around every shape |
-| `f` | `e` with its size, position and weight fitted to the pixel grid, then drawn at 8 times the size and averaged down |
-| `g` | Like `f`, but only the thin parts get heavier, the arrow shaft is a whole number of pixels thick and the nodes grow a little |
-| `a`, `b`, `c` | Hand drawn candidates in `assets/icon-candidates/`, named `icon-<size>-<letter>.svg`. These are the arch, stem and arrow only (`a`), with the nodes and the line through them (`b`), and the mark of `b` on a rounded tile (`c`) |
+| `d` | The full mark scaled to fill the canvas |
+| `n` | The full mark scaled with its original margin |
+| `e` | `d` with extra weight around each shape |
+| `f` | The script fits the size, position, and weight of `e` to the pixel grid. It draws the result at 8 times the target size and averages the pixels to scale it down. |
+| `g` | A variation on `f` that adds weight only to thin parts. The arrow shaft is a whole number of pixels thick and the nodes are slightly larger. |
+| `a` | The arch, stem, and arrow only |
+| `b` | `a` plus the nodes and the line through them |
+| `c` | `b` on a rounded tile |
 
-The drawings `d` to `g` come from `icon.svg` by script, so a change to the mark reaches every size.
-`LOOK` in the script sets the weight for each size, and the numbers that fitting aligns to the
-pixel grid are next to it. `icon-tile.svg` puts the full mark on a rounded tile.
+The hand-drawn candidates `a` to `c` are in `assets/icon-candidates/icon-<size>-<letter>.svg`.
+The script generates `d` to `g` from `icon.svg`, so changes to the mark apply at every size.
+`LOOK` sets the weight at each size. The numbers the script aligns to the pixel grid are next to
+`LOOK`.
+`icon-tile.svg` shows the full mark on a rounded tile.
 
-After changing an SVG, run `python3 assets/make-icons.py`, which needs `rsvg-convert` or `resvg`,
-and commit the files it writes. These are `assets/icon.ico` (16, 20, 24, 32, 40, 48, 64, 128 and
-256 px), `assets/icon-1024.png` and the icons in `packaging/linux/icons`. The binary embeds the
-128 px one as the X11 window icon (`src/chrome.rs`). Judge a small drawing at its own size. A viewer
-that scales it hides the edges it is made to keep, so enlarge it without smoothing to look closer.
-The screenshot tests use the 256 px icon as a sample image, so changing the artwork changes the
-transcript goldens too.
+After changing an SVG, run `python3 assets/make-icons.py` with `rsvg-convert` or `resvg` on your
+`PATH`. Commit the generated files:
+
+- `assets/icon.ico` (16, 20, 24, 32, 40, 48, 64, 128, and 256 px)
+- `assets/icon-1024.png`
+- The icons in `packaging/linux/icons`
+
+Inspect small icons at their actual size. Scaling in an image viewer hides the sharp edges, so
+turn off smoothing before you zoom in.
+
+The binary embeds the 128 px icon for X11 windows (`src/chrome.rs`). The
+screenshot tests use the 256 px icon as a sample image, so changing the artwork also changes the
+transcript goldens.
 
 ## Source layout
 
 | Path | What it holds |
 |---|---|
-| `src/main.rs`, `src/lib.rs` | Logging, startup and app globals |
-| `src/backend.rs`, `src/backend/` | Session storage, credentials, defaults, extensions and worker profiles |
+| `src/main.rs`, `src/lib.rs` | Logging, startup, and app globals |
+| `src/backend.rs`, `src/backend/` | Session storage, credentials, defaults, extensions, and worker profiles |
 | `src/live.rs` | Running sessions and engine events |
-| `src/workspace.rs` | Window panes, sheets, resizing and actions |
-| `src/sidebar.rs` | Session grouping, filtering, renaming and deleting |
-| `src/session_view.rs`, `src/composer.rs`, `src/dictation.rs` | Session controls, message input, attachments and dictation |
-| `src/transcript/` | Transcript rows, selection, navigation and find |
-| `src/status_bar.rs`, `src/workers_panel.rs`, `src/workers.rs` | Session figures, the workers panel and how it lists workers |
-| `src/notify.rs`, `src/cache_reminders.rs` | Notices for turns, questions, workers and cache expiry |
-| `src/notifications.rs`, `src/notifications_panel.rs` | The notification history and the panel that lists it |
+| `src/workspace.rs` | Window panes, sheets, resizing, and actions |
+| `src/sidebar.rs` | Session grouping, filtering, renaming, and deleting |
+| `src/session_view.rs`, `src/composer.rs`, `src/dictation.rs` | Session controls, message input, attachments, and dictation |
+| `src/transcript/` | Transcript rows, selection, navigation, and find |
+| `src/status_bar.rs`, `src/workers_panel.rs`, `src/workers.rs` | Session statistics, the workers panel, and its worker list |
+| `src/notify.rs`, `src/cache_reminders.rs` | Notices for turns, questions, workers, and cache expiry |
+| `src/notifications.rs`, `src/notifications_panel.rs` | Notification history and the notifications panel |
 | `src/settings_page.rs`, `src/settings_page/` | Settings pages and fields |
-| `src/theme_picker.rs`, `src/appearance.rs` | Themes, previews, fonts, zoom and motion |
+| `src/theme_picker.rs`, `src/appearance.rs` | Themes, previews, fonts, zoom, and motion |
 | `src/prefs.rs`, `src/drafts.rs` | Saved preferences and message drafts |
-| `src/commands.rs`, `src/menus.rs` | Commands, keyboard shortcuts and menus |
+| `src/commands.rs`, `src/menus.rs` | Commands, keyboard shortcuts, and menus |
 | `src/paths.rs` | Data and log folders |
 | `themes/` | Color themes bundled into the binary |
 | `packaging/linux/` | The desktop entry and the icon sizes for Linux |
-| `assets/`, `build.rs` | The icon artwork, the files generated from it and the Windows resources |
+| `assets/`, `build.rs` | The icon artwork, the files generated from it, and the Windows resources |
 
 ## Platform windows
 
-On macOS, the content fills the window under a transparent title bar, with the traffic lights in
-the app's bar. Menus are in the system menu bar. Closing the last window leaves the app running,
-and clicking the Dock icon opens a window.
+On macOS, the content extends under a transparent title bar. The traffic lights appear in the
+app's bar and the menus in the system menu bar. Closing the last window leaves the app running.
+Clicking the Dock icon opens a window.
 
-On Windows, the app draws the title bar, menus and window buttons. Windows handles dragging,
-snapping, snap layouts on the maximize button and Alt+F4. Release builds start without a console.
+On Windows, the app draws the title bar, menus, and window buttons. Windows handles dragging,
+snapping, snap layouts on the maximize button, and Alt+F4. Release builds start without a console.
 
-On Linux, the app draws its frame, title bar, menus and window buttons, with a shadow and resize
-edges when the window floats.
+On Linux, the app draws the frame, title bar, menus, and window buttons. Floating windows also
+have a shadow and resizable edges.
 
-Buttons and menus in the title bar sit inside `title_bar_item`, which keeps clicks on them from
-starting a window drag.
+Wrap title bar buttons and menus in `title_bar_item` so clicks don't start a window drag.
 
 ## Words in the app
 
-Everything a user reads uses the fewest words that keep the meaning. A label doesn't repeat what
-surrounds it, a state the user can already see isn't named, and one word replaces a sentence where
-it says the same ("Pending" for a note the agent hasn't read). Keep every fact the reader needs,
-write plain sentences, and join clauses with periods, commas or "so", not colons or semicolons.
+Use the fewest words that keep the meaning. Omit anything the user can already see in the
+surrounding labels or the state of the app. One word can replace a sentence. For example, use
+"Pending" for a note the agent hasn't read.
+
+Keep every fact the reader needs. Write plain sentences. Instead of joining clauses with colons or
+semicolons, use periods, commas, or "so".
 
 ## Commit messages
 
-Use an area followed by a sentence in the subject, such as `sidebar: Enter opens the first match
-of the filter`. Explain what changes for the user and why in the body.
+Start the subject with the area followed by a sentence. For example, `sidebar: Enter opens the
+first match of the filter`. Explain what changes for the user and why in the body.

@@ -1,10 +1,11 @@
-//! Settings › Models & accounts › OpenRouter: how OpenRouter routes every
-//! request (zero data retention, data collection, region, the providers'
-//! order, precision, and which providers), kept in `openrouter.json` in
-//! Arko's folder for the terminal app too, and OpenRouter's list of
-//! models. Everything is read and saved through the backend, on a
-//! background thread. The saves are the app's, so a change made here is
-//! saved also when Settings closes before the save has run.
+//! Settings › Models & accounts › OpenRouter lists available models and
+//! controls how OpenRouter routes each request. You can set zero data
+//! retention, data collection, region, and precision, choose providers, and
+//! specify their order.
+//!
+//! Studio and the terminal share `openrouter.json` in Arko's folder. The
+//! backend reads and writes settings on a background thread. The app
+//! finishes queued saves even after Settings closes.
 
 use std::sync::Arc;
 
@@ -29,10 +30,10 @@ use crate::backend::{
 };
 use crate::workers::curly;
 
-/// What the group says before its rows.
+/// The introduction above the OpenRouter rows.
 const ABOUT: &str = "OpenRouter applies these to every request, along with your account’s privacy settings at openrouter.ai. Open sessions use a change from their next request.";
 
-/// The group's state: the settings and the models as last read.
+/// The most recent OpenRouter settings and model list.
 pub struct OpenRouterPart {
     settings: Option<OpenRouterSettings>,
     catalog: Option<Catalog>,
@@ -40,10 +41,10 @@ pub struct OpenRouterPart {
     fetching: bool,
     only: Entity<InputState>,
     ignore: Entity<InputState>,
-    /// A change made here rules other models out, so they're fetched again
-    /// once the changes are saved.
+    /// Whether a local change rules out models and requires a new fetch
+    /// after saving.
     refilter: bool,
-    /// The provider list typed in, saved once the typing rests.
+    /// The provider list to save after a pause in typing.
     typing: Option<(Providers, Task<()>)>,
     _read: Option<Task<()>>,
     _fetch: Option<Task<()>>,
@@ -58,8 +59,8 @@ enum Providers {
 }
 
 impl OpenRouterPart {
-    /// Reads the settings and the models arko keeps, and fetches the
-    /// models when those are stale.
+    /// Loads Arko's settings and cached model list. Fetches a fresh list if
+    /// the cache is stale.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = |placeholder: &str, window: &mut Window, cx: &mut Context<Self>| {
             let placeholder = placeholder.to_string();
@@ -74,8 +75,8 @@ impl OpenRouterPart {
             cx.subscribe(&ignore, |this, _, event: &InputEvent, cx| {
                 this.typed(Providers::Ignore, event, cx)
             }),
-            // Changes asked for here or in another window. The ones waiting
-            // show already, and once none waits, what's saved shows.
+            // Show pending changes from any window until the queue drains,
+            // then show the saved settings.
             observe_openrouter_changes(cx, |this, cx| {
                 if !openrouter_changing(cx) {
                     this.settle(cx);
@@ -107,9 +108,9 @@ impl OpenRouterPart {
         this
     }
 
-    /// Reads the settings again, in the background (the terminal app may
-    /// have changed them). What's read shows unless a change was asked for
-    /// or saved meanwhile, here or in another window.
+    /// Reloads settings in the background in case the terminal changed them.
+    /// Discards the settings if any window requested or completed a save
+    /// during the read.
     pub fn read(&mut self, cx: &mut Context<Self>) {
         let backend = cx.global::<SharedBackend>().clone();
         let began = begin_openrouter_read(cx);
@@ -132,9 +133,9 @@ impl OpenRouterPart {
         }));
     }
 
-    /// No change waits now. What's shown is what was saved, or what the file
-    /// holds after a save that failed, and the models are fetched again
-    /// under the settings saved if a change here ruled others out.
+    /// Shows the saved settings after the last pending change. Reloads the
+    /// file if the save failed. If a change here ruled out any models, the
+    /// page fetches the list again with the saved settings.
     fn settle(&mut self, cx: &mut Context<Self>) {
         if openrouter_change_error(cx).is_some() {
             self.read(cx);
@@ -149,8 +150,8 @@ impl OpenRouterPart {
         }
     }
 
-    /// Fetches OpenRouter's models in the background: when they're stale,
-    /// or at once with `force`.
+    /// Refreshes stale OpenRouter models in the background. Set `force` to
+    /// fetch them immediately regardless of age.
     pub fn fetch(&mut self, force: bool, cx: &mut Context<Self>) {
         self.fetching = true;
         cx.notify();
@@ -171,15 +172,15 @@ impl OpenRouterPart {
         self.settings.as_ref()
     }
 
-    /// Why the settings couldn't be saved, until a save goes through.
+    /// Returns the last save error until a save succeeds.
     pub fn problem(&self, cx: &App) -> Option<String> {
         openrouter_change_error(cx).map(|why| curly(&why))
     }
 
-    /// Makes `change` to the settings, shown at once. The app saves it
-    /// after the changes before it, made to the settings as they are then
-    /// (another window or the terminal app may have changed others). The
-    /// settings saved show once no change waits, in every window.
+    /// Shows `change` immediately and queues it behind earlier changes. The
+    /// app applies it to the settings at save time to preserve edits from
+    /// other windows or the terminal. All windows show the saved settings
+    /// once the queue drains.
     pub(super) fn change(
         &mut self,
         change: impl Fn(&mut OpenRouterSettings) + Send + Sync + 'static,
@@ -190,8 +191,8 @@ impl OpenRouterPart {
         }
     }
 
-    /// Shows `change` made to the settings, and asks the app to save it.
-    /// Whether it changed them.
+    /// Displays `change` and requests a save. Returns whether the settings
+    /// changed.
     fn make(
         &mut self,
         change: impl Fn(&mut OpenRouterSettings) + Send + Sync + 'static,
@@ -211,9 +212,8 @@ impl OpenRouterPart {
         true
     }
 
-    /// What's typed in a provider list changed or was left: saved once the
-    /// typing rests, at once on Enter, when the field loses focus or when
-    /// Settings closes.
+    /// Saves edits to a provider list after a pause in typing. Enter, loss
+    /// of focus, or closing Settings triggers an immediate save.
     fn typed(&mut self, which: Providers, event: &InputEvent, cx: &mut Context<Self>) {
         match event {
             InputEvent::Change => {
@@ -239,8 +239,8 @@ impl OpenRouterPart {
         }
     }
 
-    /// Saves the provider list typed in `which`. Whether it changed the
-    /// settings.
+    /// Saves the provider list entered in `which`. Returns whether the
+    /// settings changed.
     fn save_providers(&mut self, which: Providers, cx: &mut App) -> bool {
         let typed = self.input(which).read(cx).value();
         let providers = slugs(&typed);
@@ -260,14 +260,14 @@ impl OpenRouterPart {
         }
     }
 
-    /// The fields typed into: Only these providers and Never these
-    /// providers (tests).
+    /// Returns the Only these providers and Never these providers fields
+    /// (tests).
     #[cfg(test)]
     pub fn inputs(&self) -> (Entity<InputState>, Entity<InputState>) {
         (self.only.clone(), self.ignore.clone())
     }
 
-    /// What the Models row says: how many, and when they were fetched.
+    /// Formats the model count and fetch time for the Models row.
     pub fn models_words(&self) -> String {
         let Some(catalog) = &self.catalog else {
             return "Loading…".into();
@@ -292,8 +292,9 @@ impl OpenRouterPart {
         words
     }
 
-    /// The group, `focus` being the first row's, marked when `marked`
-    /// (Settings opened from the composer's OpenRouter settings).
+    /// Builds the OpenRouter group with `focus` on the first row. Set
+    /// `marked` to highlight that row when Settings opens from the
+    /// composer's OpenRouter settings.
     pub fn group(
         &self,
         this: &Entity<Self>,
@@ -316,9 +317,9 @@ impl OpenRouterPart {
             None => ABOUT.to_string(),
         };
         let theme = cx.theme();
-        // The marking ring sits 1 px outside the switch's track, so it's a
-        // pill around the pill, or the track's corners 1 px out in a theme
-        // whose radius is under 4 px, where the track squares to it.
+        // The highlight follows the switch track 1 px outside its edge. Both
+        // are pill-shaped unless the theme radius is below 4 px. Then the
+        // track uses that radius and the ring adds 1 px.
         let ring = theme.ring;
         let ring_radius = if theme.radius >= px(4.) {
             theme.radius_full()
@@ -348,8 +349,8 @@ impl OpenRouterPart {
                                 });
                             });
                         let keyed = toggling.clone();
-                        // Settings opens here from the composer: the row is
-                        // marked and has the keyboard.
+                        // Highlight the row and give it keyboard focus when
+                        // the composer opens Settings here.
                         h_flex()
                             .id("account-openrouter-settings")
                             .test_support()
@@ -516,8 +517,8 @@ impl OpenRouterPart {
             ])
     }
 
-    /// A switch over a flag of the settings, `get` as shown and `set_now`
-    /// as saved (for its reset), named `title` for screen readers.
+    /// Builds a switch named `title` for screen readers. `get` returns the
+    /// displayed value and `set_now` returns the saved value for Reset.
     #[allow(clippy::too_many_arguments)]
     fn switch(
         &self,
@@ -554,8 +555,9 @@ impl OpenRouterPart {
         )
     }
 
-    /// A menu over `options` (word, label), its default `default`, its
-    /// button named `title` and the choice for screen readers.
+    /// Builds a menu from `options` (word, label) with `default` as the
+    /// default choice. Screen readers announce `title` and the current
+    /// choice for the button.
     #[allow(clippy::too_many_arguments)]
     fn dropdown<'a>(
         &self,
@@ -617,7 +619,7 @@ impl OpenRouterPart {
         )
     }
 
-    /// A field for a list of provider slugs, separated by commas.
+    /// Builds a field for a comma-separated list of provider slugs.
     fn providers_item(&self, this: &Entity<Self>, which: Providers) -> SettingItem {
         let (title, id) = match which {
             Providers::Only => (Control::Only.label(), "openrouter-only"),

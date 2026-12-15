@@ -1,7 +1,7 @@
-//! Every command of the app in one table: its name, its group, its action and
-//! its key chords. The key bindings, the command palette and the keyboard
-//! shortcuts sheet are all made from it, so they can't disagree. The menus
-//! dispatch the same actions (a test checks that each one is in the table).
+//! Each entry in the command table defines a name, group, action, and key
+//! chords. The key bindings, command palette, and keyboard shortcuts sheet
+//! all use this table to stay in sync. Menus dispatch the same actions. A
+//! test checks that every menu action appears in the table.
 
 use std::rc::Rc;
 
@@ -64,13 +64,14 @@ pub struct Command {
     pub name: &'static str,
     pub group: Group,
     pub action: Box<dyn Action>,
-    /// Its key chords, in GPUI's notation: `secondary` is Cmd on macOS and
+    /// Key chords in GPUI notation. `secondary` means Cmd on macOS and
     /// Ctrl elsewhere.
     pub keys: Vec<&'static str>,
-    /// The key context its chords work in, `None` for the whole window.
+    /// The context in which the chords work. `None` applies to the whole
+    /// window.
     pub context: Option<&'static str>,
-    /// Whether the command palette offers it. Keys that only move around a
-    /// list stay out of it.
+    /// Whether to list the command in the palette. Keys used only to
+    /// navigate a list are omitted.
     pub in_palette: bool,
     bind: Bind,
 }
@@ -105,11 +106,12 @@ impl Command {
         self
     }
 
-    /// Its chords, ready for the keymap. A chord that holds Shift on a key
-    /// with a symbol on top is bound as the platforms send it too (see
-    /// [`delivered_form`]), between two bindings of the chord as it reads.
-    /// Menus and keycaps show one binding of an action. The kit takes the last
-    /// and macOS's menu bar takes the first, so both show Ctrl+Shift+\.
+    /// Builds key bindings for this command. For shifted symbols, the
+    /// binding for the keystroke the platform sends goes between two
+    /// copies of the written chord (see [`delivered_form`]). GPUI Kit
+    /// shows the last binding on keycaps and menus. The macOS menu bar
+    /// shows the first. Both display the written form, for example
+    /// `Ctrl+Shift+\`.
     pub fn key_bindings(&self) -> Vec<KeyBinding> {
         self.keys
             .iter()
@@ -124,7 +126,7 @@ impl Command {
             .collect()
     }
 
-    /// Its chords as keystrokes, for keycaps.
+    /// Returns the command's chords as keystrokes for keycaps.
     pub fn keystrokes(&self) -> Vec<Keystroke> {
         self.keys
             .iter()
@@ -162,10 +164,10 @@ const SHIFTED_SYMBOLS: [(&str, &str); 21] = [
     ("/", "?"),
 ];
 
-/// What the platforms send when `chord` holds Shift on one of the keys in
-/// [`SHIFTED_SYMBOLS`]. They report the symbol alone, without the Shift
-/// modifier, so Ctrl+Shift+\ arrives as `ctrl-|` and a binding written
-/// `ctrl-shift-\` never matches it. `None` for a chord of any other kind.
+/// Returns the keystroke platforms send for Shift plus a key in
+/// [`SHIFTED_SYMBOLS`]. Other chords return `None`. Platforms report the
+/// symbol without Shift. For example, `Ctrl+Shift+\` arrives as `ctrl-|`,
+/// so `ctrl-shift-\` alone won't match.
 pub fn delivered_form(chord: &str) -> Option<String> {
     let mut stroke = Keystroke::parse(chord).ok()?;
     if !stroke.modifiers.shift {
@@ -177,7 +179,8 @@ pub fn delivered_form(chord: &str) -> Option<String> {
     Some(stroke.unparse())
 }
 
-/// The app's commands on this platform, in the order the sheet lists them.
+/// Lists the app's commands on this platform in the order shown on the
+/// shortcuts sheet.
 pub fn commands() -> Vec<Command> {
     use Group::*;
     let mac = cfg!(target_os = "macos");
@@ -199,8 +202,8 @@ pub fn commands() -> Vec<Command> {
             .not_in_palette(),
         Command::new(General, "New window", NewWindow).keys(&["secondary-shift-n"]),
         Command::new(General, "Find…", Find).keys(&["secondary-f"]),
-        // Also where Ctrl+F belongs to the composer's Emacs or Vim keymap:
-        // F3 opens Find when it isn't open.
+        // F3 opens Find even when the composer's Emacs or Vim keymap uses
+        // Ctrl+F.
         Command::new(General, "Find next", FindNext).keys(if mac {
             &["cmd-g", "f3"]
         } else {
@@ -278,9 +281,9 @@ pub fn commands() -> Vec<Command> {
             .keys(&["escape"])
             .context(RENAME_CONTEXT)
             .not_in_palette(),
-        // Free in every keymap on Linux and Windows. On macOS the default
-        // keymap takes it to a line's start, which the empty composer
-        // turns into this.
+        // All Linux and Windows keymaps leave this shortcut free. On macOS
+        // the default keymap moves to the start of the line, so the
+        // composer handles it when empty.
         Command::new(Composer, "Edit the last message", EditLastMessage)
             .keys(&["alt-up"])
             .context(crate::composer::CONTEXT)
@@ -481,8 +484,8 @@ pub fn commands() -> Vec<Command> {
             .keys(&["escape"])
             .context(workers_panel::WORKER_CONTEXT)
             .not_in_palette(),
-        // A text field that uses these keys keeps them, for its indent or
-        // (in Vim's keymap) Ctrl+[ for Esc.
+        // Text fields keep these keys for indentation. The Vim keymap also
+        // uses Ctrl+[ for Esc.
         Command::new(Workers, "Back", workers_panel::GoBack)
             .keys(&["secondary-["])
             .context(WINDOW_CONTEXT)
@@ -565,15 +568,13 @@ pub fn commands() -> Vec<Command> {
     commands
 }
 
-/// The app's key bindings: every chord in the table.
+/// Returns key bindings for every chord in the command table.
 pub fn key_bindings() -> Vec<KeyBinding> {
     commands().iter().flat_map(Command::key_bindings).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{Group, SHIFTED_SYMBOLS, commands, delivered_form};
     use crate::menus::{MenuStateKey, menus};
     use gpui_kit::{Keystroke, MenuItem};
@@ -597,8 +598,8 @@ mod tests {
         for (chord, delivered) in cases {
             assert_eq!(delivered_form(chord), Some(delivered), "{chord}");
         }
-        // Letters keep Shift, named keys keep it, and a chord without Shift
-        // is sent as it reads.
+        // Letters and named keys keep Shift. Shortcuts without Shift
+        // arrive as written.
         for chord in [
             "secondary-shift-p",
             "shift-tab",
@@ -627,10 +628,9 @@ mod tests {
         }
     }
 
-    /// Every chord of the table that holds Shift on a key with a symbol on
-    /// top is bound as the platforms send it too. The chord as it reads comes
-    /// before and after, so it is the first and the last binding of its
-    /// command, the two the menus and the palette show.
+    /// Bind each shortcut that uses Shift on a symbol key both as written
+    /// and as the platform delivers it. The menu and palette display the
+    /// first and last bindings, so put the written form at both ends.
     #[test]
     fn a_shifted_symbol_chord_is_bound_as_delivered_and_as_it_reads() {
         let mut checked = 0;

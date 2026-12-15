@@ -1,6 +1,6 @@
-//! The agent's questions in the window: the answer panel above the message
-//! box, the chips that stand for it, Alt+Q, and the question cards in the
-//! transcript. A session that hasn't opened keeps what is sent in its queue.
+//! Tests the answer panel above the message box, the chips that represent
+//! it, Alt+Q, and the question cards in the transcript. The session queues
+//! input until it opens.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -24,7 +24,7 @@ struct Window {
     session: Entity<LiveSession>,
 }
 
-/// A window showing a session that hasn't opened.
+/// Opens a window on a session that hasn't finished opening.
 fn start(cx: &mut TestAppContext) -> Window {
     let backend = Arc::new(FakeBackend::sample("/arko", SystemTime::now()));
     cx.update(|cx| crate::init(Startup::for_tests(backend), cx));
@@ -42,8 +42,9 @@ fn start(cx: &mut TestAppContext) -> Window {
     }
 }
 
-/// Tabs or spaces (one choice, with a default), which tests (several), and
-/// which branch (no choices).
+/// Returns three questions. Tabs or spaces has a single choice with a
+/// default. The tests question allows multiple selections and the branch
+/// question has no choices.
 fn three() -> Vec<arko::questions::AgentQuestion> {
     vec![
         asked(serde_json::json!({
@@ -63,7 +64,7 @@ fn three() -> Vec<arko::questions::AgentQuestion> {
 }
 
 impl Window {
-    /// The engine's status lists `questions` as open.
+    /// Lists `questions` as open in the engine status.
     fn ask(&self, cx: &mut TestAppContext, questions: Vec<arko::questions::AgentQuestion>) {
         let reading = Reading {
             questions,
@@ -93,7 +94,7 @@ impl Window {
         .unwrap()
     }
 
-    /// What the panel's questions are heard as.
+    /// Returns the accessible labels of the panel's questions.
     fn question_labels(&self, cx: &mut TestAppContext) -> Vec<String> {
         let ids: Vec<String> = self.panel(cx).read_with(cx, |panel, _| {
             panel.questions().iter().map(|q| q.id.clone()).collect()
@@ -103,7 +104,7 @@ impl Window {
             .collect()
     }
 
-    /// The question whose field has the keyboard, by its id.
+    /// Returns the ID of the question with a focused field.
     fn focused_question(&self, cx: &mut TestAppContext) -> Option<String> {
         let panel = self.panel(cx);
         cx.update_window(self.window, |_, window, cx| {
@@ -125,7 +126,7 @@ impl Window {
         act(cx, self.window, |window, cx| window.press(key, cx));
     }
 
-    /// Gives the keyboard to the panel's field `index` and types `text`.
+    /// Focuses field `index` in the panel and types `text`.
     fn fill(&self, cx: &mut TestAppContext, index: usize, text: &str) {
         let panel = self.panel(cx);
         act(cx, self.window, |window, cx| {
@@ -146,7 +147,7 @@ impl Window {
         .expect("the answer panel shows")
     }
 
-    /// What the session sent (it keeps it until it opens).
+    /// Returns input queued until the session opens.
     fn sent(&self, cx: &mut TestAppContext) -> Vec<arko::Input> {
         cx.read(|cx| self.session.read(cx).queued().to_vec())
     }
@@ -171,15 +172,16 @@ impl Window {
     }
 }
 
-/// Questions that come while the message box is empty, with no key for a
-/// moment, open the panel by itself. It leaves the keyboard where it was.
+/// If the message box is empty and the user hasn't typed recently, incoming
+/// questions open the panel without moving focus.
 #[gpui_kit::test]
 fn questions_open_the_panel_while_the_user_isnt_typing(cx: &mut TestAppContext) {
     let app = start(cx);
     app.ask(cx, three());
     assert!(app.shows(cx, "answer-panel"));
     assert!(!app.shows(cx, "questions-chip"));
-    // Numbered in their batch, without the agent's ids.
+    // Studio numbers questions within the batch instead of displaying the
+    // agent's IDs.
     let labels: Vec<Option<String>> = ["q1", "q2", "q3"]
         .into_iter()
         .map(|id| app.label(cx, part("answer-question", id, 0)))
@@ -195,8 +197,8 @@ fn questions_open_the_panel_while_the_user_isnt_typing(cx: &mut TestAppContext) 
     assert!(!app.panel_focused(cx));
 }
 
-/// Questions that come while the user types wait in a chip, which doesn't
-/// take the keyboard, and opens the panel.
+/// Questions that arrive while the user types appear in a chip without
+/// taking focus. Clicking the chip opens the panel.
 #[gpui_kit::test]
 fn questions_that_come_while_typing_wait_in_a_chip(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -208,7 +210,7 @@ fn questions_that_come_while_typing_wait_in_a_chip(cx: &mut TestAppContext) {
         Some("Arko asks 3 questions")
     );
     assert!(app.composer_focused(cx));
-    // Typed a moment ago and emptied since: still typing.
+    // Recent typing still counts even after the user clears the box.
     act(cx, app.window, |window, cx| {
         for _ in 0.."Half a thought".len() {
             window.press("backspace", cx);
@@ -233,19 +235,20 @@ fn questions_that_come_while_typing_wait_in_a_chip(cx: &mut TestAppContext) {
     assert!(!app.shows(cx, "questions-chip"));
 }
 
-/// Choices (one, or several where the question allows), "You decide" and
-/// "Other" are sent as one answer, the choices in the question's order.
+/// The panel sends selections, "You decide", and "Other" in one answer. It
+/// preserves the order of the choices in each question, including those that
+/// allow multiple selections.
 #[gpui_kit::test]
 fn the_panel_sends_what_is_filled_in(cx: &mut TestAppContext) {
     let app = start(cx);
     app.ask(cx, three());
-    // q1: Tabs, then Spaces instead.
+    // In q1, Spaces replaces Tabs.
     app.click(cx, part("answer-choice", "q1", 0));
     app.click(cx, part("answer-choice", "q1", 1));
-    // q2: Screenshots and Unit, both kept.
+    // In q2, keep both Screenshots and Unit.
     app.click(cx, part("answer-choice", "q2", 2));
     app.click(cx, part("answer-choice", "q2", 0));
-    // q3: You decide, and q1 also says why.
+    // Choose “You decide” for q3 and add an explanation to q1.
     app.click(cx, part("answer-you-decide", "q3", 0));
     app.fill(cx, 0, "Two of them");
     app.click(cx, "answer-send");
@@ -268,9 +271,9 @@ fn the_panel_sends_what_is_filled_in(cx: &mut TestAppContext) {
     assert!(!app.shows(cx, "questions-chip"));
 }
 
-/// The words in Other go with a pick, and with "You decide". Picking a
-/// choice leaves the words as they are, typing more leaves the pick, and
-/// "You decide" lets go of the pick but not the words.
+/// Text in Other accompanies either a selection or "You decide". Selecting a
+/// choice preserves the text and typing preserves the selection. "You
+/// decide" clears the selection but keeps the text.
 #[gpui_kit::test]
 fn the_words_in_other_go_with_a_pick_or_you_decide(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -279,7 +282,8 @@ fn the_words_in_other_go_with_a_pick_or_you_decide(cx: &mut TestAppContext) {
         let panel = app.panel(cx);
         cx.read(|cx| panel.read(cx).answers(cx).answers[index].answer.clone())
     };
-    // q1 takes one choice: the words first, then Tabs, then more words.
+    // For q1, type some text, select Tabs, and type more. Only one choice is
+    // allowed.
     app.fill(cx, 0, "Two wide");
     app.click(cx, part("answer-choice", "q1", 0));
     app.fill(cx, 0, " in the tests");
@@ -291,13 +295,13 @@ fn the_words_in_other_go_with_a_pick_or_you_decide(cx: &mut TestAppContext) {
             you_decide: false,
         }
     );
-    // Spaces instead keeps the words too.
+    // Switching to Spaces also preserves the text.
     app.click(cx, part("answer-choice", "q1", 1));
     assert_eq!(
         answer(&app, cx, 0).text.as_deref(),
         Some("Two wide in the tests")
     );
-    // "You decide" with words, before and after them.
+    // “You decide” keeps the text for both questions.
     app.click(cx, part("answer-you-decide", "q1", 0));
     app.fill(cx, 2, "Not main");
     app.click(cx, part("answer-you-decide", "q3", 0));
@@ -319,8 +323,8 @@ fn the_words_in_other_go_with_a_pick_or_you_decide(cx: &mut TestAppContext) {
     );
 }
 
-/// Send sends what is filled in, and names the questions left unanswered,
-/// which stay open in the quiet chip. "You decide" lets go of the choices.
+/// Send submits the completed answers and identifies unanswered questions.
+/// They stay open in the quiet chip. "You decide" clears the selection.
 #[gpui_kit::test]
 fn a_partial_send_leaves_the_rest_open(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -349,14 +353,13 @@ fn a_partial_send_leaves_the_rest_open(cx: &mut TestAppContext) {
         app.label(cx, "questions-open").as_deref(),
         Some("2 open questions")
     );
-    // The panel shows the rest.
     app.click(cx, "questions-open");
     assert!(!app.shows(cx, part("answer-question", "q1", 0)));
     assert!(app.shows(cx, part("answer-question", "q2", 0)));
 }
 
 /// "Answer in chat" closes the panel and attaches the questions to the
-/// message box, and the next message answers them.
+/// message box so the next message answers them.
 #[gpui_kit::test]
 fn answer_in_chat_attaches_the_questions_to_the_next_message(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -379,10 +382,11 @@ fn answer_in_chat_attaches_the_questions_to_the_next_message(cx: &mut TestAppCon
     assert!(!app.shows(cx, "questions-replying"));
 }
 
-/// A reply that Arko refused (it came as the old model began its report
-/// for a switch) comes back replying to the same questions, open again, so
-/// the next message answers them. When something else was typed since, the
-/// reply stays away, and its questions are open again all the same.
+/// Arko refuses a reply sent just as the old model begins its report for a
+/// switch. The questions reopen and the reply returns with those questions
+/// attached so the next message answers them. If the user has typed more
+/// text, Studio appends the reply without reattaching the questions. They
+/// still reopen.
 #[gpui_kit::test]
 fn a_reply_arko_refused_comes_back_replying_to_its_questions(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -421,7 +425,7 @@ fn a_reply_arko_refused_comes_back_replying_to_its_questions(cx: &mut TestAppCon
         let view = app.workspace.read(cx).session_view().clone();
         view.read(cx).composer().read(cx).text(cx)
     });
-    // Its words come after what was typed since, no longer replying.
+    // The original reply follows the new text without its attachments.
     assert_eq!(composer, "Wait.\n\nSpaces, all of them, main.");
     assert!(!app.shows(cx, "questions-replying"));
     assert_eq!(
@@ -430,10 +434,10 @@ fn a_reply_arko_refused_comes_back_replying_to_its_questions(cx: &mut TestAppCon
     );
 }
 
-/// A question that comes while others are attached to the message box
-/// waits in the chip, with the box empty and nobody typing too. The panel
-/// stays closed, so "Answer in chat" there can't attach it as well, and the
-/// next message answers only the questions attached before it came.
+/// When questions are attached to the message box, a new question waits in
+/// the chip even if the box is empty and the user isn't typing. The panel
+/// stays closed, so "Answer in chat" can't attach the new question. The next
+/// message answers only the earlier questions.
 #[gpui_kit::test]
 fn a_new_question_waits_while_others_are_attached(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -468,14 +472,12 @@ fn a_new_question_waits_while_others_are_attached(cx: &mut TestAppContext) {
     );
 }
 
-/// Esc in the panel does what "Answer in chat" does, and the keyboard goes
-/// to the message box.
+/// Esc in the panel acts like "Answer in chat" and focuses the message box.
 #[gpui_kit::test]
 fn escape_in_the_panel_attaches_the_questions(cx: &mut TestAppContext) {
     let app = start(cx);
     app.type_text(cx, "Half a thought");
     app.ask(cx, three());
-    // From the transcript.
     act(cx, app.window, |window, cx| {
         window.dispatch_action(Box::new(crate::transcript::FocusTranscript), cx)
     });
@@ -485,7 +487,7 @@ fn escape_in_the_panel_attaches_the_questions(cx: &mut TestAppContext) {
     assert!(!app.shows(cx, "answer-panel"));
     assert!(app.shows(cx, "questions-replying"));
     assert!(app.composer_focused(cx));
-    // A command doesn't answer them.
+    // A command leaves the attached questions unanswered.
     act(cx, app.window, |window, cx| {
         for _ in 0.."Half a thought".len() {
             window.press("backspace", cx);
@@ -500,8 +502,8 @@ fn escape_in_the_panel_attaches_the_questions(cx: &mut TestAppContext) {
     assert!(app.shows(cx, "questions-replying"));
 }
 
-/// × takes the questions off the message box: the next message doesn't
-/// answer them, and they wait in the quiet chip.
+/// × detaches the questions from the message box. They wait in the quiet
+/// chip instead of receiving the next message as an answer.
 #[gpui_kit::test]
 fn the_cross_detaches_the_questions(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -541,8 +543,8 @@ fn not_now_dismisses_the_open_questions(cx: &mut TestAppContext) {
     assert!(!app.shows(cx, "questions-chip"));
 }
 
-/// Alt+Q opens the panel from anywhere and gives it the keyboard. With no
-/// questions open, it says so.
+/// Alt+Q opens and focuses the panel from anywhere. If there are no open
+/// questions, Studio says so.
 #[gpui_kit::test]
 fn alt_q_opens_and_focuses_the_panel(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -556,21 +558,20 @@ fn alt_q_opens_and_focuses_the_panel(cx: &mut TestAppContext) {
     assert_eq!(notified, 1);
     app.ask(cx, three());
     app.click(cx, "answer-close");
-    // From the transcript.
     act(cx, app.window, |window, cx| {
         window.dispatch_action(Box::new(crate::transcript::FocusTranscript), cx)
     });
     app.press(cx, "alt-q");
     assert!(app.shows(cx, "answer-panel"));
     assert!(app.panel_focused(cx));
-    // Again: it keeps the keyboard where it is in the panel.
+    // Pressing the shortcut again keeps focus in place within the panel.
     app.press(cx, "alt-q");
     assert!(app.panel_focused(cx));
 }
 
-/// A click beside a field takes the keyboard out of it: on the panel's
-/// empty space, on a question's words, or on a choice. The keyboard stays
-/// in the panel, whose keys still work, so Esc answers in chat.
+/// Clicking empty space, a question, or a choice moves focus out of the
+/// field but keeps it inside the panel. Panel shortcuts still work, so Esc
+/// answers in chat.
 #[gpui_kit::test]
 fn a_click_beside_a_field_takes_the_keyboard_out_of_it(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -582,7 +583,7 @@ fn a_click_beside_a_field_takes_the_keyboard_out_of_it(cx: &mut TestAppContext) 
     assert_eq!(app.focused_question(cx).as_deref(), Some("q1"));
     app.click(cx, "answer-panel-title");
     assert!(left(&app, cx));
-    // The words of the first question, at their start.
+    // Click near the start of the first question.
     app.fill(cx, 0, "");
     act(cx, app.window, |window, cx| {
         window.click_at(
@@ -598,7 +599,7 @@ fn a_click_beside_a_field_takes_the_keyboard_out_of_it(cx: &mut TestAppContext) 
     app.fill(cx, 2, "");
     app.click(cx, part("answer-you-decide", "q2", 0));
     assert!(left(&app, cx));
-    // What was typed and chosen stays.
+    // Moving focus preserves the text and the selection.
     let panel = app.panel(cx);
     let answers = cx.read(|cx| panel.read(cx).answers(cx));
     assert_eq!(answers.answers[0].answer.text.as_deref(), Some("Both"));
@@ -610,7 +611,7 @@ fn a_click_beside_a_field_takes_the_keyboard_out_of_it(cx: &mut TestAppContext) 
     assert!(app.composer_focused(cx));
 }
 
-/// A choice pressed with a key keeps the keyboard on it.
+/// Selecting a choice with the keyboard keeps focus on it.
 #[gpui_kit::test]
 fn a_choice_pressed_with_a_key_keeps_the_keyboard(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -631,8 +632,8 @@ fn a_choice_pressed_with_a_key_keeps_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(focused, Some(true));
 }
 
-/// The panel follows the questions: one answered elsewhere leaves it, and
-/// it closes when none is open.
+/// Questions answered elsewhere disappear from the panel. The panel closes
+/// when none remain.
 #[gpui_kit::test]
 fn the_panel_follows_the_open_questions(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -642,7 +643,7 @@ fn the_panel_follows_the_open_questions(cx: &mut TestAppContext) {
     app.ask(cx, Vec::new());
     assert!(!app.shows(cx, "answer-panel"));
     assert!(!app.shows(cx, "questions-chip"));
-    // Questions that come again later open it again.
+    // Later questions reopen the panel.
     cx.executor().advance_clock(Duration::from_secs(3));
     app.ask(
         cx,
@@ -653,9 +654,9 @@ fn the_panel_follows_the_open_questions(cx: &mut TestAppContext) {
     assert!(app.shows(cx, "answer-panel"));
 }
 
-/// The panel numbers each ask's questions from 1, as arko does, whatever
-/// the agent's ids: a question with id q7 in a later conversation is 1.
-/// A question asked alone has no number.
+/// Like Arko, the panel numbers each batch of questions from 1 regardless
+/// of the agent's IDs. For example, `q7` can appear as 1 in a later
+/// conversation. A single question has no number.
 #[gpui_kit::test]
 fn the_panel_numbers_questions_in_their_ask_without_ids(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -679,8 +680,8 @@ fn the_panel_numbers_questions_in_their_ask_without_ids(cx: &mut TestAppContext)
     );
 }
 
-/// "Not now" dismisses the questions its chip shows, and only those: the
-/// ones attached to the message box stay.
+/// "Not now" dismisses only the questions in its chip. Questions attached to
+/// the message box stay attached.
 #[gpui_kit::test]
 fn not_now_dismisses_only_the_questions_it_shows(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -704,8 +705,8 @@ fn not_now_dismisses_only_the_questions_it_shows(cx: &mut TestAppContext) {
     assert!(app.shows(cx, "questions-replying"));
 }
 
-/// What is filled in for a session's questions waits while the window
-/// shows another session, and is sent when the user comes back to it.
+/// The panel keeps unfinished answers while the window shows another
+/// session. The user can send them on returning.
 #[gpui_kit::test]
 fn the_panel_keeps_what_is_filled_in_for_each_session(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -751,8 +752,8 @@ fn the_panel_keeps_what_is_filled_in_for_each_session(cx: &mut TestAppContext) {
     );
 }
 
-/// A card's line in the transcript opens the answer panel on that card's
-/// questions, with the keyboard in its first.
+/// Clicking the card's line in the transcript opens the answer panel for
+/// that card and focuses the first question.
 #[gpui_kit::test]
 fn a_cards_line_opens_the_panel_on_that_card(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -775,19 +776,19 @@ fn a_cards_line_opens_the_panel_on_that_card(cx: &mut TestAppContext) {
     assert_eq!(app.focused_question(cx).as_deref(), Some("q1"));
 }
 
-/// When the question being typed in is answered elsewhere, the panel
-/// closes and says so, and the typing doesn't move to another question.
-/// Another question leaving changes nothing for it.
+/// If someone answers the question being edited elsewhere, the panel closes
+/// with an explanation. Typing doesn't move to a different question.
+/// Removing another question leaves focus alone.
 #[gpui_kit::test]
 fn the_question_typed_in_leaving_closes_the_panel(cx: &mut TestAppContext) {
     let app = start(cx);
     app.ask(cx, three());
     app.fill(cx, 2, "ma");
-    // q1 answered on the web page.
+    // Simulate answering q1 on the web page.
     app.ask(cx, three().into_iter().skip(1).collect());
     assert!(app.shows(cx, "answer-panel"));
     assert_eq!(app.focused_question(cx).as_deref(), Some("q3"));
-    // Then q3, the one typed in.
+    // Now answer q3 elsewhere while the user is typing.
     app.ask(cx, three().into_iter().skip(1).take(1).collect());
     assert!(!app.shows(cx, "answer-panel"));
     let notified = cx
@@ -801,9 +802,8 @@ fn the_question_typed_in_leaving_closes_the_panel(cx: &mut TestAppContext) {
     assert!(app.sent(cx).is_empty());
 }
 
-/// The same goes for a chip the keyboard is on. Its question answered
-/// elsewhere closes the panel, which says so, and the keyboard goes back
-/// to the message box.
+/// If the question with a focused chip is answered elsewhere, the panel
+/// closes with an explanation and focus returns to the message box.
 #[gpui_kit::test]
 fn the_question_of_a_focused_chip_leaving_closes_the_panel(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -812,7 +812,7 @@ fn the_question_of_a_focused_chip_leaving_closes_the_panel(cx: &mut TestAppConte
     // "You decide" comes before the field.
     act(cx, app.window, |window, cx| window.focus_prev(cx));
     assert_eq!(app.focused_question(cx).as_deref(), Some("q1"));
-    // q1 answered on the web page.
+    // Simulate answering q1 on the web page.
     app.ask(cx, three().into_iter().skip(1).collect());
     assert!(!app.shows(cx, "answer-panel"));
     assert_eq!(app.notifications(cx), 1);
@@ -820,8 +820,7 @@ fn the_question_of_a_focused_chip_leaving_closes_the_panel(cx: &mut TestAppConte
     assert!(app.sent(cx).is_empty());
 }
 
-/// "Choose any" follows a question that takes several of its choices, and
-/// only such a question.
+/// Only questions that allow multiple selections show "Choose any".
 #[gpui_kit::test]
 fn choose_any_follows_a_question_that_takes_several(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -855,7 +854,7 @@ impl Window {
 }
 
 impl Window {
-    /// Arko refuses what the session was sent as too long.
+    /// Simulates Arko refusing the input because it's too long.
     fn refuse_too_long(&self, cx: &mut TestAppContext) {
         self.session.update(cx, |session, _| {
             session.answer_sends(|_| {
@@ -866,8 +865,9 @@ impl Window {
     }
 }
 
-/// Answers Arko refuses as too long to reach the agent in one note come
-/// back to the panel, which opens again, and the window says why.
+/// If the answers are too long to reach the agent in one note, Arko refuses
+/// them. The panel reopens with the answers restored and the window explains
+/// why.
 #[gpui_kit::test]
 fn answers_arko_refuses_as_too_long_come_back_to_the_panel(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -887,9 +887,8 @@ fn answers_arko_refuses_as_too_long_come_back_to_the_panel(cx: &mut TestAppConte
     assert_eq!(kept.answers[0].answer.text.as_deref(), Some(long.trim()));
 }
 
-/// A message Arko refuses as too long to send as the answer to the
-/// questions attached comes back to the message box with the questions
-/// attached.
+/// If Arko refuses a reply because it's too long, the message returns to the
+/// box with the same questions attached.
 #[gpui_kit::test]
 fn a_reply_arko_refuses_as_too_long_comes_back_to_the_message_box(cx: &mut TestAppContext) {
     let app = start(cx);
@@ -910,9 +909,9 @@ fn a_reply_arko_refuses_as_too_long_comes_back_to_the_message_box(cx: &mut TestA
     assert_eq!(text.trim(), long.trim());
 }
 
-/// When Arko stops before it says what became of answers, they may have
-/// gone. The feed says which: a question it still has open shows again,
-/// with its answer filled in, and one it has answered stays settled.
+/// Arko can stop before confirming delivery. The feed determines which
+/// questions stay settled. Questions still open in the feed reappear with
+/// their answers filled in. Answered questions stay settled.
 #[gpui_kit::test]
 fn answers_whose_outcome_isnt_known_follow_the_feed(cx: &mut TestAppContext) {
     use arko::questions::QuestionState;
@@ -937,7 +936,8 @@ fn answers_whose_outcome_isnt_known_follow_the_feed(cx: &mut TestAppContext) {
                 .collect()
         })
     };
-    // No word of them, and the feed still has both open.
+    // The engine sends no verdict and the feed still lists both questions as
+    // open.
     app.fill(cx, 0, "Spaces");
     app.click(cx, "answer-send");
     assert!(!app.shows(cx, "answer-panel"));
@@ -949,7 +949,7 @@ fn answers_whose_outcome_isnt_known_follow_the_feed(cx: &mut TestAppContext) {
     let kept = app.panel(cx).read_with(cx, |panel, cx| panel.answers(cx));
     assert_eq!(kept.answers[0].answer.text.as_deref(), Some("Spaces"));
     assert_eq!(app.notifications(cx), 1);
-    // No word of them, and the feed has the answer.
+    // This time the feed has the answer even though the verdict is missing.
     app.click(cx, "answer-send");
     feed.set_question_state(
         "q1",

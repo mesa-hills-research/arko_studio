@@ -1,7 +1,6 @@
-//! What the app's preferences give the sessions it starts: the models and
-//! settings of new sessions (Settings › Models & accounts and Sessions),
-//! and what every session gets as it opens (the MCP config files, sharing
-//! the web page).
+//! Session defaults from the app's preferences. New sessions use the models
+//! and settings from Models & accounts and Sessions in Settings. MCP config
+//! files and web page sharing apply whenever a session opens.
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -12,62 +11,64 @@ use crate::prefs::{self, Prefs};
 
 use super::Mode;
 
-/// The preferences a session's options come from, as the app holds them
-/// now. The backend keeps a copy ([`super::Backend::set_defaults`]), since
-/// sessions start on threads that can't read the app's state.
+/// The app's current preferences for starting sessions. Sessions start on
+/// threads that can't access app state, so the backend keeps a copy (see
+/// [`super::Backend::set_defaults`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionDefaults {
     pub mode: Mode,
-    /// The main agent's model, as `/model` takes it. `None`: arko's choice.
+    /// The main agent's model in `/model` format. `None` lets Arko choose.
     pub model: Option<String>,
     pub effort: Option<arko::Effort>,
     pub worker_model: Option<String>,
     pub worker_effort: Option<arko::Effort>,
-    /// `None`: as `ARKO_CACHE_1H` says.
+    /// The long prompt cache setting. `None` uses `ARKO_CACHE_1H`.
     pub cache_1h: Option<bool>,
     pub handover_at: Option<usize>,
     pub workers_handover_at: Option<usize>,
-    /// In seconds, 0 for never. `None`: arko's own.
+    /// Seconds before a running command moves to the background. Zero
+    /// disables the move and `None` uses Arko's default.
     pub background_after: Option<u64>,
-    /// How long monitors' warnings wake the agent. `None`: arko's own.
+    /// How long monitor warnings can wake the agent. `None` uses Arko's
+    /// default.
     pub monitor_wakes: Option<arko::monitors::Wakes>,
     /// Who chooses the workers' models.
     pub worker_models: arko::ModelChoice,
-    /// Whether workers may run on models billed per token. `None`: as
-    /// `ARKO_WORKER_BILLING` says.
+    /// Whether workers can use models billed per token. `None` uses
+    /// `ARKO_WORKER_BILLING`.
     pub worker_billing: Option<arko::WorkerBilling>,
-    /// Whether the daily API budget is on, at Arko's default amount.
-    /// `None`: as `ARKO_API_BUDGET` says.
+    /// Whether to enable the daily API budget at Arko's default amount.
+    /// `None` uses `ARKO_API_BUDGET`.
     pub api_budget: Option<bool>,
-    /// Which tools the agents are offered. `None`: as `ARKO_TOOLS` says.
+    /// Tools available to agents. `None` uses `ARKO_TOOLS`.
     pub tools: Option<Tools>,
-    /// How many levels of workers, when it is a depth a session can have.
+    /// The number of worker levels allowed. Invalid depths become `None`.
     pub worker_depth: Option<u32>,
-    /// Whether a worker fails after Arko's number of failed model requests
-    /// in a row.
+    /// Whether to fail a worker when it reaches Arko's limit on consecutive
+    /// failed model requests.
     pub worker_retry_cap: bool,
-    /// Whether the agent that started a worker gets a copy of the user's
-    /// messages to it.
+    /// Whether the agent that started a worker gets a copy of each message
+    /// the user sends to that worker.
     pub message_copies: bool,
     pub outside_access: bool,
     pub text_replies: bool,
     pub cc_compact: bool,
     pub project_instructions: arko::ProjectFiles,
     pub worker_project_instructions: bool,
-    /// A new chat's instructions, `None` when there are none.
+    /// Instructions for a new chat or `None` if there are none.
     pub chat_instructions: Option<String>,
-    /// `None`: as `ARKO_SHELL` says.
+    /// The Windows shell. `None` uses `ARKO_SHELL`.
     pub shell: Option<arko::WindowsShell>,
-    /// MCP config files every session reads (arko's `--mcp-config`).
+    /// MCP config files for every session (Arko's `--mcp-config`).
     pub mcp_config: Vec<PathBuf>,
-    /// Whether every session gets Arko's built-in skills. `None`: as
-    /// `ARKO_BUILTIN_SKILLS` says.
+    /// Whether to enable Arko's built-in skills in every session. `None`
+    /// uses `ARKO_BUILTIN_SKILLS`.
     pub builtin_skills: Option<bool>,
-    /// The built-in skills every session leaves out, by name, when Arko
-    /// knows them. `None`: as `ARKO_BUILTIN_SKILLS_OFF` says.
+    /// Names of built-in skills to omit from every session. Studio skips
+    /// names Arko doesn't recognize. `None` uses `ARKO_BUILTIN_SKILLS_OFF`.
     pub builtin_skills_off: Option<Vec<String>>,
-    /// Where every session serves its web page as it opens. `None` when it
-    /// doesn't.
+    /// The address and port for sharing the web page when a session opens.
+    /// `None` disables automatic sharing.
     pub web_page: Option<arko::remote::Bind>,
 }
 
@@ -105,9 +106,9 @@ impl SessionDefaults {
             worker_models: new.worker_models,
             worker_billing: new.worker_billing,
             api_budget: new.api_budget,
-            // A build without code mode has no Tools setting, and leaves
-            // the choice to Arko, so a choice saved by a build with it
-            // can't take a session's file tools away.
+            // Builds without code mode have no Tools setting. Leave the
+            // choice to Arko so preferences saved by a build with code mode
+            // can't remove file tools from a session.
             tools: new.tools.filter(|_| cfg!(feature = "code-mode")),
             worker_depth: arko::workers::check_depth(new.worker_depth).ok(),
             worker_retry_cap: new.worker_retry_cap,
@@ -128,8 +129,8 @@ impl SessionDefaults {
             }),
             mcp_config: prefs.advanced.mcp_config.clone(),
             builtin_skills: prefs.extensions.builtin_skills,
-            // A name Arko doesn't know is a warning in every session, and
-            // the page has no switch to clear it.
+            // Unknown names trigger warnings in every session and have no
+            // switch on this page to clear them.
             builtin_skills_off: prefs.extensions.builtin_skills_off.as_ref().map(|names| {
                 names
                     .iter()
@@ -145,15 +146,17 @@ impl SessionDefaults {
         }
     }
 
-    /// Fills in `options` for a session starting: one resumed (`new` is
-    /// `None`) gets only what every session gets, since it keeps the
-    /// models and settings it was started with. A new one gets what the
-    /// user didn't choose in its composer. The engine resolves any model
-    /// left unchosen, then decides which settings that model supports.
+    /// Applies the preferences to `options` when a session starts. A
+    /// resumed session (`new` is `None`) keeps its original models and
+    /// settings, so only preferences common to all sessions apply.
+    ///
+    /// For a new session, the preferences fill in choices the user left
+    /// open in the composer. The engine resolves any remaining model choice
+    /// before checking which settings the model supports.
     pub fn apply(&self, options: &mut arko::Options, new: Option<Mode>) {
         options.mcp_config.extend(self.mcp_config.iter().cloned());
-        // A resumed session takes the choice for the conversations that
-        // start after, so it applies to every session as it opens.
+        // Apply the built-in skill settings whenever a session opens. In
+        // resumed sessions they affect subsequent conversations.
         options.builtin_skills = self.builtin_skills;
         options.builtin_skills_off = self.builtin_skills_off.clone();
         if options.remote.is_none() {
@@ -172,8 +175,8 @@ impl SessionDefaults {
         if options.worker_effort.is_none() {
             options.worker_effort = self.worker_effort;
         }
-        // The engine checks capability after resolving its default model,
-        // including the first session with no saved or chosen model.
+        // The engine checks cache support after choosing the default model,
+        // even on the first run with no saved or selected model.
         options.cache_1h = self.cache_1h;
         options.handover_at = self.handover_at;
         options.workers_handover_at = self.workers_handover_at;
@@ -189,7 +192,7 @@ impl SessionDefaults {
             .worker_retry_cap
             .then_some(arko::workers::DEFAULT_RETRY_CAP);
         options.message_copies = Some(self.message_copies);
-        // A chat keeps them for when it switches to Agent.
+        // Keep the tool selection in case the chat switches to Agent.
         options.tools = self.tools;
         if cfg!(windows) {
             options.shell = self.shell;
@@ -207,62 +210,62 @@ impl SessionDefaults {
     }
 }
 
-/// The variable that says whether new sessions' workers may run on models
-/// billed per token (`plans`, `ask` or `api`).
+/// The environment variable that controls whether workers in new sessions
+/// can use models billed per token (`plans`, `ask`, or `api`).
 pub const WORKER_BILLING_VARIABLE: &str = "ARKO_WORKER_BILLING";
 
-/// The variable that sets new sessions' daily API budget (dollars, or
-/// `off`).
+/// The environment variable for the daily API budget in new sessions (a
+/// dollar amount or `off`).
 pub const API_BUDGET_VARIABLE: &str = "ARKO_API_BUDGET";
 
-/// The variable that sets which tools new sessions' agents are offered
-/// (`classic`, `both` or `code`).
+/// The environment variable that selects the tools available to agents in
+/// new sessions (`classic`, `both`, or `code`).
 pub const TOOLS_VARIABLE: &str = "ARKO_TOOLS";
 
 /// Where a variable is set for every session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetIn {
-    /// The app's environment, which comes before any `.env` file.
+    /// The app's environment. It takes precedence over all `.env` files.
     Environment,
-    /// The `.env` in Arko's folder or beside the program. A project's own
-    /// `.env` comes before it in that project's sessions.
+    /// The `.env` file in Arko's folder or beside the program. For sessions
+    /// in a project, the project's `.env` takes precedence over this file.
     File,
 }
 
-/// What [`WORKER_BILLING_VARIABLE`], [`API_BUDGET_VARIABLE`] and
-/// [`TOOLS_VARIABLE`] give a new session whose preferences leave them to
-/// Arko, as Arko reads them for every session, from the environment, else
-/// Arko's `.env` files. A new session also reads its project's `.env`,
-/// between the two.
+/// The defaults for worker billing, API budgets, and tools in new sessions.
+/// Arko uses these values when the user leaves the preferences unset. The
+/// lookup checks the environment for [`WORKER_BILLING_VARIABLE`],
+/// [`API_BUDGET_VARIABLE`], and [`TOOLS_VARIABLE`] before reading Arko's
+/// `.env` files. A new session also checks the project's `.env` file after
+/// the environment but before Arko's files.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct VariablesFromEnv {
-    /// `None` where it isn't set, or isn't one of Arko's words.
+    /// The worker billing policy or `None` if unset or invalid.
     pub worker_billing: Option<arko::WorkerBilling>,
-    /// The budget in dollars, `Some(None)` for off. `None` where it isn't
-    /// set, or isn't a budget Arko takes.
+    /// The daily budget in dollars. `Some(None)` disables the budget.
+    /// `None` means the variable is unset or invalid.
     pub api_budget: Option<Option<f64>>,
-    /// What [`WORKER_BILLING_VARIABLE`] holds when Arko doesn't take it.
-    /// Arko then refuses to start a session that leaves worker billing to
-    /// it.
+    /// The invalid value of [`WORKER_BILLING_VARIABLE`], if any. Arko
+    /// refuses to start sessions that rely on it for worker billing.
     pub bad_worker_billing: Option<String>,
-    /// What [`API_BUDGET_VARIABLE`] holds when Arko doesn't take it, which
-    /// stops sessions in the same way.
+    /// The invalid value of [`API_BUDGET_VARIABLE`], if any. Arko refuses
+    /// to start sessions that rely on it for the budget.
     pub bad_api_budget: Option<String>,
     /// Where [`WORKER_BILLING_VARIABLE`] is set, if it is.
     pub billing_set_in: Option<SetIn>,
     /// Where [`API_BUDGET_VARIABLE`] is set, if it is.
     pub budget_set_in: Option<SetIn>,
-    /// `None` where it isn't set, or isn't one of Arko's words.
+    /// The tool selection or `None` if unset or invalid.
     pub tools: Option<Tools>,
-    /// What [`TOOLS_VARIABLE`] holds when Arko doesn't take it, which stops
-    /// sessions in the same way.
+    /// The invalid value of [`TOOLS_VARIABLE`], if any. Arko refuses to
+    /// start sessions that rely on it for tool selection.
     pub bad_tools: Option<String>,
     /// Where [`TOOLS_VARIABLE`] is set, if it is.
     pub tools_set_in: Option<SetIn>,
 }
 
 impl VariablesFromEnv {
-    /// As Arko finds them now, with Arko's folder `root`.
+    /// Reads the current variables using `root` as Arko's folder.
     pub fn read(root: &Path) -> Self {
         let env = arko::Env::for_folder_in(None, true, Some(root));
         let billing = env.var(WORKER_BILLING_VARIABLE);
@@ -273,7 +276,6 @@ impl VariablesFromEnv {
             .and_then(|value| arko::workers::parse_budget(value).ok());
         let tools_value = env.var(TOOLS_VARIABLE);
         let tools = tools_value.as_deref().and_then(Tools::parse);
-        // Arko reads the environment before the files.
         let set_in = |name: &str, value: &Option<String>| {
             value.as_ref().map(|_| {
                 let set = std::env::var(name).is_ok_and(|value| !value.trim().is_empty());
@@ -293,21 +295,21 @@ impl VariablesFromEnv {
         }
     }
 
-    /// New sessions' tools with the preference `chosen`, as Arko resolves
-    /// them: the preference, else the variable, else Arko's default.
+    /// Returns the tools for new sessions. Arko uses `chosen` if set, then
+    /// `ARKO_TOOLS`, then its default.
     pub fn tools(&self, chosen: Option<Tools>) -> Tools {
         chosen.or(self.tools).unwrap_or(Tools::NEW_SESSION)
     }
 
-    /// New sessions' worker billing with the preference `chosen`, as Arko
-    /// resolves it: the preference, else the variable, else Arko's default.
+    /// Returns the worker billing policy for new sessions. Arko uses
+    /// `chosen` if set, then `ARKO_WORKER_BILLING`, then its default.
     pub fn worker_billing(&self, chosen: Option<arko::WorkerBilling>) -> arko::WorkerBilling {
         chosen.or(self.worker_billing).unwrap_or_default()
     }
 
-    /// New sessions' daily API budget in dollars with the preference
-    /// `chosen` (on, at Arko's default amount, or off), as Arko resolves it:
-    /// the preference, else the variable, else none.
+    /// Returns the daily API budget in dollars for new sessions. `chosen`
+    /// enables the default amount or disables the budget. If unset, Arko
+    /// uses `ARKO_API_BUDGET` or leaves the budget off.
     pub fn api_budget(&self, chosen: Option<bool>) -> Option<f64> {
         match chosen {
             Some(on) => on.then_some(arko::workers::DEFAULT_BUDGET),
@@ -316,8 +318,8 @@ impl VariablesFromEnv {
     }
 }
 
-/// Where the web page is served, from the preferences: `None` when the
-/// address isn't an IP address.
+/// Returns the configured address and port for the web page, or `None` if
+/// the address isn't an IP address.
 pub fn web_page_bind(page: &prefs::WebPagePrefs) -> Option<arko::remote::Bind> {
     let address = page.address();
     let address = address.trim_start_matches('[').trim_end_matches(']');
@@ -356,7 +358,7 @@ mod tests {
         assert_eq!(options.handover_at, None);
         assert_eq!(options.background_after, None);
         assert_eq!(options.monitor_wakes, None);
-        // Arko's own choices for the workers, passed on as set.
+        // Studio passes Arko's worker defaults explicitly.
         assert_eq!(options.worker_models, Some(arko::ModelChoice::Agent));
         assert_eq!(options.worker_depth, Some(arko::workers::DEFAULT_DEPTH));
         assert!(!options.allow_outside_workspace);
@@ -369,9 +371,9 @@ mod tests {
         assert_eq!(options.builtin_skills_off, None);
     }
 
-    /// The built-in skill choice goes to a new and to a resumed session, a
-    /// chat too. A name Arko doesn't know is dropped, since Arko would warn
-    /// of it in every session.
+    /// The built-in skill preferences apply to new and resumed sessions,
+    /// including chats. Studio filters out unknown names to avoid a warning
+    /// from Arko in every session.
     #[test]
     fn the_built_in_skill_choice_reaches_new_and_resumed_sessions() {
         let mut prefs = Prefs::default();
@@ -391,8 +393,8 @@ mod tests {
                 "{mode:?}"
             );
         }
-        // Switched back on, it is passed on too, so a resumed session that
-        // saved them off gets them again.
+        // Re-enabling built-in skills restores them even in a resumed
+        // session that had them disabled.
         prefs.extensions.builtin_skills = Some(true);
         prefs.extensions.builtin_skills_off = Some(Vec::new());
         let mut options = new_options();
@@ -444,8 +446,8 @@ mod tests {
         assert_eq!(options.mcp_config, [PathBuf::from("/home/ada/mcp.json")]);
     }
 
-    /// A new session has no worker retry cap unless the preference turns it
-    /// on, at Arko's default, and a resumed session keeps its own.
+    /// New sessions have no worker retry cap unless the preference enables
+    /// Arko's default cap. Resumed sessions keep their own setting.
     #[test]
     fn the_worker_retry_cap_is_off_in_a_new_session_unless_chosen() {
         let mut prefs = Prefs::default();
@@ -465,8 +467,8 @@ mod tests {
         assert_eq!(options.worker_retry_cap, None);
     }
 
-    /// A new session starts with message copies off unless the preference
-    /// turns them on, and a resumed session keeps its own.
+    /// New sessions start with message copies off unless the preference
+    /// enables them. Resumed sessions keep their own setting.
     #[test]
     fn message_copies_are_off_in_a_new_session_unless_chosen() {
         let mut prefs = Prefs::default();
@@ -483,10 +485,10 @@ mod tests {
         assert_eq!(options.message_copies, None);
     }
 
-    /// Worker billing and the daily API budget are left to Arko (its
-    /// environment, else ask first and no budget) until the preferences
-    /// choose them. On, the budget is Arko's default amount. A resumed
-    /// session keeps its own.
+    /// Unless preferences override them, worker billing and the daily API
+    /// budget come from Arko's environment. By default Arko asks first and
+    /// sets no budget. Enabling the budget in Settings uses Arko's default
+    /// amount. Resumed sessions keep their own settings.
     #[test]
     fn worker_billing_and_the_budget_are_arkos_until_chosen() {
         let mut prefs = Prefs::default();
@@ -508,16 +510,16 @@ mod tests {
         defaults.apply(&mut options, None);
         assert_eq!(options.worker_billing, None);
         assert_eq!(options.api_budget, None);
-        // Off is passed on, over ARKO_API_BUDGET.
+        // An explicit off setting overrides ARKO_API_BUDGET.
         prefs.new_sessions.api_budget = Some(false);
         let mut options = new_options();
         SessionDefaults::from_prefs(&prefs).apply(&mut options, Some(Mode::Agent));
         assert_eq!(options.api_budget, Some(None));
     }
 
-    /// Left to Arko, worker billing and the budget are what the variables
-    /// say, else Arko's defaults. A preference wins over them, and the
-    /// budget it turns on is Arko's default amount.
+    /// Worker billing and the budget come from preferences, then environment
+    /// variables, then Arko's defaults. Enabling the budget in preferences
+    /// uses Arko's default amount.
     #[test]
     fn billing_left_to_arko_follows_the_variables() {
         use arko::WorkerBilling;
@@ -547,13 +549,12 @@ mod tests {
         assert_eq!(off.api_budget(None), None);
     }
 
-    /// The variables are read as Arko reads them, from Arko's folder's
-    /// `.env` among other places. A value Arko doesn't take counts as unset,
-    /// and is kept to say so.
+    /// Studio looks up variables as Arko does, including in the `.env` file
+    /// in Arko's folder. It treats invalid values as unset but keeps them
+    /// for error messages.
     #[test]
     fn the_billing_variables_are_read_from_arkos_env_file() {
-        // When the test's own environment sets them, the file has nothing
-        // to say.
+        // The test environment takes precedence over the file.
         if std::env::var_os(WORKER_BILLING_VARIABLE).is_some()
             || std::env::var_os(API_BUDGET_VARIABLE).is_some()
         {
@@ -570,9 +571,8 @@ mod tests {
         assert_eq!(read.api_budget, Some(Some(25.0)));
         assert_eq!(read.billing_set_in, Some(SetIn::File));
         assert_eq!(read.budget_set_in, Some(SetIn::File));
-        // A new session in a project with a .env of its own reads that
-        // first, which is why the file's value is only every project's
-        // default.
+        // A new session checks its project's .env before Arko's file, so the
+        // latter supplies only a default.
         let project = tempfile::tempdir().unwrap();
         std::fs::write(project.path().join(".env"), "ARKO_WORKER_BILLING=api\n").unwrap();
         let session = arko::Env::for_folder_in(Some(project.path()), true, Some(root.path()));
@@ -595,9 +595,9 @@ mod tests {
         assert_eq!(read.bad_worker_billing, None);
     }
 
-    /// The tools chosen reach a new agent session, and a new chat for when
-    /// it switches to Agent. Left unchosen they are Arko's, and a resumed
-    /// session keeps its own.
+    /// New agent sessions use the selected tools. New chats keep the choice
+    /// for a switch to Agent. Arko chooses if the user didn't. Resumed
+    /// sessions keep their own tools.
     #[cfg(feature = "code-mode")]
     #[test]
     fn the_tools_chosen_reach_new_sessions() {
@@ -618,8 +618,8 @@ mod tests {
         assert_eq!(options.tools, None);
     }
 
-    /// A build without code mode leaves the tools to Arko, whatever a build
-    /// with it chose.
+    /// A build without code mode lets Arko choose the tools regardless of
+    /// any choice saved by a build with code mode.
     #[cfg(not(feature = "code-mode"))]
     #[test]
     fn without_code_mode_the_tools_are_arkos() {
@@ -631,8 +631,8 @@ mod tests {
         assert_eq!(options.tools, None);
     }
 
-    /// Left to Arko, the tools are what ARKO_TOOLS says, else classic. A
-    /// choice wins over the variable.
+    /// An explicit choice overrides ARKO_TOOLS. Without either, Arko uses
+    /// classic tools.
     #[test]
     fn the_tools_left_to_arko_follow_the_variable() {
         use arko::code_mode::Tools;
@@ -656,8 +656,8 @@ mod tests {
         assert_eq!(options.model.as_deref(), Some("sonnet"));
     }
 
-    /// A depth a hand-edited file holds that a session can't have is left to
-    /// Arko, which would refuse the number.
+    /// If a hand-edited file specifies a worker depth Arko would reject,
+    /// Studio lets Arko choose the depth instead.
     #[test]
     fn a_worker_depth_out_of_range_is_left_to_arko() {
         for depth in [0, 5, 100] {
@@ -685,8 +685,8 @@ mod tests {
         assert_eq!(options.project_instructions, None);
     }
 
-    /// A resumed session keeps its own models and settings: asking for
-    /// others would only make arko say so.
+    /// Resumed sessions keep their own models and settings. Passing
+    /// different values would only trigger a notice from Arko.
     #[test]
     fn a_resumed_session_gets_only_the_mcp_files_and_the_web_page() {
         let mut prefs = Prefs::default();
@@ -729,7 +729,7 @@ mod tests {
             defaults.apply(&mut options, Some(Mode::Agent));
             assert_eq!(options.cache_1h, Some(true));
         }
-        // Off is passed on, over ARKO_CACHE_1H.
+        // An explicit off setting overrides ARKO_CACHE_1H.
         prefs.new_sessions.cache_1h = Some(false);
         let mut options = new_options();
         SessionDefaults::from_prefs(&prefs).apply(&mut options, Some(Mode::Agent));
@@ -741,7 +741,7 @@ mod tests {
         let mut prefs = Prefs::default();
         assert_eq!(SessionDefaults::from_prefs(&prefs).web_page, None);
         prefs.web_page.share_by_default = true;
-        // Every network this computer is on, by default.
+        // The default covers every network this computer is on.
         let bind = SessionDefaults::from_prefs(&prefs).web_page.unwrap();
         assert_eq!(bind.ip.to_string(), "0.0.0.0");
         assert_eq!(bind.port, None);

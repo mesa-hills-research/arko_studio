@@ -1,5 +1,6 @@
-//! A code run (`run_code`): the agent's JavaScript, highlighted on the
-//! editor's surface, and what the calls its code made did.
+//! Displays the agent's JavaScript for `run_code` with syntax highlighting
+//! on the editor background. The transcript shows the results of the
+//! script's calls below the code.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,13 +15,14 @@ use gpui_kit::{HighlightStyle, SharedString};
 
 use super::model::Entry;
 
-/// The language the kit highlights a run's code in (Mesquite's grammar).
+/// The language GPUI Kit uses to highlight the script with Mesquite's
+/// grammar.
 pub(super) const LANGUAGE: &str = "javascript";
 
-/// The codes whose colours are kept, for each thread.
+/// The number of scripts with cached highlighting per thread.
 const KEPT_CODES: usize = 64;
 
-/// A code run's code, whole, once Arko has sent it.
+/// Returns the complete script once Arko has sent it.
 pub(super) fn code(entry: &Entry) -> Option<Arc<str>> {
     let code = entry.code.as_ref()?;
     let text = code
@@ -30,13 +32,13 @@ pub(super) fn code(entry: &Entry) -> Option<Arc<str>> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The calls a code run's code made, as Arko counts them on its call.
+/// Returns the calls Arko records for a code run.
 pub(super) fn calls(item: &Item) -> Option<&Calls> {
     item.act.as_ref()?.calls.as_ref()
 }
 
-/// Whether the run's calls show anything under its code: in Full (`full`)
-/// each call's line, else what they did and a line for each that failed.
+/// Returns whether any lines appear below the script. Full (`full`) shows a
+/// line per call. Other views show the summary and one line per failure.
 pub(super) fn calls_show(calls: &Calls, full: bool) -> bool {
     if full {
         !calls.lines.is_empty()
@@ -45,15 +47,15 @@ pub(super) fn calls_show(calls: &Calls, full: bool) -> bool {
     }
 }
 
-/// What a call of the code shows in Quiet, in order: the summary stands
-/// where the first call that went well ended, and each that failed or was
-/// refused has a line of its own ("Couldn’t read a.rs · refused").
+/// A line of call output in Quiet. The summary takes the place of the first
+/// successful call in the sequence. Failed and refused calls each get a
+/// separate line ("Couldn’t read a.rs · refused").
 pub(super) enum QuietLine<'a> {
     Summary(&'a str),
     Failed(&'a str),
 }
 
-/// The lines a run's calls show in Quiet ([`QuietLine`]).
+/// Returns the call lines for Quiet in display order ([`QuietLine`]).
 pub(super) fn quiet_lines(calls: &Calls) -> Vec<QuietLine<'_>> {
     let mut summed = calls.summary.is_empty();
     let mut lines = Vec::new();
@@ -71,8 +73,8 @@ pub(super) fn quiet_lines(calls: &Calls) -> Vec<QuietLine<'_>> {
     lines
 }
 
-/// What a call's line says after its words in Full: ✓ or ✗ and its
-/// outcome, or "…" while it runs.
+/// Returns the status and outcome for the end of a Full call line. The line
+/// shows ✓ or ✗ with the outcome or "…" while the call runs.
 pub(super) fn after(line: &CallLine) -> (Option<bool>, String) {
     match line.status {
         CallStatus::Running => (None, "…".into()),
@@ -81,21 +83,23 @@ pub(super) fn after(line: &CallLine) -> (Option<bool>, String) {
     }
 }
 
-/// The colours of a code in a theme, in ranges that don't overlap.
+/// Non-overlapping ranges of syntax colours for a theme.
 type Styles = Arc<Vec<(Range<usize>, HighlightStyle)>>;
 
-/// A code by its language, its text and the theme, which is the theme
-/// itself, not its name, since a theme edited and loaded again keeps it.
+/// The cache key combines language, source text, and theme identity. An
+/// edited theme keeps its name when reloaded, so the key uses the theme
+/// itself.
 type CodeKey = (&'static str, Arc<str>, usize);
 
 thread_local! {
-    /// The colours of the codes drawn lately, each with its theme, which
-    /// keeps the theme's address its own while they're kept.
+    /// Highlighting for recently displayed code. The cache retains each
+    /// theme to prevent reuse of its address.
     static KEPT: RefCell<HashMap<CodeKey, (Arc<HighlightTheme>, Styles)>> =
         RefCell::new(HashMap::new());
 }
 
-/// The colours of `code` in `language` in `theme`, kept for the next frame.
+/// Returns the highlighting for `code` in `language` and `theme` and caches
+/// it for the next frame.
 fn kept_styles(code: &Arc<str>, language: &'static str, theme: &Arc<HighlightTheme>) -> Styles {
     let key = (language, code.clone(), Arc::as_ptr(theme) as usize);
     if let Some(styles) =
@@ -114,7 +118,7 @@ fn kept_styles(code: &Arc<str>, language: &'static str, theme: &Arc<HighlightThe
     styles
 }
 
-/// The colours of `code` in `language`, worked out afresh.
+/// Computes the highlighting for `code` in `language` from scratch.
 fn worked_styles(code: &str, language: &'static str, theme: &HighlightTheme) -> Styles {
     let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(code), None);
@@ -122,8 +126,8 @@ fn worked_styles(code: &str, language: &'static str, theme: &HighlightTheme) -> 
     Arc::new(resolve(code, &names, theme))
 }
 
-/// The colours of `code` in `language`, worked out afresh rather than kept,
-/// for a text whose colours are kept elsewhere.
+/// Highlights `code` in `language` without caching the result here. The
+/// caller caches the colours elsewhere.
 pub(super) fn styles_once(
     code: &str,
     language: &'static str,
@@ -132,10 +136,10 @@ pub(super) fn styles_once(
     Arc::unwrap_or_clone(worked_styles(code, language, theme))
 }
 
-/// The colours the highlight `names` of `code` take in `theme`, where a
-/// later name covers an earlier one it overlaps, in ranges that don't
-/// overlap. It goes through the names once in order, keeping those that
-/// cover the stretch it is at, which are few as names nest.
+/// Resolves highlight `names` for `code` in `theme` into non-overlapping
+/// ranges. Later names take precedence over earlier ones. A single pass in
+/// order tracks only the names covering the current span. Few names are
+/// active at once because they nest.
 fn resolve(
     code: &str,
     names: &[(Range<usize>, SharedString)],
@@ -192,9 +196,8 @@ fn resolve(
     styles
 }
 
-/// The colours of `code` as JavaScript in the theme's highlighting, where a
-/// later name covers an earlier one it overlaps, in ranges that don't
-/// overlap.
+/// Highlights `code` as JavaScript in the current theme. The returned ranges
+/// don't overlap. Later names take precedence over earlier ones.
 pub(super) fn styles(
     code: &Arc<str>,
     theme: &Arc<HighlightTheme>,
@@ -202,15 +205,15 @@ pub(super) fn styles(
     styles_in(code, LANGUAGE, theme)
 }
 
-/// The language the kit highlights a file whose name ends in `extension`
-/// in ("rs", as Arko gives a file's lines), if it has one.
+/// Returns the highlighting language GPUI Kit associates with `extension`,
+/// if any. Arko supplies extensions such as "rs" with file lines.
 pub(super) fn language_of(extension: &str) -> Option<&'static str> {
     let language = Language::from_str(&extension.to_ascii_lowercase());
     (language != Language::Plain).then(|| language.name())
 }
 
-/// The colours of `code` in `language`, where a later name covers an
-/// earlier one it overlaps, in ranges that don't overlap.
+/// Highlights `code` in `language`. The returned ranges don't overlap. Later
+/// names take precedence over earlier ones.
 pub(super) fn styles_in(
     code: &Arc<str>,
     language: &'static str,
@@ -219,10 +222,10 @@ pub(super) fn styles_in(
     kept_styles(code, language, theme).to_vec()
 }
 
-/// The colours of a file's lines as a content shows them in `shown`, each
-/// line its number in `numbers` columns (a diff's mark among them), two
-/// spaces and its text, highlighted together in `language`, at their
-/// places in `shown`. A line without a number (a note) isn't code.
+/// Highlights file lines together in `language` and maps the colours back to
+/// `shown`. Each line starts with `numbers` columns for the line number and
+/// any diff marker, then two spaces and the text. Unnumbered lines are notes
+/// rather than code.
 pub(super) fn lines_styles(
     shown: &str,
     numbers: usize,
@@ -232,8 +235,8 @@ pub(super) fn lines_styles(
     lines_styles_kept(shown, numbers, language, theme, true)
 }
 
-/// [`lines_styles`], worked out afresh rather than kept, for lines whose
-/// colours are kept elsewhere.
+/// Computes [`lines_styles`] without caching the result here. The caller
+/// caches the colours elsewhere.
 pub(super) fn lines_styles_once(
     shown: &str,
     numbers: usize,
@@ -250,8 +253,8 @@ fn lines_styles_kept(
     theme: &Arc<HighlightTheme>,
     keep: bool,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
-    // Each line's code: where it starts in `shown` and in the code, and how
-    // long it is.
+    // Record each line's length and its starting offsets in `shown` and in
+    // the code.
     let mut code = String::new();
     let mut places: Vec<(usize, usize, usize)> = Vec::new();
     let mut at = 0;
@@ -303,10 +306,10 @@ fn lines_styles_kept(
     styles
 }
 
-/// What a run's calls say, as Find searches it and the lines show it: each
-/// line whole, in order, with where it is in the text. In Full a call's
-/// line ("read a.rs · ✓ 2 lines", "$ cargo test …" while it runs), in
-/// Quiet the summary and each failed call's line.
+/// Returns complete call lines in display order and their ranges in the text
+/// searched by Find. Full shows each call ("read a.rs · ✓ 2 lines" or "$
+/// cargo test …" while running). Quiet shows the summary and a line for each
+/// failure.
 pub(super) fn calls_text(calls: &Calls, full: bool) -> (String, Vec<Range<usize>>) {
     let lines: Vec<String> = if full {
         calls
@@ -342,19 +345,18 @@ pub(super) fn calls_text(calls: &Calls, full: bool) -> (String, Vec<Range<usize>
     (text, ranges)
 }
 
-/// A call's line as it shows in a line `room` characters wide: its parts
-/// from the line's text, each where it is in the line, and what stands in
-/// for what it leaves out.
+/// A call line fitted to `room` characters. It includes placeholders for
+/// omitted text and tracks where each visible part came from.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Fitted {
     pub text: String,
-    /// Each part of `text` taken as it is from the line, and where it
-    /// starts there.
+    /// Ranges copied verbatim into `text` and their starting offsets in the
+    /// original line.
     pub parts: Vec<(Range<usize>, usize)>,
 }
 
 impl Fitted {
-    /// `text` whole.
+    /// Keeps `text` in full.
     pub fn of(text: &str) -> Self {
         Self::whole(text)
     }
@@ -374,8 +376,8 @@ impl Fitted {
         }
     }
 
-    /// `range` of the line, where it shows in `text`, a part for each part
-    /// it falls in.
+    /// Maps `range` in the original line to ranges in `text`, one per
+    /// visible part it intersects.
     pub fn shown(&self, range: Range<usize>) -> Vec<Range<usize>> {
         self.parts
             .iter()
@@ -389,13 +391,14 @@ impl Fitted {
     }
 }
 
-/// The Full line of a call of the code, fitted to `room` characters by
-/// Arko's own rules ([`quiet::file_fit`], [`quiet::fit`]). Its mark (✓, or
-/// "…" while it runs) always shows. A file's line keeps its name, its
-/// folders giving way a whole folder at a time ("read …/a.rs · ✓"), and
-/// its outcome's words show only beside the name whole. Another line cuts
-/// its words where a word ends, keeping a few before its outcome's words
-/// give way. A failed call's line stays whole, to wrap.
+/// Fits a Full call line to `room` characters using Arko's rules
+/// ([`quiet::file_fit`], [`quiet::fit`]). The status mark stays visible (✓
+/// or "…" while running). Failed calls wrap without truncation.
+///
+/// For a file, the fit drops whole folders before shortening the name ("read
+/// …/a.rs · ✓"). The outcome appears only if the whole name fits. Other
+/// lines break at word boundaries and retain a few words before dropping the
+/// outcome.
 pub(super) fn fit(line: &CallLine, room: usize) -> Fitted {
     use arko::remote::quiet;
     let (mark, outcome) = after(line);
@@ -506,10 +509,9 @@ pub(super) fn fit(line: &CallLine, room: usize) -> Fitted {
     fitted
 }
 
-/// A call's Full line as it shows in `room` characters ([`fit`]), and
-/// whether it wraps whole: a failed call's does, and so does one Find
-/// landed in (`landed`, in the line) where its fit would leave any of the
-/// match out.
+/// Returns the Full call line fitted to `room` characters ([`fit`]) and
+/// whether to wrap it in full. The line wraps for a failed call or if
+/// truncation would hide any part of the current Find match (`landed`).
 pub(super) fn shown_line(
     line: &CallLine,
     room: usize,

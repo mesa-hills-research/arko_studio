@@ -1,6 +1,6 @@
-//! About Arko Studio (Help menu, or the app menu on macOS): the version, the
-//! license, what the app bundles under licenses of their own (as NOTICE
-//! lists them), and links.
+//! The About dialog shows the app version, license, links, and licenses
+//! for the components listed in NOTICE. Open it from the Help menu or the
+//! app menu on macOS.
 
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _,
@@ -12,7 +12,7 @@ use gpui_kit::*;
 const SOURCE_URL: &str = "https://github.com/mesa-hills-research/arko_studio";
 const ARKO_URL: &str = "https://github.com/mesa-hills-research/arko";
 
-/// Something Arko Studio bundles, and its license.
+/// A bundled component and its license.
 pub struct Credit {
     pub id: &'static str,
     pub name: &'static str,
@@ -20,8 +20,8 @@ pub struct Credit {
     pub url: &'static str,
 }
 
-/// What the app bundles: the fonts when it has them built in, the color
-/// themes and the icons.
+/// Lists the bundled color themes and icons, plus fonts if the build
+/// includes them.
 pub fn credits(fonts_bundled: bool) -> Vec<Credit> {
     let mut credits = Vec::new();
     if fonts_bundled {
@@ -49,11 +49,9 @@ pub fn credits(fonts_bundled: bool) -> Vec<Credit> {
     credits
 }
 
-/// Opens the About dialog over `window`.
-///
-/// It is 480 px wide, or narrower in a smaller window. A credit's name then
-/// wraps beside its license, and the dialog's body scrolls when the window is
-/// too short for it.
+/// Opens the About dialog over `window`. The dialog is 480 px wide unless
+/// the window is narrower. Long credit names wrap beside the license and
+/// the body scrolls if the window is too short.
 pub fn open(window: &mut Window, cx: &mut App) {
     let fonts_bundled = !cx.global::<crate::fonts::Fonts>().bundled().is_empty();
     window.open_dialog(cx, move |dialog, _, cx| {
@@ -126,8 +124,6 @@ fn link(id: &'static str, label: &'static str, url: &'static str) -> Button {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::credits;
 
     #[test]

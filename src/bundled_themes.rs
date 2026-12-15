@@ -1,6 +1,7 @@
-//! The color themes Arko Studio bundles: the terminal app's set, from GPUI Kit.
+//! Studio and the terminal app bundle the same color themes from GPUI
+//! Kit.
 
-/// Every bundled theme file, by file name.
+/// Bundled theme files indexed by file name.
 pub const BUNDLED: &[(&str, &str)] = &[
     ("adventure.json", include_str!("../themes/adventure.json")),
     ("alduin.json", include_str!("../themes/alduin.json")),

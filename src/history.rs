@@ -1,17 +1,18 @@
-//! The messages sent before, oldest first: arko's shared `history.txt` in
-//! Arko's folder, so ↑ in the composer walks what was sent here and in the
-//! terminal app. Read and written on a background thread, one write after
-//! another.
+//! Studio and the terminal app share `history.txt` in the Arko data
+//! folder. Messages are stored oldest first. Pressing ↑ in the composer
+//! recalls messages sent from either app. Reads and writes run in the
+//! background and writes run one at a time.
 
 use std::path::PathBuf;
 
 use gpui_kit::{App, AppContext as _, BorrowAppContext as _, Global};
 use tokio::sync::mpsc;
 
-/// The most messages kept, as the terminal app keeps.
+/// The maximum number of messages kept by both Studio and the terminal
+/// app.
 pub const HISTORY_SIZE: usize = 1000;
 
-/// The history as last read, plus what was sent since.
+/// The last history read from disk plus messages sent since then.
 pub struct InputHistory {
     entries: Vec<String>,
     /// To the task that adds entries to the file.
@@ -21,7 +22,7 @@ pub struct InputHistory {
 impl Global for InputHistory {}
 
 impl InputHistory {
-    /// The messages, oldest first.
+    /// Returns messages in chronological order.
     pub fn entries(cx: &App) -> &[String] {
         &cx.global::<Self>().entries
     }
@@ -33,15 +34,15 @@ impl InputHistory {
     }
 }
 
-/// Reads the history of Arko's folder `root` on a background thread. With
-/// `None` it lives in memory (tests).
+/// Reads the history from Arko's data folder `root` on a background
+/// thread. Tests can pass `None` to keep it in memory.
 pub fn init(root: Option<PathBuf>, cx: &mut App) {
     let path = root.as_deref().map(arko::history::path_in);
     let writer = path.clone().map(|path| {
         let (writer, mut entries) = mpsc::unbounded_channel::<String>();
         cx.background_spawn(async move {
             while let Some(entry) = entries.recv().await {
-                // Read again: the terminal app may have added to it meanwhile.
+                // Read again in case the terminal app added entries.
                 arko::history::History::load(Some(path.clone())).add(&entry);
             }
         })
@@ -72,8 +73,8 @@ pub fn init(root: Option<PathBuf>, cx: &mut App) {
     }
 }
 
-/// Adds `entry` (not a repeat of the last), and to the file in the
-/// background, as the terminal app does.
+/// Adds `entry` unless it repeats the last message. Writes to the file in
+/// the background as the terminal app does.
 pub fn add(entry: &str, cx: &mut App) {
     if entry.trim().is_empty()
         || InputHistory::entries(cx)

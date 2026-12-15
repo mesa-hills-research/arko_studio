@@ -1,6 +1,6 @@
-//! How sessions are named, as Settings reads and changes it. The ways to
-//! ask a model for a session's name and their order are arko's setting,
-//! kept in Arko's folder where the terminal app reads it too.
+//! Reads and updates the session naming methods in Settings. Studio and the
+//! terminal app share the list of ways to ask a model for a name and the
+//! order to try them. Arko stores the list in its folder.
 
 use std::path::Path;
 
@@ -8,19 +8,20 @@ use gpui_kit::App;
 
 pub use arko::session_names::Way;
 
-/// How new sessions are named now.
+/// The current naming settings for new sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SessionNames {
-    /// The ways turned on, in the order they are tried. None means the
-    /// first words of the first message.
+    /// Enabled methods in the order Arko tries them. An empty list means
+    /// Arko uses the first words of the first message.
     pub ways: Vec<Way>,
-    /// What each way needs that is missing now, if anything.
+    /// Any unmet requirements for each method.
     pub missing: Vec<(Way, Option<String>)>,
 }
 
 impl SessionNames {
-    /// The setting in Arko's folder `root`, and what each way lacks. It
-    /// runs `claude`, so call it off the UI thread.
+    /// Reads the naming settings from Arko's folder `root` and checks each
+    /// method's requirements. Call this off the UI thread because it runs
+    /// `claude`.
     pub fn read(root: &Path) -> Self {
         Self {
             ways: arko::session_names::load(root),
@@ -28,7 +29,7 @@ impl SessionNames {
         }
     }
 
-    /// What `way` lacks now, in arko's words.
+    /// Returns Arko's explanation of any unmet requirements for `way`.
     pub fn lacks(&self, way: Way) -> Option<&str> {
         self.missing
             .iter()
@@ -37,9 +38,9 @@ impl SessionNames {
     }
 }
 
-/// Writes `ways` through the backend, off the UI thread, after the write
-/// that is running, if one is, and in place of any that waits. How the saves
-/// go is [`super::save_state`]`::<Vec<Way>>`.
+/// Saves `ways` through the backend off the UI thread. The new write
+/// replaces any queued write and runs after any write in progress.
+/// [`super::save_state`]`::<Vec<Way>>` reports the save status.
 pub fn write_names(ways: Vec<Way>, cx: &mut App) {
     super::write_latest(
         ways,

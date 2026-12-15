@@ -1,8 +1,7 @@
-//! The spinner that marks running work.
-//!
-//! The running line of a reply, the sidebar's mark for a working session and the workers panel's
-//! mark for a running worker all use it, so they look alike and turn together. The look is the
-//! kit's spoke spinner, easing in and out once in each turn.
+//! The spinner marks work in progress in replies, the sidebar, and the
+//! workers panel. The indicators for replies, sessions, and workers use
+//! the kit's spoke spinner and turn in sync. The animation eases in and
+//! out once per turn.
 
 use std::time::Duration;
 
@@ -12,7 +11,8 @@ use gpui_kit::ease_in_out;
 /// How long one turn takes.
 pub const TURN: Duration = Duration::from_millis(1200);
 
-/// The spinner of running work. The caller sets its size and color.
+/// Returns a spinner for work in progress. The caller sets its size and
+/// color.
 pub fn spinner() -> Spinner {
     Spinner::new().ease(ease_in_out).duration(TURN)
 }
@@ -21,10 +21,11 @@ pub fn spinner() -> Spinner {
 mod tests {
     use super::*;
 
-    /// The spokes of the icon are eight alike, so a step of more than 22.5 degrees in one
-    /// frame looks like a step backwards. The fastest part of the turn must stay under that
-    /// at 30 frames a second, the lowest rate a display or a throttled window is likely to
-    /// give. A slower easing or a longer turn passes, a faster one fails.
+    /// The eight spokes look alike, so a step over 22.5 degrees per frame
+    /// looks like backward motion. Keep even the fastest step below that
+    /// limit at 30 frames per second, the likely lower bound for a
+    /// display or throttled window. Slower easing or a longer turn
+    /// passes. Faster motion fails.
     #[test]
     fn the_fastest_step_of_a_turn_does_not_look_backwards() {
         let frames = (TURN.as_secs_f32() * 30.).round() as usize;

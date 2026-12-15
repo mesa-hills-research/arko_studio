@@ -1,8 +1,9 @@
-//! Arko Studio: the desktop app of the Arko agent, on GPUI and GPUI Kit.
+//! Arko Studio is a desktop app for the Arko agent built with GPUI and
+//! GPUI Kit.
 //!
-//! The interface talks to Arko's engine through [`backend::Backend`], and
-//! runs each open session on the engine's threads ([`live`]). The binary
-//! (`src/main.rs`) sets up logging, reads a [`Startup`] and opens the first
+//! The interface calls Arko's engine through [`backend::Backend`]. Each
+//! open session runs on the engine's threads ([`live`]). The binary
+//! (`src/main.rs`) sets up logging, loads [`Startup`], and opens the first
 //! window after [`init`].
 
 pub mod about;
@@ -99,17 +100,18 @@ use crate::appearance::ThemesFolder;
 use crate::backend::{ArkoBackend, Backend, SharedBackend};
 use crate::prefs::{Prefs, PrefsStore};
 
-/// The name people see in menus, window titles and the About dialog.
+/// The name people see in menus, window titles, and the About dialog.
 pub const APP_NAME: &str = "Arko Studio";
 
-/// The reverse-DNS app id: the Linux `app_id` and desktop file name, the
-/// Windows `AppUserModelID` and, once bundled, the macOS bundle id.
+/// The reverse-DNS app ID. Linux uses it for `app_id` and the desktop
+/// file name. It's also the Windows `AppUserModelID` and the macOS bundle
+/// ID when the app is bundled.
 pub const APP_ID: &str = "com.mesahillsresearch.ArkoStudio";
 
 pub const COPYRIGHT: &str = "Copyright © 2026 Luke Erickson";
 
-/// What the app reads before its first window: the preferences, the drafts,
-/// the themes and the fonts, and the backend it runs on.
+/// The backend, preferences, drafts, themes, and fonts loaded before the
+/// first window opens.
 pub struct Startup {
     prefs: PrefsStore,
     themes: Themes,
@@ -120,14 +122,14 @@ pub struct Startup {
     home: Option<PathBuf>,
     /// Where release builds write their log.
     logs: Option<PathBuf>,
-    /// The user's themes, watched while the app runs.
+    /// The user theme folder watched while the app runs.
     themes_folder: Option<ThemesFolder>,
     drafts: BTreeMap<String, String>,
     /// The notifications of earlier runs, and the sessions with news.
     notifications: notifications::Saved,
-    /// Arko's folder, where the drafts, the notification history, the input
-    /// history and the writing aids' vocabulary are kept. `None` keeps them
-    /// in memory (tests).
+    /// The Arko data folder for drafts, notification history, input
+    /// history, and vocabulary learned by the writing tools. Tests use
+    /// `None` for in-memory storage.
     arko: Option<PathBuf>,
 }
 
@@ -138,8 +140,8 @@ enum Themes {
 }
 
 impl Startup {
-    /// Reads Arko's folder. The bundled themes are parsed on another
-    /// thread, which [`init`] waits for.
+    /// Reads the Arko data folder. A separate thread parses the bundled
+    /// themes. [`init`] waits for it to finish.
     pub fn load() -> Self {
         let arko = paths::arko_folder().unwrap_or_else(|| PathBuf::from("arko"));
         let prefs = PrefsStore::load(&paths::prefs_file(&arko));
@@ -164,9 +166,10 @@ impl Startup {
         }
     }
 
-    /// An app on `backend` with the default preferences but motion off,
-    /// kept in memory, the bundled themes and no fonts of its own, for
-    /// `/home/ada`: for tests, which then read the same on every machine.
+    /// Creates a test configuration with `backend`, bundled themes, and no
+    /// fonts of its own. Uses the default preferences with motion
+    /// disabled and keeps them in memory. The home folder is `/home/ada`
+    /// so tests see the same paths on every machine.
     pub fn for_tests(backend: Arc<dyn Backend>) -> Self {
         // Animations play in real time. With motion off they go straight to
         // their end, so a test clicks where the last frame drew a dialog.
@@ -187,14 +190,14 @@ impl Startup {
         }
     }
 
-    /// Fonts to register beside the bundled ones (screenshot tests load
-    /// the interface fonts this way).
+    /// Registers additional fonts alongside the bundled ones. Screenshot
+    /// tests load the interface fonts this way.
     pub fn with_fonts(mut self, fonts: Vec<Cow<'static, [u8]>>) -> Self {
         self.bundled_fonts.extend(fonts);
         self
     }
 
-    /// Reads the user's themes in `folder`, once.
+    /// Reads the user's themes from `folder` once.
     pub fn with_themes_folder(mut self, folder: PathBuf) -> Self {
         self.themes_folder = Some(ThemesFolder::ReadOnce(folder));
         self
@@ -219,7 +222,8 @@ impl Startup {
         self
     }
 
-    /// Starts with news in these sessions, by id (tests and screenshots).
+    /// Marks the given session IDs as having news at startup (tests and
+    /// screenshots).
     pub fn with_news(mut self, sessions: &[&str]) -> Self {
         self.notifications.news = sessions
             .iter()
@@ -234,19 +238,19 @@ fn follow_smooth_typing(cx: &mut App) {
     set_app_smooth_caret(prefs::get(cx).input.smooth_typing, cx);
 }
 
-/// Sets the app up, before its first window.
+/// Initializes the app before its first window opens.
 pub fn init(startup: Startup, cx: &mut App) {
     use gpui_kit::AppContext as _;
     gpui_kit::init(cx);
-    // Every text field's right-click menu is the one the kit draws in the
-    // theme, the same on every platform, as the app's other menus are.
+    // Use the kit's themed context menu for every text field on all
+    // platforms to match the rest of the app.
     ContextMenuStyle::set_app_default(ContextMenuStyle::Drawn, cx);
     composer::init(cx);
     session_view::init(cx);
     transcript::init(cx);
     cx.set_app_identity(APP_ID, APP_NAME);
-    // Windows and Linux quit with the last window. macOS keeps the app
-    // running, as Mac apps do, until Quit.
+    // Windows and Linux quit with the last window. On macOS the app keeps
+    // running until Quit.
     cx.set_quit_mode(QuitMode::Default);
     fonts::init(startup.bundled_fonts, startup.added_fonts, cx);
     prefs::init(startup.prefs, cx);
@@ -259,9 +263,8 @@ pub fn init(startup: Startup, cx: &mut App) {
     cx.set_global(session_view::HomeFolder(startup.home));
     cx.set_global(paths::LogsFolder(startup.logs));
     live::init(cx);
-    // A name a model is still being asked for goes on after its session
-    // closes, but not past the app: quitting ends it, and the Claude Code it
-    // runs.
+    // The model can finish naming a closed session. Quitting the app ends
+    // the request and the Claude Code process it started.
     cx.on_app_quit(|cx| {
         let root = cx.global::<SharedBackend>().data_root().to_path_buf();
         cx.background_spawn(async move { arko::session_names::stop_in(&root) })

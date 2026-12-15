@@ -1,4 +1,5 @@
-//! The transcript from the keyboard, on a real feed in a test window.
+//! Tests keyboard navigation in a window displaying a transcript from a real
+//! feed.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -56,7 +57,7 @@ fn command(feed: &Feed, line: &str) {
     );
 }
 
-/// A message, a thinking, a command and a reply.
+/// Builds a feed with a message, a thought, a command, and a reply.
 fn short() -> Feed {
     let feed = Feed::new("main");
     feed.user("Run the tests.", Source::App, Delivery::Turn);
@@ -77,7 +78,7 @@ fn short() -> Feed {
     feed
 }
 
-/// Forty messages: more than a screen.
+/// Forty messages fill more than one screen.
 fn long() -> Feed {
     let feed = Feed::new("main");
     for n in 0..40 {
@@ -170,16 +171,16 @@ impl Rows {
 fn the_keyboard_moves_through_the_rows_and_opens_them(cx: &mut TestAppContext) {
     let rows = open(cx, short(), 900.);
     rows.focus(cx);
-    // It starts on the last row on screen: the turn's footer.
+    // Focus starts on the last visible row (the turn footer).
     let keys = rows.rows(cx);
     assert_eq!(rows.cursor(cx), keys.last().copied());
-    // Up onto the reply's actions: they show, as under the pointer.
+    // Up reveals the reply actions just as hovering does.
     rows.press(cx, "up");
     let Some(RowKey::Actions(reply)) = rows.cursor(cx) else {
         panic!("on the reply's actions: {:?}", rows.cursor(cx));
     };
     assert_eq!(cx.read(|cx| rows.view.read(cx).hovered), Some(reply));
-    // Up to the call, which Enter opens.
+    // Up focuses the call and Enter opens it.
     while !matches!(rows.cursor(cx), Some(RowKey::Call(_))) {
         rows.press(cx, "up");
     }
@@ -191,7 +192,8 @@ fn the_keyboard_moves_through_the_rows_and_opens_them(cx: &mut TestAppContext) {
         cx.read(|cx| rows.view.read(cx).ui.get(&call).and_then(|ui| ui.expanded)),
         Some(true)
     );
-    // Up to the thinking: Enter opens it, and on its text closes it again.
+    // Up focuses the thought. Enter opens it and Enter on the text closes it
+    // again.
     rows.press(cx, "up");
     let Some(RowKey::Thinking(thinking)) = rows.cursor(cx) else {
         panic!("on the thinking: {:?}", rows.cursor(cx));
@@ -221,7 +223,7 @@ fn the_arrows_start_from_the_screen_after_it_scrolled(cx: &mut TestAppContext) {
     rows.focus(cx);
     let bottom = rows.cursor_index(cx).unwrap();
     assert_eq!(bottom, rows.rows(cx).len() - 1, "the latest row");
-    // Home scrolls to the start: Down goes on from the top of the screen.
+    // Home scrolls to the start. Down continues from the top of the screen.
     rows.press(cx, "home");
     rows.press(cx, "down");
     assert_eq!(rows.cursor_index(cx), Some(0));
@@ -232,11 +234,11 @@ fn the_arrows_start_from_the_screen_after_it_scrolled(cx: &mut TestAppContext) {
     rows.press(cx, "down");
     let after = rows.cursor_index(cx).unwrap();
     assert!(after > 2, "{after}");
-    // End scrolls to the latest: Up takes the last row on screen.
+    // End scrolls to the latest row. Up selects the last visible row.
     rows.press(cx, "end");
     rows.press(cx, "up");
     assert_eq!(rows.cursor_index(cx), Some(bottom));
-    // Up and up: the rows above scroll into view.
+    // Repeated Up presses scroll earlier rows into view.
     for _ in 0..30 {
         rows.press(cx, "up");
     }
@@ -245,8 +247,8 @@ fn the_arrows_start_from_the_screen_after_it_scrolled(cx: &mut TestAppContext) {
     assert!(shown);
 }
 
-/// On the real engine: F6 takes the keyboard from the composer to the
-/// transcript's rows, and Esc brings it back.
+/// Checks that F6 moves focus from the composer to transcript rows on the
+/// real engine and Esc returns it to the composer.
 #[gpui_kit::test]
 fn f6_goes_to_the_rows_and_esc_comes_back(cx: &mut TestAppContext) {
     use crate::backend::ArkoBackend;
@@ -302,9 +304,9 @@ fn f6_goes_to_the_rows_and_esc_comes_back(cx: &mut TestAppContext) {
     });
 }
 
-/// Assistive technology hears the transcript as a list, each row with a
-/// short label and whether it is open, and the row the keyboard is on as
-/// the one in focus.
+/// Checks that assistive technology sees a list with short row labels and
+/// the expanded state where applicable. Keyboard focus identifies the active
+/// row.
 #[gpui_kit::test]
 fn the_rows_are_a_list_with_labels_for_assistive_technology(cx: &mut TestAppContext) {
     let rows = open(cx, short(), 900.);
@@ -343,8 +345,8 @@ fn the_rows_are_a_list_with_labels_for_assistive_technology(cx: &mut TestAppCont
     .unwrap();
 }
 
-/// A session opened again, with a message that can be sent again. Its turn
-/// ended with a reply, or without one and with a notice that it stopped.
+/// Builds a reopened session with a message that can be sent again. The turn
+/// ends with a reply or a notice that it stopped before replying.
 fn ended_turn(replied: bool) -> Feed {
     let mut message = Item::new(Kind::User, "Name a fruit.");
     message.id = 1;
@@ -367,7 +369,7 @@ fn ended_turn(replied: bool) -> Feed {
 }
 
 impl Rows {
-    /// Tab: the focus goes to the next control.
+    /// Tab moves focus to the next control.
     fn tab(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, cx| window.focus_next(cx))
             .unwrap();
@@ -375,8 +377,8 @@ impl Rows {
     }
 }
 
-/// From the keyboard, Up onto the reply's actions shows them, and Tab goes
-/// through Copy and the menu to Regenerate, which Enter presses.
+/// Checks that Up reveals the reply actions. Tab moves through Copy and the
+/// menu to Regenerate. Enter activates it.
 #[gpui_kit::test]
 fn tab_reaches_regenerate_after_the_replys_other_actions(cx: &mut TestAppContext) {
     let rows = open(cx, ended_turn(true), 600.);
@@ -393,9 +395,9 @@ fn tab_reaches_regenerate_after_the_replys_other_actions(cx: &mut TestAppContext
     );
 }
 
-/// From the keyboard, Tab goes from Copy to the menu button, Enter opens its
-/// menu, the arrows and Enter pick View source, and Escape closes the menu
-/// with the focus back on the button.
+/// Checks that Tab moves from Copy to the menu button. Enter opens the menu
+/// and the arrow keys and Enter select View source. Escape closes the menu
+/// and restores focus to the button.
 #[gpui_kit::test]
 fn the_replys_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     let rows = open(cx, ended_turn(true), 600.);
@@ -445,8 +447,8 @@ fn the_replys_menu_works_from_the_keyboard(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-/// A turn that ended without a reply: the keyboard on its last line shows
-/// Regenerate there, and Tab reaches it.
+/// Checks that focusing the last line of a turn without a reply reveals
+/// Regenerate and Tab reaches it.
 #[gpui_kit::test]
 fn tab_reaches_regenerate_on_the_last_line_of_a_turn_without_a_reply(cx: &mut TestAppContext) {
     let rows = open(cx, ended_turn(false), 600.);

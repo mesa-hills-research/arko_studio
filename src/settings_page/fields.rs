@@ -1,6 +1,6 @@
-//! Settings typed as text: a short field checked and saved once the typing
-//! rests, or on Enter or when it loses focus. Saved when it reads, else
-//! saying why under it while the setting stays as it was.
+//! Short text fields in Settings validate and save input after a pause in
+//! typing, on Enter, or when the field loses focus. Invalid input leaves the
+//! setting unchanged and displays an error below the field.
 
 use std::time::Duration;
 
@@ -12,17 +12,17 @@ use gpui_kit::*;
 
 use crate::prefs::{self, Prefs};
 
-/// How long a field waits after the last keystroke before it checks and
-/// saves what's typed: "0." on the way to 0.0.0.0 isn't an error yet, and
-/// 9, 90 and 900 aren't saved on the way to 9000.
+/// The delay after the last keystroke before a field validates and saves
+/// input. This avoids flagging "0." while you type 0.0.0.0 or saving 9, 90,
+/// and 900 while you type 9000.
 pub const TYPING_REST: Duration = Duration::from_millis(600);
 
-/// How a typed setting reads and writes its preference.
+/// Accessors and conversions for a preference entered as text.
 pub struct TextKind<T> {
     pub get: fn(&Prefs) -> Option<T>,
     pub set: fn(&mut Prefs, Option<T>),
-    /// The text as the setting: `None` for an empty field (the default),
-    /// else the value, or why it isn't one.
+    /// The parser returns `None` for an empty field (the default). Otherwise
+    /// it returns the value or a validation error.
     pub parse: fn(&str) -> Result<Option<T>, String>,
     pub show: fn(&T) -> String,
 }
@@ -31,18 +31,18 @@ pub struct TextKind<T> {
 pub struct TextSetting<T> {
     input: Entity<InputState>,
     error: Option<SharedString>,
-    /// The value the field last showed or saved: a change to the setting
-    /// from elsewhere (a reset) shows in the field.
+    /// The last value displayed or saved. The field uses it to detect
+    /// external changes such as a reset.
     seen: Option<T>,
     kind: TextKind<T>,
-    /// Checks what's typed once the typing rests.
+    /// The pending validation task runs after a pause in typing.
     pending: Option<Task<()>>,
 }
 
 impl<T: Clone + PartialEq + 'static> TextSetting<T> {
-    /// A field showing the preference as it is, with `placeholder` for the
-    /// default. The containing view hears its input with [`subscribe`] and calls
-    /// [`Self::follow`] on the preferences' changes.
+    /// Creates a field for the current preference with `placeholder` for the
+    /// default. The containing view listens for input through [`subscribe`]
+    /// and calls [`Self::follow`] when preferences change.
     pub fn new(kind: TextKind<T>, placeholder: &str, window: &mut Window, cx: &mut App) -> Self {
         let value = (kind.get)(prefs::get(cx));
         let text = value.as_ref().map(kind.show).unwrap_or_default();
@@ -65,7 +65,7 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
         &self.input
     }
 
-    /// Why what's typed isn't saved, if it isn't.
+    /// Returns the validation error that prevented saving, if any.
     pub fn error(&self) -> Option<SharedString> {
         self.error.clone()
     }
@@ -74,9 +74,9 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
         self.input.read(cx).value()
     }
 
-    /// What's typed changed: it's checked once the typing rests
-    /// ([`TYPING_REST`]). An error shown goes as soon as it reads. `field`
-    /// finds this setting in its page `P`.
+    /// Schedules validation after [`TYPING_REST`] without input. Clears any
+    /// error as soon as the input is valid. `field` locates this setting on
+    /// page `P`.
     fn changed<P: 'static>(&mut self, field: fn(&mut P) -> &mut Self, cx: &mut Context<P>) {
         let text = self.input.read(cx).value();
         if self.error.is_some() && (self.kind.parse)(&text).is_ok() {
@@ -94,9 +94,9 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
         }));
     }
 
-    /// Checks what's typed now, the typing over (Enter, the field left,
-    /// Settings closed): saved when it reads, else kept with why not.
-    /// Whether the reason shown changed.
+    /// Checks pending input immediately on Enter, loss of focus, or closing
+    /// Settings. Saves valid input and keeps invalid text with an error.
+    /// Returns whether the displayed error changed.
     pub fn commit(&mut self, cx: &mut App) -> bool {
         if self.pending.take().is_none() {
             return false;
@@ -119,7 +119,7 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
         self.error != before
     }
 
-    /// Shows the setting as it is now, when it changed elsewhere.
+    /// Updates the field when the setting changes elsewhere.
     pub fn follow(&mut self, window: &mut Window, cx: &mut App) {
         let value = (self.kind.get)(prefs::get(cx));
         if value != self.seen {
@@ -132,8 +132,8 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
         }
     }
 
-    /// The setting's row: `title`, the field (found in tests by `id`) and
-    /// why what's typed isn't saved. Its reset goes back to the default.
+    /// Builds a row with `title`, the field, and any validation error. Tests
+    /// find the field by `id`. Reset restores the default.
     pub fn item(&self, title: &'static str, id: &'static str) -> SettingItem {
         let input = self.input.clone();
         let error = self.error.clone();
@@ -171,10 +171,9 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
     }
 }
 
-/// Has page `P` hear what's typed in its setting `field`: checked and
-/// saved once the typing rests, at once on Enter or when the field loses
-/// focus. The page draws again only when the reason shown under the field
-/// changes, not on each keystroke.
+/// Subscribes page `P` to input in `field`. The field validates and saves
+/// after a pause in typing or immediately on Enter or loss of focus. Only
+/// changes to the error below the field trigger a page redraw.
 pub fn subscribe<P: 'static, T: Clone + PartialEq + 'static>(
     field: fn(&mut P) -> &mut TextSetting<T>,
     input: &Entity<InputState>,

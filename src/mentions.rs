@@ -1,32 +1,33 @@
-//! @-mentions in an agent session's composer: the files of the session's
-//! folder, listed off the UI thread as git sees them (ignored files left
-//! out), and ranked for what follows the "@".
+//! In agent sessions the composer ranks files by the text after an
+//! @-mention. It lists files in the session folder off the UI thread and
+//! respects git ignore rules.
 
 use std::path::Path;
 
-/// The most files a folder lists: a mention of a file deeper in a larger
-/// tree is typed out.
+/// The maximum number of files to list. In larger trees, users can type
+/// the full path of a deeper file.
 pub const MAX_FILES: usize = 50_000;
 
 /// The most files and folders listing a folder looks at, to keep the
 /// shallowest [`MAX_FILES`] of a larger tree.
 const VISITS: usize = 200_000;
 
-/// The files under `root`, relative to it with `/` between folders: what
-/// `.gitignore`, `.ignore` and git's excludes leave, hidden files included,
-/// `.git` itself left out. In a larger tree, the shallowest. Blocking: run
-/// it off the UI thread.
+/// Lists files under `root` as relative paths with `/` separators.
+/// Respects `.gitignore`, `.ignore` and git excludes. Includes hidden
+/// files but skips `.git` itself. Keeps the shallowest files in larger
+/// trees. This call blocks, so run it off the UI thread.
 pub fn list(root: &Path) -> Vec<String> {
     list_within(root, MAX_FILES, VISITS)
 }
 
-/// The shallowest `most` files under `root`, of the first `visits` files
-/// and folders seen. Hidden folders (`.cache`, `.venv`) are looked in
-/// after the rest, and their files come last.
+/// Returns at most `most` files from the first `visits` files and folders
+/// under `root`. Prefers shallow paths. Searches hidden folders
+/// (`.cache`, `.venv`) after the rest and puts their files last.
 fn list_within(root: &Path, most: usize, visits: usize) -> Vec<String> {
     use std::collections::BinaryHeap;
     use std::sync::{Arc, Mutex};
-    // The shallowest seen, the one to give way first on top.
+    // Keep the shallowest files seen so far with the first eviction
+    // candidate on top.
     let mut kept: BinaryHeap<(bool, usize, String)> = BinaryHeap::new();
     let mut visited = 0;
     let hidden_folders: Arc<Mutex<Vec<std::path::PathBuf>>> = Arc::default();
@@ -90,9 +91,9 @@ fn depth(path: &str) -> usize {
     path.matches('/').count()
 }
 
-/// A folder's files, made ready to rank once when they're listed: each
-/// path's lowercase form and where its name starts, so a keystroke never
-/// works them out again.
+/// A folder listing prepared for ranking. Each entry stores a lowercase
+/// path and the start of the file name to avoid recomputing them on each
+/// keystroke.
 #[derive(Debug, Default)]
 pub struct Files {
     listed: Vec<Listed>,
@@ -129,7 +130,7 @@ impl Files {
         self.listed.is_empty()
     }
 
-    /// How many files are named `name`.
+    /// Counts files named `name`.
     pub fn named(&self, name: &str) -> usize {
         self.listed
             .iter()
@@ -138,15 +139,15 @@ impl Files {
     }
 }
 
-/// What ranking found: the best files, and every file that matched (by
-/// its place in the list), among which a longer query is ranked next.
+/// The best matches and the indices of all matching files. A longer query
+/// searches only those indices.
 #[derive(Debug, Default)]
 pub struct Ranking {
     pub ranked: Vec<Ranked>,
     pub matched: Vec<u32>,
 }
 
-/// `words` lowercased, as ranking compares them.
+/// Lowercases `words` for ranking.
 pub fn lowercase(words: &str) -> String {
     words.trim().chars().flat_map(char::to_lowercase).collect()
 }
@@ -155,18 +156,18 @@ pub fn lowercase(words: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ranked {
     pub path: String,
-    /// The bytes of `path` the typed characters matched.
+    /// The bytes of `path` that match the typed characters.
     pub positions: Vec<usize>,
-    /// It matches strongly: the characters in a row, or each starting a
-    /// word.
+    /// Whether the match is strong. The characters are consecutive or
+    /// each starts a word.
     pub strong: bool,
 }
 
-/// The files of `files` that hold the characters of `query` in order
-/// (ignoring case), best first, at most `limit`: matches in the file's
-/// own name, at the start of a word and in a row count most. With nothing
-/// typed, the first files (the shallowest). Only `among` are looked at
-/// when given: those an earlier query matched, which a longer one extends.
+/// Returns up to `limit` files that contain the characters of `query` in
+/// order, ignoring case. Matches in the file name, at word boundaries, and
+/// in consecutive positions rank highest. An empty query returns the
+/// first files (the shallowest). When `among` is supplied, searches only
+/// the matches for the earlier query that this one extends.
 pub fn rank(files: &Files, among: Option<&[u32]>, query: &str, limit: usize) -> Ranking {
     let query = lowercase(query);
     if query.is_empty() {
@@ -190,8 +191,7 @@ pub fn rank(files: &Files, among: Option<&[u32]>, query: &str, limit: usize) -> 
         Some(among) => Box::new(among.iter().copied()),
         None => Box::new(all),
     };
-    // Scored without noting where the characters are: only the files
-    // shown need that.
+    // Only the files we display need match positions.
     let mut matched = Vec::new();
     let mut scored: Vec<(i64, u32)> = indices
         .filter_map(|index| {
@@ -201,7 +201,8 @@ pub fn rank(files: &Files, among: Option<&[u32]>, query: &str, limit: usize) -> 
             Some((score, index))
         })
         .collect();
-    // Best first, then shorter paths, then by name: the same order each time.
+    // Sort by descending score, then path length, then name to keep the
+    // order predictable.
     let path = |index: u32| files.listed[index as usize].path.as_str();
     let order = |a: &(i64, u32), b: &(i64, u32)| {
         b.0.cmp(&a.0)
@@ -241,10 +242,10 @@ struct Scan {
     first: Option<usize>,
 }
 
-/// How well a file matches `query` (lowercase), and whether strongly (its
-/// letters in a row, or each starting a word): `None` when its characters
-/// aren't all in it, in order. Where they matched goes to `positions`
-/// when given.
+/// Scores a match for the lowercase `query`. Returns `None` unless all
+/// characters appear in order. A strong match has consecutive characters
+/// or a word start at every match. Records the matching offsets in
+/// `positions` if supplied.
 fn score(
     listed: &Listed,
     query: &[char],
@@ -262,7 +263,8 @@ fn score(
         }
     };
     let mut score = scan.count + 10 * scan.word_starts + 5 * scan.in_a_row;
-    // Initials: every character typed starts a word ("pm" for parser/mod).
+    // Give initials extra weight when every character starts a word ("pm"
+    // for parser/mod).
     if scan.count > 1 && scan.word_starts == scan.count {
         score += 15;
     }
@@ -277,8 +279,8 @@ fn score(
     Some((score, strong))
 }
 
-/// The earliest match of `query` in the file from byte `from` on: each
-/// character after the last. `None` if they aren't all there.
+/// Finds the earliest match for `query` in the file path starting at byte
+/// `from`. Returns `None` unless every character matches in order.
 fn scan(
     listed: &Listed,
     query: &[char],
@@ -309,8 +311,8 @@ fn scan(
             positions.push(at);
         }
     };
-    // Most paths and most of what is typed are ASCII: the lowercase bytes,
-    // compared without allocating.
+    // Most paths and queries are ASCII. Compare lowercase bytes without
+    // allocating.
     if let Some(lower) = &listed.lower
         && query.iter().all(char::is_ascii)
     {
@@ -340,10 +342,9 @@ fn scan(
     wanted.peek().is_none().then_some(scan)
 }
 
-/// What is being mentioned in `text` with the caret at `caret`: the range
-/// from the "@" to the caret, and what was typed after the "@". The "@"
-/// starts the text or a word (after a space, or an opening bracket or
-/// quote), and nothing typed after it is a space.
+/// Returns the range from the @ to `caret` in `text` and the text typed
+/// after the @. A mention must start the text or follow a space, opening
+/// bracket, or opening quote. The text after the @ must contain no spaces.
 pub fn typed(text: &str, caret: usize) -> Option<(std::ops::Range<usize>, &str)> {
     let before = text.get(..caret)?;
     let at = before.rfind('@')?;
@@ -400,8 +401,8 @@ mod tests {
         );
     }
 
-    /// A folder with more files than the list keeps: the shallowest stay,
-    /// and hidden folders' files come last.
+    /// Keep the shallowest files if the list fills up. Files in hidden
+    /// folders come last.
     #[test]
     fn a_large_folder_keeps_its_shallowest_files() {
         let folder = tempfile::tempdir().unwrap();
@@ -433,7 +434,7 @@ mod tests {
             );
         }
         assert!(!listed.contains(&".cache/pip/a".to_string()));
-        // With room, a hidden folder's files come last.
+        // With space left, include files from hidden folders last.
         let all = super::list_within(root, 1000, 10_000);
         assert_eq!(all.last().map(String::as_str), Some(".cache/pip/a"));
     }

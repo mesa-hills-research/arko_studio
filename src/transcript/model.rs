@@ -1,16 +1,16 @@
-//! What a transcript shows of a session's feed, apart from how it's drawn:
-//! one agent's items (the main agent's, or a worker's), kept from the feed's
-//! snapshot and updates, and the rows a view makes of them.
+//! The transcript model tracks one agent's entries and the rows a view
+//! builds from them. It takes the main agent's or a worker's items from the
+//! session feed's snapshot and updates.
 //!
-//! The app shows one conversation at a time: a conversation marker (`/new`,
-//! `/resume`) starts the transcript over. A call's result block goes under
-//! its call rather than in a row of its own.
+//! The app shows one conversation at a time. A conversation marker (`/new`
+//! or `/resume`) resets the transcript. Each result block appears under its
+//! call rather than in a separate row.
 //!
-//! Quiet's rows are Arko's ([`quiet::rows`]), the same as the terminal's and
-//! the web page's. Neighbouring calls of a kind, or the reads and changes of
-//! one file, are one row that says what they did, and a thought between two
-//! calls of a row goes inside it. Every other thought is a line of its own,
-//! where it happened.
+//! Quiet uses the same Arko grouping rules as the terminal and web page
+//! ([`quiet::rows`]). Adjacent calls of the same kind or reads and changes
+//! to one file share a summary row. A thought between calls in the same row
+//! stays inside it. Other thoughts appear on separate lines in their
+//! original positions.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -24,22 +24,22 @@ use gpui_kit::SharedString;
 
 use crate::prefs::TranscriptView as View;
 
-/// Whose transcript a view shows.
+/// The agent whose transcript the view displays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentFilter {
-    /// The main agent's, with each worker as a card where it started.
+    /// The main transcript. Each worker has a card where it started.
     Main,
-    /// One worker's own transcript, by its id (`r1`).
+    /// A worker transcript selected by worker ID (`r1`).
     Worker(SharedString),
 }
 
 impl AgentFilter {
-    /// Whether the transcript keeps `item` at all (a view may still hide
-    /// it). The main transcript keeps the workers' calls, what went wrong
-    /// for them and their messages to the user, as the terminal does. What
-    /// the user wrote to a worker is that worker's own, and so are the cards
-    /// of the workers it started. (The main transcript has only the cards of
-    /// the main agent's workers.)
+    /// Returns whether the transcript keeps `item`. The view may still hide
+    /// it. Like the terminal, the main transcript keeps worker calls,
+    /// failures, and messages to the user. Messages from the user to a worker
+    /// and cards for workers it starts belong to that worker's transcript.
+    /// The main transcript has cards only for workers the main agent
+    /// started.
     fn keeps(&self, item: &Item) -> bool {
         match self {
             AgentFilter::Main => {
@@ -53,7 +53,7 @@ impl AgentFilter {
 }
 
 impl AgentFilter {
-    /// Whether `item` is of the agent whose transcript this is.
+    /// Returns whether `item` belongs to this transcript's agent.
     pub(crate) fn owns(&self, item: &Item) -> bool {
         match self {
             AgentFilter::Main => item.is_main(),
@@ -62,26 +62,26 @@ impl AgentFilter {
     }
 }
 
-/// Whether `item` is an agent's message to the user (`message_user`). A
-/// message an agent got has its sender in `from`.
+/// Returns whether `item` is a `message_user` message from an agent to the
+/// user. Incoming messages to an agent identify the sender in `from`.
 pub(crate) fn is_to_user(item: &Item) -> bool {
     item.is_to_user()
 }
 
-/// "r3 to you": the line over a worker's message to the user in the main
-/// transcript. The worker's own transcript doesn't repeat whose it is.
+/// Returns the label above a worker's message to the user in the main
+/// transcript ("r3 to you"). The worker's own transcript omits this label.
 pub(crate) fn to_you(filter: &AgentFilter, item: &Item) -> Option<String> {
     (matches!(filter, AgentFilter::Main) && !item.is_main() && is_to_user(item))
         .then(|| format!("{} to you", item.agent))
 }
 
-/// The bytes of calls' parameters and whole outputs a transcript keeps, the
-/// latest first: as much again as the feed keeps per lane (it keeps them for
-/// the latest calls only, and the transcript keeps what came in its
-/// updates).
+/// The byte limit for call parameters and complete outputs. The transcript
+/// keeps the newest first and has twice the feed's per-lane allowance. The
+/// feed retains these details only for recent calls. The transcript also
+/// keeps details received in updates.
 pub(crate) const KEPT_OUTPUTS: usize = 8 * 1024 * 1024;
 
-/// The bytes of `item` that count in [`KEPT_OUTPUTS`].
+/// Counts the bytes in `item` that contribute to [`KEPT_OUTPUTS`].
 fn kept_size(item: &Item) -> usize {
     [&item.parameters, &item.output, &item.whole]
         .into_iter()
@@ -89,36 +89,37 @@ fn kept_size(item: &Item) -> usize {
         .sum()
 }
 
-/// An item of the transcript, and the result block under it for a call.
+/// A transcript item and, for a call, the result block beneath it.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
     pub item: Item,
     pub result: Option<Item>,
-    /// A code run's code, the block Arko sends as the run starts, which its
-    /// result follows.
+    /// The code block Arko sends at the start of a code run before the
+    /// result.
     pub code: Option<Item>,
 }
 
-/// What updates changed, for the drawn side to follow.
+/// Changes the view needs to apply after feed updates.
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
-    /// Everything was replaced: a snapshot, or another conversation.
+    /// Whether a snapshot or a new conversation replaced the entire
+    /// transcript.
     pub reset: bool,
     pub added: Vec<u64>,
-    /// Entries whose text changed: appended to, or replaced.
+    /// IDs of entries with appended or replaced text.
     pub text: Vec<u64>,
-    /// Entries whose other fields changed: a call's status or result, a text
-    /// that became the reply.
+    /// IDs of entries with changes to other fields. A call may change status
+    /// or receive a result, or text may become the reply.
     pub changed: Vec<u64>,
     pub removed: Vec<u64>,
     pub workers: bool,
-    /// A background job started, changed or ended.
+    /// A background job started, changed, or ended.
     pub jobs: bool,
     pub activity: bool,
 }
 
 impl Changes {
-    /// Whether the rows may have to change.
+    /// Returns whether any rows might need to change.
     pub fn any(&self) -> bool {
         self.reset
             || !self.added.is_empty()
@@ -131,20 +132,19 @@ impl Changes {
     }
 }
 
-/// The items of one transcript, in the feed's order (by id).
+/// The items in one transcript in feed order (by ID).
 pub(crate) struct Model {
     filter: AgentFilter,
     entries: Vec<Entry>,
     workers: Vec<WorkerSummary>,
-    /// The session's background jobs, running or ended lately, in the order
-    /// they came.
+    /// Running and recently completed background jobs in arrival order.
     jobs: Vec<JobSummary>,
     activity: Activity,
-    /// The latest conversation marker: items before it are another
-    /// conversation's.
+    /// The latest conversation marker. Earlier items belong to another
+    /// conversation.
     cut: Option<u64>,
-    /// [`Self::last_reply`], once worked out for the entries as they are:
-    /// each reply row asks for it as it draws.
+    /// The cached result of [`Self::last_reply`] for the current entries.
+    /// Each reply row asks for it when drawn.
     last_reply: Cell<Option<Option<u64>>>,
     /// How many times the latest reply was sought through the entries.
     #[cfg(test)]
@@ -182,12 +182,12 @@ impl Model {
         self.workers.iter().find(|worker| worker.id == id)
     }
 
-    /// The background job `id`, while the feed keeps it.
+    /// Returns background job `id` while the feed retains it.
     pub fn job(&self, id: &str) -> Option<&JobSummary> {
         self.jobs.iter().find(|job| job.id == id)
     }
 
-    /// Where the entry `id` is, or would go.
+    /// Returns the position of entry `id` or its insertion point.
     pub fn position(&self, id: u64) -> Result<usize, usize> {
         self.entries
             .binary_search_by_key(&id, |entry| entry.item.id)
@@ -218,9 +218,9 @@ impl Model {
         };
     }
 
-    /// Whether `update` would change nothing here: an item the filter leaves
-    /// out, or text streamed into one, such as a worker's text in the main
-    /// transcript. (The activity comes apart from its update.)
+    /// Returns whether `update` leaves the model unchanged. Examples include
+    /// a filtered item or text streamed to one, such as worker output in the
+    /// main transcript. Activity arrives separately from its update.
     pub fn ignores(&self, update: &Update) -> bool {
         match update {
             Update::Item(item) | Update::Change(item) => {
@@ -234,7 +234,7 @@ impl Model {
         }
     }
 
-    /// Whether `activity` is the one the model has.
+    /// Returns whether `activity` matches the model's current activity.
     pub fn has_activity(&self, activity: &Activity) -> bool {
         self.activity == *activity
     }
@@ -247,7 +247,7 @@ impl Model {
     }
 
     pub fn apply(&mut self, update: Update, changes: &mut Changes) {
-        // Streamed text, workers, jobs and activity leave the replies where they
+        // Streamed text, workers, jobs, and activity leave the replies where they
         // are. The rest may move the latest.
         if !matches!(
             update,
@@ -276,9 +276,9 @@ impl Model {
                             changes.text.push(id);
                         }
                         let mut item = item;
-                        // The feed keeps a call's tool, parameters and output
-                        // for its latest calls only: a change of an older
-                        // one keeps what this transcript had.
+                        // The feed retains tool names, parameters, and output
+                        // only for recent calls. Updates to older calls
+                        // preserve the details already in the transcript.
                         let old = &mut entry.item;
                         item.tool = item.tool.or_else(|| old.tool.take());
                         item.parameters = item.parameters.or_else(|| old.parameters.take());
@@ -294,8 +294,7 @@ impl Model {
                             self.keep_outputs_within_budget();
                         }
                     }
-                    // A change of an item never seen: one from before this
-                    // client, or one the filter left out.
+                    // This item predates the client or was filtered out.
                     Err(_) => {
                         if self.add(item, changes) {
                             self.keep_outputs_within_budget();
@@ -322,8 +321,8 @@ impl Model {
                     !cut
                 });
             }
-            // Text a failed response streamed, which its retry streams again,
-            // or a note the agent read, which comes again where it read it.
+            // A retry streams the failed response's text again. A note
+            // reappears where the agent read it.
             Update::Remove { id } => {
                 if let Ok(ix) = self.position(id) {
                     self.entries.remove(ix);
@@ -367,7 +366,7 @@ impl Model {
         let main = matches!(self.filter, AgentFilter::Main);
         if item.kind == Kind::Conversation {
             if main && item.is_main() {
-                // Another conversation: what came before was the last one's.
+                // The earlier entries belong to the previous conversation.
                 self.cut = Some(item.id);
                 self.entries.clear();
                 self.entries.push(Entry {
@@ -419,9 +418,9 @@ impl Model {
         kept
     }
 
-    /// Lets go of the oldest calls' parameters and whole outputs past
-    /// [`KEPT_OUTPUTS`] bytes: the latest stay, and the older calls keep
-    /// their lines.
+    /// Drops parameters and complete outputs from the oldest calls beyond
+    /// [`KEPT_OUTPUTS`] bytes. Recent calls retain their details. Older
+    /// calls keep their summary lines.
     fn keep_outputs_within_budget(&mut self) {
         let size = |entry: &Entry| {
             kept_size(&entry.item)
@@ -445,9 +444,9 @@ impl Model {
         }
     }
 
-    /// Whether the user's message `item` can be edited, sent again or
-    /// branched from: one of the main agent's conversation that started a
-    /// turn, as the engine marks them.
+    /// Returns whether the user can edit, resend, or branch from `item`. The
+    /// engine must mark it as a user message that started a turn in the main
+    /// agent's conversation.
     pub fn is_changeable(item: &Item) -> bool {
         item.kind == Kind::User
             && item.is_main()
@@ -455,8 +454,8 @@ impl Model {
             && !is_refresh(item)
     }
 
-    /// Whether the conversation's first messages are missing: its first
-    /// message here isn't the conversation's first.
+    /// Returns whether the first message here comes after the start of the
+    /// conversation.
     pub fn starts_partway(&self) -> bool {
         self.entries
             .iter()
@@ -465,7 +464,7 @@ impl Model {
             .is_some_and(|item| item.message_index != Some(0))
     }
 
-    /// The latest message of the user's that can be edited.
+    /// Returns the ID of the latest editable user message.
     pub fn last_message(&self) -> Option<u64> {
         self.entries
             .iter()
@@ -474,8 +473,8 @@ impl Model {
             .map(|entry| entry.item.id)
     }
 
-    /// The main agent's latest reply, if a message of the user's that can
-    /// be sent again comes before it: the reply Regenerate replaces.
+    /// Returns the main agent's latest reply if it follows a user message
+    /// that can be resent. Regenerate replaces this reply.
     pub fn last_reply(&self) -> Option<u64> {
         if let Some(known) = self.last_reply.get() {
             return known;
@@ -492,8 +491,8 @@ impl Model {
         let start = self.position(message).ok()?;
         let mut last = None;
         for (item, in_refresh) in self.runs_after(start) {
-            // A cache refresh's answer ("Acknowledged") isn't a reply to
-            // send again: the engine sends the user's last message.
+            // Regenerate resends the latest user message, so a cache refresh
+            // response ("Acknowledged") isn't an eligible reply.
             if item.kind == Kind::Reply && !in_refresh {
                 last = Some(item.id);
             }
@@ -501,9 +500,9 @@ impl Model {
         last
     }
 
-    /// The user's latest message, when its turn ended without a reply
-    /// (stopped, or failed after its retries) and nothing runs. Regenerate
-    /// sends it again from the turn's last line.
+    /// Returns the latest user message if nothing is running and the turn
+    /// stopped or failed after retries without a reply. Regenerate on the
+    /// last line of the turn resends that message.
     pub fn regenerable_message(&self) -> Option<u64> {
         if self.busy_reason().is_some() || self.last_reply().is_some() {
             return None;
@@ -511,9 +510,9 @@ impl Model {
         self.last_message()
     }
 
-    /// How many messages come after the user's message `id`: the user's,
-    /// and one reply per turn (cache refreshes and their answers left out).
-    /// Older items without a turn are grouped by their place.
+    /// Counts user messages and one reply per turn after user message `id`.
+    /// Excludes cache refreshes and their replies. Groups older items
+    /// without turn information by position.
     pub fn messages_after(&self, id: u64) -> usize {
         let Ok(start) = self.position(id) else {
             return 0;
@@ -540,9 +539,9 @@ impl Model {
         count
     }
 
-    /// The main agent's items after the entry at `start`, each with whether
-    /// it is part of a cache refresh: the refresh message, and what follows
-    /// it until its turn ends or the user writes again.
+    /// Returns the main agent's items after `start` and flags those in a
+    /// cache refresh. The refresh includes the message and everything after
+    /// it until the turn ends or the user writes again.
     fn runs_after(&self, start: usize) -> impl Iterator<Item = (&Item, bool)> {
         let mut in_refresh = false;
         self.entries[start + 1..]
@@ -561,8 +560,8 @@ impl Model {
             })
     }
 
-    /// Why the conversation can't be changed now: a turn runs, or workers
-    /// do.
+    /// Returns the reason the conversation can't be changed (a running turn
+    /// or active workers) or `None` if changes are allowed.
     pub fn busy_reason(&self) -> Option<&'static str> {
         if self.activity.working {
             Some("Wait for the turn to end")
@@ -573,9 +572,9 @@ impl Model {
         }
     }
 
-    /// Whether the agent of `entry` still writes it: the latest of that
-    /// agent's entries while the agent works. For thinking, which shows
-    /// "Thinking…" until then.
+    /// Returns whether the agent is still writing `entry`. While an agent
+    /// works, its latest entry counts as streaming. A streaming thought
+    /// shows "Thinking…".
     pub fn is_streaming(&self, ix: usize) -> bool {
         let entry = &self.entries[ix];
         let agent = &entry.item.agent;
@@ -593,8 +592,8 @@ impl Model {
         }
     }
 
-    /// The thought of the agent shown that streams, its latest output while
-    /// it works.
+    /// Returns the displayed agent's streaming thought if it's the latest
+    /// output while the agent works.
     pub fn live_thought(&self) -> Option<u64> {
         let ix = self
             .entries
@@ -618,8 +617,8 @@ impl Model {
             .map(|item| item.id)
     }
 
-    /// What the agent shown is under way with while it works (the model or
-    /// a call of its that runs), by its latest output.
+    /// Determines from the displayed agent's latest output whether it's
+    /// waiting on the model or a running call.
     pub fn waiting(&self) -> Waiting {
         let busy = match &self.filter {
             AgentFilter::Main => self.activity.working && self.activity.question.is_none(),
@@ -661,7 +660,7 @@ impl Model {
                 Kind::User | Kind::Turn | Kind::Conversation | Kind::Question => {
                     Waiting::Yes(after)
                 }
-                // Its row says "Thinking…", where the view shows it.
+                // The thought row shows "Thinking…" if visible.
                 Kind::Thinking => Waiting::Yes(after),
                 Kind::Text | Kind::Message => Waiting::AfterText(after),
                 _ => Waiting::No,
@@ -671,27 +670,26 @@ impl Model {
     }
 }
 
-/// What the agent shown waits on ([`Model::waiting`]), after which of its
-/// entries (0 before any).
+/// The state returned by [`Model::waiting`] and the ID of the entry it
+/// follows (0 before the first entry).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Waiting {
-    /// Nothing, or the user's answer to a question.
+    /// No wait or a wait for the user to answer a question.
     No,
-    /// A call of its that runs, the latest. The call's row says so where
-    /// it's the last row, and else the line at the end does ([`rows`]).
+    /// The latest running call. Its row indicates the wait if it's last.
+    /// Otherwise a line at the end does ([`rows`]).
     Call(u64),
-    /// The model, after the user's message, a call's result or thinking
-    /// (whose row, where the view shows it, says so itself).
+    /// A wait for the model after a user message, a call result, or a
+    /// thought. A visible thought row indicates the wait itself.
     Yes(u64),
-    /// The model, unless its text still comes: the text shows it's busy
-    /// while it grows.
+    /// A possible wait for the model after text. While the text is growing,
+    /// the text itself indicates activity.
     AfterText(u64),
 }
 
-/// Whether `item` goes beside its agent's output rather than after it, as
-/// the feed places it: what the user typed that the agent hasn't read (a
-/// note, a command, a line waiting for a turn), Arko's output and a
-/// worker's card. The agent's text and thinking go on above it.
+/// Returns whether the feed places `item` beside the agent's output. Unread
+/// notes, commands, messages waiting for a turn, Arko output, and worker
+/// cards appear this way. The agent's text and thinking continue above them.
 fn is_aside(item: &Item) -> bool {
     match item.kind {
         Kind::Output | Kind::WorkerLine => true,
@@ -702,7 +700,7 @@ fn is_aside(item: &Item) -> bool {
     }
 }
 
-/// How a view shows an entry.
+/// How a view displays an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Show {
     Hidden,
@@ -711,16 +709,16 @@ pub(crate) enum Show {
     Count,
 }
 
-/// Whether `item` is a call that started its worker at once, which the Quiet
-/// view leaves out because the worker's card stands for it. A call still
-/// running, queued or refused has no worker yet, so it shows.
+/// Returns whether `item` started a worker immediately. Quiet shows the
+/// worker card instead of this call. Running, queued, or refused calls have
+/// no worker yet and remain visible.
 fn is_start(item: &Item) -> bool {
     item.kind == Kind::Call && item.started.is_some()
 }
 
-/// What `view` shows of an item of the agent whose transcript it is, the
-/// main agent's in the main transcript and a worker's in its own. One rule
-/// serves both, so a worker's transcript can't differ from the selected view.
+/// Returns how `view` displays an item from the transcript's own agent. The
+/// same rules apply to the main agent and to workers in their own
+/// transcripts.
 fn shows(view: View, item: &Item) -> Show {
     let warning = item.level.is_some_and(|level| level != Level::Info);
     match view {
@@ -758,10 +756,9 @@ pub(crate) fn show(filter: &AgentFilter, view: View, item: &Item) -> Show {
         return Show::Item;
     }
     let warning = item.level.is_some_and(|level| level != Level::Info);
-    // A worker's message to the user shows in every view of the main
-    // transcript. Its calls, what went wrong for it and its stop show in
-    // Full. Its text, its report and what the user wrote to it are its own
-    // transcript's.
+    // Every view of the main transcript shows worker messages to the user.
+    // Full also shows worker calls, failures, and stops. Worker text, reports,
+    // and messages from the user belong to the worker's own transcript.
     if is_to_user(item) {
         return Show::Item;
     }
@@ -772,9 +769,8 @@ pub(crate) fn show(filter: &AgentFilter, view: View, item: &Item) -> Show {
     }
 }
 
-/// A row of the transcript's list. Rows keep their key while their entry
-/// changes, so the list keeps their place and measured height. A key that
-/// changes replaces the row.
+/// A transcript row. A stable key preserves the row's position and measured
+/// height as its entry changes. Changing the key replaces the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RowKey {
     /// Where the conversation began (`/new`, `/resume`).
@@ -783,9 +779,9 @@ pub(crate) enum RowKey {
     /// A message that only kept the prompt cache warm, and its reply, as
     /// one quiet line.
     Refresh(u64),
-    /// One top-level Markdown block of an entry's text: `generation` changes
-    /// when the text is replaced rather than appended to, `source` when it
-    /// shows its source.
+    /// One top-level Markdown block. Replacing text changes `generation` but
+    /// appending doesn't. `source` indicates whether the block shows its
+    /// source.
     Block {
         id: u64,
         generation: u32,
@@ -794,7 +790,8 @@ pub(crate) enum RowKey {
     },
     /// The hover actions under a reply.
     Actions(u64),
-    /// A thought's first line, while it's closed. Open, its blocks show.
+    /// The first line of a collapsed thought. An open thought shows its
+    /// blocks.
     Thinking(u64),
     /// A call's line as Full writes it, and its details when it's open.
     Call(u64),
@@ -814,7 +811,8 @@ pub(crate) enum RowKey {
 }
 
 impl RowKey {
-    /// The entry the row is of (the first of a group's or a count's run).
+    /// Returns the entry ID for the row. For a group or count this is the
+    /// first entry in the run.
     pub fn entry(self) -> u64 {
         match self {
             RowKey::Separator(id)
@@ -836,18 +834,16 @@ impl RowKey {
     }
 }
 
-/// Rows `range` of the old list give way to `count` new ones.
+/// A range of old rows and the number of new rows that replace them.
 pub(crate) type RowChange = (Range<usize>, usize);
 
-/// The runs of `old` that change to make `new`, first to last: each a range
-/// of `old`, and how many rows of `new` take its place. Rows in both, in the
-/// same order, stay: the second list says where each went, from `old` to
-/// `new`.
+/// Returns the changes from `old` to `new` in order. Each change pairs a
+/// range in `old` with the number of replacement rows in `new`. The second
+/// list maps old to new indices for rows that keep their relative order.
 pub(crate) fn row_changes(old: &[Row], new: &[Row]) -> (Vec<RowChange>, Vec<(usize, usize)>) {
-    // Rows change near the end, mostly: the rows before and after the
-    // change are in both lists in the same places, and only those between
-    // are looked up by key. (A key is in a list once, so a row of one end
-    // can't be one of those between in the other list.)
+    // Most changes occur near the end. Only the rows between the common
+    // prefix and suffix need key lookups. Each key occurs once per list, so
+    // a row at either end can't also be in the middle of the other list.
     let start = old
         .iter()
         .zip(new)
@@ -888,32 +884,33 @@ pub(crate) fn row_changes(old: &[Row], new: &[Row]) -> (Vec<RowChange>, Vec<(usi
     (changes, kept)
 }
 
-/// The space above a row, by what it follows.
+/// The space above a row based on the preceding row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gap {
     None,
-    /// Between two closed lines of work, and between a row's line and the
-    /// first of what it holds on its rail.
+    /// Between collapsed work lines or between a row and the first item on
+    /// its rail.
     Stack,
-    /// Between the paragraphs of an open thought, before reply actions or
-    /// the turn's footer.
+    /// Between paragraphs of an expanded thought, before reply actions, or
+    /// before the turn footer.
     Small,
-    /// Between what is said and the work, and below anything open.
+    /// Between text and work or below expanded content.
     Apart,
-    /// Between the paragraphs of what is said.
+    /// Between paragraphs of text.
     Section,
-    /// Before a message of the user's: a new turn.
+    /// A new turn begins before a user message.
     Turn,
 }
 
-/// Whether a row stands on the rail of the open Quiet row above it.
+/// Whether a row sits on the rail of the open Quiet row above it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rail {
     No,
-    /// The first thing on the rail, which starts under the gap above it.
+    /// The first row on a rail. The rail starts below the gap above this
+    /// row.
     First,
-    /// What follows another thing on the rail, which runs through the gap
-    /// above it.
+    /// A subsequent row on the rail. The rail continues through the gap
+    /// above the row.
     Next,
 }
 
@@ -924,21 +921,21 @@ pub(crate) struct Row {
     pub rail: Rail,
 }
 
-/// What kind of row a row is, for the spacing.
+/// Row categories for spacing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
     Separator,
     User,
-    /// What is said, the agent's text, a question, an output.
+    /// Agent text, a question, or output.
     Said,
     /// A worker's card.
     Card,
-    /// A closed line of work, a call's, a Quiet row's or a thought's, a
-    /// notice, "Working…".
+    /// A notice or "Working…". Also covers collapsed calls, Quiet rows, and
+    /// thoughts.
     Work,
-    /// A line of work that is open, with what it holds.
+    /// An expanded work line with its contents.
     Open,
-    /// A block of an open thought, its first or one after it.
+    /// The first or a subsequent block of an expanded thought.
     Thought {
         first: bool,
     },
@@ -950,9 +947,8 @@ fn gap(previous: Option<Class>, next: Class) -> Gap {
     let Some(previous) = previous else {
         return Gap::None;
     };
-    // An open item has the gap above it that it has closed, so opening or
-    // closing it moves nothing above it. Its gap below comes from it as the
-    // row before.
+    // Keep the same gap above an item when it expands or collapses so rows
+    // above it stay still. The gap below depends on the expanded state.
     let next = match next {
         Class::Open | Class::Thought { first: true } => Class::Work,
         next => next,
@@ -973,21 +969,21 @@ fn gap(previous: Option<Class>, next: Class) -> Gap {
     }
 }
 
-/// What a Quiet row shows ([`quiet::rows`]), by its first call.
+/// A Quiet row identified by its first call ([`quiet::rows`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QuietRow {
     pub words: quiet::Words,
-    /// Its calls and the thinking between them, by entry, in order.
+    /// The entry IDs of calls and intervening thoughts in order.
     pub members: Vec<u64>,
-    /// It holds several calls, each of which shows as its Full line on the
-    /// row's rail when the row is open. A row of one call shows the call's
-    /// detail and content there.
+    /// Whether the row groups multiple calls. Opening a group shows each
+    /// call's Full line on the rail. Opening a single call shows its details
+    /// and content there instead.
     pub merged: bool,
-    /// It has more to show than its words.
+    /// Whether the row has more than its summary to show.
     pub opens: bool,
 }
 
-/// A turn's calls, counted in one line (Messages).
+/// Call counts for a turn on one line in Messages.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Count {
     pub calls: usize,
@@ -995,59 +991,59 @@ pub(crate) struct Count {
     pub running: usize,
 }
 
-/// The rows a view shows, and what its Quiet rows and counts say.
+/// The visible rows with their Quiet summaries and call counts.
 #[derive(Debug, Default)]
 pub(crate) struct Laid {
     pub rows: Vec<Row>,
-    /// Each Quiet row, by its first call.
+    /// Quiet rows keyed by first call.
     pub quiet: HashMap<u64, QuietRow>,
-    /// Each count of a turn's calls (Messages), by its first call.
+    /// Call counts in Messages keyed by the first call in each turn.
     pub counts: HashMap<u64, Count>,
-    /// The entries Messages shows as Quiet does, the work of the turns
-    /// whose counts the reader opened.
+    /// Entries displayed in Quiet format under expanded turn counts in
+    /// Messages.
     pub seen_quiet: HashSet<u64>,
-    /// The thoughts open by default that show as their line, which holds
-    /// all of each ([`shows_whole`]).
+    /// Thoughts that would open by default but fit on a single line
+    /// ([`shows_whole`]).
     pub thought_lines: HashSet<u64>,
 }
 
-/// Whether a thought shows whole rather than as its line. That is as the
-/// reader chose, else as thinking shows by `default` (open with Expand
-/// thinking, in Full), but on its line where that holds all of it.
+/// Returns whether to expand a thought instead of showing its summary line.
+/// The reader's choice takes precedence. Otherwise `default` (Expand
+/// thinking in Full) applies unless the whole thought fits on its line.
 pub(crate) fn shows_whole(chosen: Option<bool>, default: bool, on_its_line: bool) -> bool {
     chosen.unwrap_or(default && !on_its_line)
 }
 
-/// What the rows depend on besides the entries.
+/// Inputs to row layout besides the entries.
 pub(crate) struct Layout<'a> {
     pub view: View,
     /// Thinking shows open unless the reader closes it (Full only).
     pub expand_thinking: bool,
-    /// The number of Markdown blocks of an entry's text so far, and the
-    /// generation of its document.
+    /// The current Markdown block count and document generation for an
+    /// entry.
     pub blocks: &'a dyn Fn(u64) -> (usize, u32),
     /// The reader's choice for an entry's thinking or a call's details, if
     /// any.
     pub expanded: &'a dyn Fn(u64) -> Option<bool>,
     /// The reader's choice for a Quiet row, by its first call.
     pub group_open: &'a dyn Fn(u64) -> Option<bool>,
-    /// The calls of Quiet rows of one call that the reader opened, and the
-    /// thoughts the reader opened on lines of their own, which keep their
-    /// form ([`quiet::Call::sealed`], [`quiet::Step::Other`]).
+    /// Single-call Quiet rows and standalone thoughts that the reader
+    /// opened. These keep their form ([`quiet::Call::sealed`],
+    /// [`quiet::Step::Other`]).
     pub sealed: &'a dyn Fn(u64) -> bool,
-    /// Whether the reader opened a turn's count (Messages), by its first
-    /// call. The turn's work shows under it from there, as Quiet shows it.
+    /// Whether the reader opened a turn's count in Messages, keyed by the
+    /// first call. The work for that turn appears below the count in Quiet
+    /// format.
     pub count_open: &'a dyn Fn(u64) -> bool,
     /// Whether an entry's text shows as its source.
     pub source: &'a dyn Fn(u64) -> bool,
-    /// Whether a thought's line holds all of it, where the rows are drawn
-    /// now. `false` until the list's width and the fonts are known.
+    /// Whether the entire thought fits on one line at the current width.
+    /// Returns `false` until the list width and fonts are known.
     pub thought_fits: &'a dyn Fn(u64) -> bool,
-    /// The oldest entry ready to show, when older ones are still being made
-    /// ready: the rows start there.
+    /// The oldest entry ready for display. Rows start here while earlier
+    /// entries are still being prepared.
     pub first: Option<u64>,
-    /// "Working…" below the agent's output, by the agent's entry it follows
-    /// ([`Waiting`]).
+    /// The ID of the agent entry followed by "Working…" ([`Waiting`]).
     pub working: Option<u64>,
 }
 
@@ -1095,7 +1091,8 @@ impl Rows<'_> {
         }
     }
 
-    /// A thought's rows, its line or, open, its text.
+    /// Builds a thought's rows. A collapsed thought shows one line and an
+    /// open thought shows its text.
     fn thinking(&mut self, id: u64, view: View) {
         let default = self.layout.expand_thinking && view == View::Full;
         let chosen = (self.layout.expanded)(id);
@@ -1165,9 +1162,9 @@ impl Rows<'_> {
         }
     }
 
-    /// A Quiet row of the entries `members` (indexes of `entries`), and
-    /// open, what its calls and thinking show on its rail when it holds
-    /// several.
+    /// Builds a Quiet row from `members` (indices into `entries`). Expanding
+    /// a group with multiple calls also shows the calls and thoughts on its
+    /// rail.
     fn quiet_row(&mut self, row: quiet::Row, members: Vec<usize>, entries: &[Entry]) {
         let Some(&first) = members.first() else {
             return;
@@ -1204,23 +1201,23 @@ impl Rows<'_> {
     }
 }
 
-/// Whether `item` is a card of the agent's questions with their states (an
-/// ask from before questions had them shows as its text).
+/// Returns whether `item` is a question card with individual question
+/// states. Older requests without states appear as text.
 pub(crate) fn has_questions(item: &Item) -> bool {
     item.questions
         .as_ref()
         .is_some_and(|questions| !questions.is_empty())
 }
 
-/// Whether `item` belongs in a run of the shown agent's work, which Quiet's
-/// rows merge, its calls and its thinking between them. A call the Quiet
-/// view leaves out ([`is_start`]) isn't in it, so it neither joins a row
-/// nor ends one.
+/// Returns whether `item` belongs to the displayed agent's run of calls and
+/// intervening thoughts. Quiet merges these into rows. Calls omitted by
+/// Quiet ([`is_start`]) neither join nor end a row.
 fn in_run(filter: &AgentFilter, item: &Item) -> bool {
     filter.owns(item) && matches!(item.kind, Kind::Call | Kind::Thinking) && !is_start(item)
 }
 
-/// Whether `item` is a message that only kept the prompt cache warm.
+/// Returns whether `item` is a message sent only to keep the prompt cache
+/// warm.
 pub(crate) fn is_refresh(item: &Item) -> bool {
     item.is_main()
         && item.kind == Kind::User
@@ -1230,8 +1227,8 @@ pub(crate) fn is_refresh(item: &Item) -> bool {
                 == "(Arko: this message only keeps the prompt cache warm. Reply with \"Acknowledged\" and nothing else.)")
 }
 
-/// Where the transcript goes on after the cache refresh at `ix`: past the
-/// agent's answer to it ("Acknowledged") and its turn's footer.
+/// Returns the position after the cache refresh at `ix`, skipping the
+/// agent's answer ("Acknowledged") and the turn footer.
 fn after_refresh(entries: &[Entry], ix: usize) -> usize {
     let mut next = ix + 1;
     while let Some(entry) = entries.get(next) {
@@ -1262,9 +1259,9 @@ enum Unit {
     Refresh(usize),
     /// A turn's count of calls (Messages), by its first call.
     Count(u64),
-    /// A note the agent hasn't read, by its index, which shows at the end
-    /// and none here. Quiet's rows take it as beside the agent's work, so a
-    /// long call it came below while it ran keeps its own row.
+    /// An unread note identified by index. It appears at the end rather than
+    /// here. Quiet treats the note as separate from the work so a long call
+    /// running above the note keeps its own row.
     Waiting(usize),
 }
 
@@ -1366,7 +1363,7 @@ fn step<'a>(entry: &'a Entry, layout: &Layout) -> quiet::Step<'a> {
     }
 }
 
-/// The rows `view` shows of `model`.
+/// Builds the rows for `model` in `view`.
 pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
     let filter = model.filter();
     let view = layout.view;
@@ -1374,17 +1371,17 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
     let start = layout
         .first
         .map_or(0, |first| model.position(first).unwrap_or_else(|ix| ix));
-    // Notes the agent hasn't read wait at the end, below its output and
-    // above "Working…", until they come again where it read them. Those
-    // older than the entries ready to show wait there too.
+    // Unread notes wait below the output and above "Working…" even if they
+    // predate the loaded entries. Once read, they appear where the agent
+    // read them.
     let waits = |at: usize| {
         let item = &entries[at].item;
         item.pending && show(filter, view, item) != Show::Hidden
     };
     let mut waiting: Vec<usize> = (0..start).filter(|at| waits(*at)).collect();
     let counted = (view == View::Messages).then(|| counted(model, start));
-    // The counts the reader opened so far, whose turns show from there as
-    // Quiet shows them.
+    // The turn counts the reader has opened so far. Their turns use the
+    // Quiet layout from that point on.
     let mut opened: HashSet<u64> = HashSet::new();
     let mut seen_quiet = HashSet::new();
     let mut units = Vec::with_capacity(entries.len().saturating_sub(start));
@@ -1412,8 +1409,9 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
                     opened.insert(first);
                 }
             }
-            // Under an open count the turn's work shows as Quiet shows it.
-            // The rest, its footer too, keeps to Messages.
+            // An expanded count shows the turn's work in Quiet format. The
+            // rest of the turn, including its footer, stays in Messages
+            // format.
             let work = matches!(item.kind, Kind::Call | Kind::Thinking | Kind::Notice);
             if work
                 && counted
@@ -1431,8 +1429,8 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
         }
         ix += 1;
     }
-    // Quiet's rows take each run of work, the calls and the thinking
-    // between two other things shown.
+    // Group each run of calls and thoughts between other visible items into
+    // Quiet rows.
     let pieces = if units.iter().any(|unit| matches!(unit, Unit::Work(_))) {
         let steps: Vec<quiet::Step> = units
             .iter()
@@ -1488,9 +1486,9 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
     for ix in waiting {
         rows.entry(&entries[ix], view);
     }
-    // What the agent goes on with, unless its thought, the live line, says
-    // it. It stands below the notes the agent hasn't read, so a note keeps
-    // its row as "Working…" comes and goes and as the agent reads it.
+    // Use the live thought instead of "Working…" when visible. Place
+    // "Working…" below pending notes to keep their rows stable as the
+    // indicator appears or disappears and the agent reads the notes.
     if let Some(after) = layout.working {
         let thinking = model
             .entry(after)
@@ -1502,13 +1500,14 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
             rows.push(RowKey::Working(after), Class::Work);
         }
     } else if let Waiting::Call(latest) = model.waiting() {
-        // A call that runs on the last row is the live line, also while a
-        // call beside it waits to join it. The line at the end stands for a
-        // call no row shows, as one that Messages counts or a long call that
-        // waits to join the Quiet row before it ([`quiet::STAND`]). It also
-        // stands where rows came after the row of the call that runs (a
-        // notice, a lead's message, a note waiting). It says what the latest
-        // call does, by its key.
+        // A running call on the last row already indicates activity even if
+        // another call is waiting to join it. Otherwise show a line at the
+        // end keyed to the latest running call.
+        //
+        // Messages can hide a call in a count. A long call can also wait to
+        // join the preceding Quiet row ([`quiet::STAND`]). Even a visible
+        // call needs a live line if a notice, a message from the lead, or a
+        // pending note follows it.
         let shown = model
             .running_calls()
             .find_map(|id| holder(&rows.out, &rows.quiet, id))
@@ -1526,9 +1525,9 @@ pub(crate) fn rows(model: &Model, layout: &Layout) -> Laid {
     }
 }
 
-/// Where among `rows` the row of the call `id` is, the call's own or the
-/// Quiet row that holds it (`quiet`). What an open Quiet row holds on its
-/// rail is that row's.
+/// Returns the row index for call `id` in `rows`. The call can have its own
+/// row or belong to a Quiet row in `quiet`. Calls on an expanded row's rail
+/// belong to that row.
 fn holder(rows: &[Row], quiet: &HashMap<u64, QuietRow>, id: u64) -> Option<usize> {
     rows.iter().rposition(|row| {
         row.rail == Rail::No
@@ -1542,9 +1541,8 @@ fn holder(rows: &[Row], quiet: &HashMap<u64, QuietRow>, id: u64) -> Option<usize
     })
 }
 
-/// Whether rows came after the row at `at`, besides the agent's other
-/// calls side by side with its call and what an open Quiet row holds on
-/// its rail.
+/// Returns whether other rows follow row `at`. Ignores parallel calls from
+/// the same agent and rows on an expanded Quiet row's rail.
 fn came_after(rows: &[Row], at: usize) -> bool {
     rows[at + 1..].iter().any(|row| {
         row.rail == Rail::No
@@ -1555,7 +1553,8 @@ fn came_after(rows: &[Row], at: usize) -> bool {
     })
 }
 
-/// Whether `rows` show "Working…", which is last when it shows.
+/// Returns whether `rows` ends with "Working…". If present, it's always
+/// last.
 pub(crate) fn shows_working(rows: &[Row]) -> bool {
     rows.last()
         .is_some_and(|row| matches!(row.key, RowKey::Working(_)))
@@ -1589,9 +1588,9 @@ mod tests {
         model.entries().iter().map(|entry| entry.item.id).collect()
     }
 
-    /// The model keeps the session's background jobs, from the snapshot and
-    /// as their summaries come, and forgets those that ended first once
-    /// more than [`ENDED_JOBS`] ended. Those running stay.
+    /// Checks that the model tracks background jobs from the snapshot and
+    /// subsequent updates. It retains running jobs and the latest
+    /// [`ENDED_JOBS`] completed jobs.
     #[test]
     fn background_jobs_come_with_the_snapshot_and_their_updates() {
         use arko::remote::{Feed, JobKind, JobStart, JobState, MAIN_AGENT};
@@ -1809,8 +1808,8 @@ mod tests {
     #[test]
     fn the_parameters_of_the_oldest_calls_go_past_the_budget_too() {
         let mut model = model(Vec::new());
-        // Twenty files of 1 MB written, as their calls come from the feed:
-        // the call with its parameters, then its change with the result.
+        // Simulate twenty 1 MB file writes in feed order. Each call arrives
+        // with its parameters followed by an update with the result.
         let file = "x".repeat(1024 * 1024);
         for id in 1..=20 {
             let mut call = item(id, Kind::Call, "main", "write a.rs");
@@ -1841,9 +1840,9 @@ mod tests {
         assert!(kept <= KEPT_OUTPUTS, "{kept}");
     }
 
-    /// A worker's stop shows in the main transcript's Full view, whether the
-    /// user stopped the worker or its starter's stop did, and the worker's
-    /// other Info notices stay in its own transcript.
+    /// Checks that Full shows a worker stop in the main transcript whether
+    /// the user stopped the worker directly or stopped its parent. Other
+    /// Info notices stay in the worker transcript.
     #[test]
     fn a_workers_stop_shows_in_the_main_transcript() {
         let mut stop =
@@ -1861,9 +1860,9 @@ mod tests {
         );
     }
 
-    /// The main transcript keeps the workers' calls and what went wrong for
-    /// them. What the user wrote to a worker is the worker's transcript's
-    /// alone, as are its text and report.
+    /// Checks that the main transcript retains worker calls and failures.
+    /// Only the worker's own transcript shows user messages to that worker,
+    /// its text, and its report.
     #[test]
     fn the_main_transcript_keeps_what_the_workers_calls_need() {
         let mut to_worker = item(5, Kind::User, "r1", "use plan B");
@@ -1952,9 +1951,9 @@ mod tests {
         );
     }
 
-    /// Quiet's rows merge the calls of a kind that follow one another, and
-    /// a thought between two calls of a row goes inside it. Messages counts
-    /// a turn's calls in one line, where its first call is.
+    /// Checks that Quiet groups consecutive calls of the same kind with any
+    /// intervening thoughts. Messages counts a turn's calls in one line at
+    /// the first call's position.
     #[test]
     fn quiet_merges_calls_of_a_kind_and_messages_counts_a_turn() {
         let mut text = item(5, Kind::Text, "main", "now the rest");
@@ -1988,8 +1987,8 @@ mod tests {
         assert_eq!(laid.quiet[&2].members, [2, 3, 4]);
         assert_eq!(laid.quiet[&6].words.text, "Read 4 files in src");
         assert_eq!(laid.quiet[&6].members, [6, 7, 8, 9, 10]);
-        // Open, a row of several shows its calls and the thought between
-        // them on its rail.
+        // Expanding the group shows its calls and the intervening thought on
+        // the rail.
         let open = Layout {
             group_open: &|id| (id == 6).then_some(true),
             ..layout(View::Quiet)
@@ -2027,9 +2026,9 @@ mod tests {
         assert_eq!(keys(&model, View::Full).len(), 11);
     }
 
-    /// A thought before a row's first call, or after its last, is a line of
-    /// its own, where it happened. One the reader opened there stays there
-    /// when the next call comes, which starts a row of its own.
+    /// Checks that a thought before the first call or after the last keeps
+    /// its own line in the original position. If the reader opened it, the
+    /// next call starts a separate row.
     #[test]
     fn a_thought_goes_in_a_row_only_between_its_calls() {
         let model = model(vec![
@@ -2097,10 +2096,10 @@ mod tests {
         );
     }
 
-    /// A thought that opens by itself (Full, with Expand thinking on) has
-    /// a closed line's gap above it while it streams, before its text has
-    /// blocks, once it ends on its line and shown whole, so its line never
-    /// moves. What follows it shown whole stands apart from it.
+    /// Checks that Expand thinking in Full keeps a thought's line still. The
+    /// gap above matches a closed line while the thought streams before it
+    /// has blocks, when it ends on one line, and when it expands in full. An
+    /// expanded thought has a larger gap below.
     #[test]
     fn a_thought_that_opens_by_itself_keeps_its_place() {
         let mut model = model(vec![
@@ -2152,10 +2151,9 @@ mod tests {
         assert_eq!(gap_of(&model, &more, RowKey::Call(4)), Some(Gap::Apart));
     }
 
-    /// How long the rows of a long session take to make in each view, and
-    /// how the time grows with one long run of calls with a thought before
-    /// each, which grows as the run does. A measurement, so run it in
-    /// release:
+    /// Measures how long each view takes to build rows for a long session.
+    /// For Quiet, also measures how that time grows with the number of calls
+    /// in one run with a thought before each call. Run in release mode:
     ///
     /// ```sh
     /// cargo test --release --lib the_rows_of_a_long_session -- --ignored --nocapture
@@ -2271,8 +2269,8 @@ mod tests {
         );
     }
 
-    /// A `start_agent` call as the feed has it: it names its worker once it
-    /// started one at once.
+    /// Builds a `start_agent` call as the feed reports it. A call that
+    /// starts a worker immediately names that worker.
     fn start_call(id: u64, lane: &str, status: CallStatus, started: Option<&str>) -> Item {
         let mut call = item(id, Kind::Call, lane, "start worker");
         call.status = Some(status);
@@ -2286,9 +2284,9 @@ mod tests {
         card
     }
 
-    /// Quiet leaves out the call that started a worker, whose card stands for
-    /// it. A call still running, queued or refused shows, and Full and
-    /// Messages keep every call, in a worker's own transcript too.
+    /// Checks that Quiet shows the worker's card in place of the call that
+    /// started it. Running, queued, or refused calls stay visible. Full and
+    /// Messages keep every call even in a worker's own transcript.
     #[test]
     fn quiet_leaves_out_the_call_that_started_a_worker() {
         let items = vec![
@@ -2327,8 +2325,8 @@ mod tests {
                 RowKey::Call(7),
             ]
         );
-        // One count for the turn's calls, where its first is, and at the end
-        // the live line of the call that runs, which the count counts.
+        // The turn's call count appears at its first call. The live line at
+        // the end represents the running call included in that count.
         assert_eq!(
             keys(&main, View::Messages),
             [
@@ -2347,8 +2345,8 @@ mod tests {
         for call in &items[3..6] {
             assert_eq!(show(&filter, View::Quiet, call), Show::Item);
         }
-        // r1's own transcript follows the view: the card of r2 stands for the
-        // call that started it in Quiet, and Messages counts the call.
+        // In r1's transcript, Quiet shows r2's card in place of the call
+        // that started it. Messages counts the call.
         let mut own = Model::new(AgentFilter::Worker("r1".into()));
         let snapshot = Snapshot {
             items,
@@ -2363,9 +2361,9 @@ mod tests {
         );
     }
 
-    /// A worker's own transcript is the selected view over its own items, as
-    /// the main transcript is over the main agent's: the same kinds show,
-    /// fold and count in each view.
+    /// Checks that the selected view displays, folds, and counts the same
+    /// kinds of items in a worker's transcript as in the main transcript.
+    /// Each transcript uses its own agent's items.
     #[test]
     fn a_workers_own_transcript_follows_the_selected_view() {
         let items_of = |lane: &str| {
@@ -2528,9 +2526,9 @@ mod tests {
         );
     }
 
-    /// A note the agent hasn't read waits below what the agent goes on
-    /// with, and doesn't break a run of calls it came in. Read, it goes and
-    /// comes again with a new id where the agent read it.
+    /// Checks that a pending note stays below new output without splitting a
+    /// run of calls. When the agent reads it, the note moves to that point
+    /// in the transcript and gets a new ID.
     #[test]
     fn a_pending_note_waits_at_the_end_until_it_comes_again_read() {
         let mut note = item(3, Kind::User, "main", "Keep the old name.");
@@ -2592,10 +2590,10 @@ mod tests {
         );
     }
 
-    /// A long call (a command) that a note came below while it ran stands on
-    /// a Quiet row of its own (`Item::stood`, which Arko sets for every
-    /// client). It keeps that row once it ends, and once the agent reads the
-    /// note, which comes again with a new id and the one it waited as.
+    /// Checks that a long command gets its own Quiet row when a note appears
+    /// below it while it runs. Arko sets `Item::stood` for every client. The
+    /// command keeps its row after it ends and after the agent reads the
+    /// note. The note returns with a new ID and the ID it had while pending.
     #[test]
     fn a_note_that_waits_below_a_long_call_keeps_the_call_on_its_own_row() {
         let command = |id: u64, status, stood| {
@@ -2808,8 +2806,8 @@ mod tests {
         assert!(!model.is_streaming(0));
     }
 
-    /// What the user typed while the agent thinks, a worker's card and
-    /// Arko's output go beside the thinking, which goes on.
+    /// Checks that user input, worker cards, and Arko output appear beside an
+    /// ongoing thought without interrupting it.
     #[test]
     fn thinking_streams_on_past_what_goes_beside_it() {
         let mut note = item(2, Kind::User, "main", "Keep the old name.");
@@ -2846,9 +2844,10 @@ mod tests {
         );
     }
 
-    /// The agent waits on the model after the user's message and after a
-    /// call's result, beside what the user typed and Arko said, and not
-    /// while a call runs, thinking streams, a question waits or no turn runs.
+    /// Checks that the agent waits for the model after a user message or
+    /// call result even alongside user input and Arko output. It doesn't
+    /// wait during a call or streaming thought, while a question is pending,
+    /// or outside a turn.
     #[test]
     fn the_agent_waits_on_the_model_between_its_outputs() {
         let mut model = model(vec![item(1, Kind::User, "main", "go")]);
@@ -2872,7 +2871,7 @@ mod tests {
         model.apply(Update::Remove { id: 3 }, &mut changes);
         assert_eq!(model.waiting(), Waiting::Yes(2));
 
-        // A note, a worker's call and a notice leave it waiting.
+        // A note, a worker's call, and a notice leave it waiting.
         let mut note = item(3, Kind::User, "main", "Use release mode.");
         note.delivery = Some(Delivery::Note);
         note.pending = true;
@@ -2914,8 +2913,8 @@ mod tests {
         assert_eq!(model.waiting(), Waiting::No);
     }
 
-    /// A worker waits on the model while it runs, and not while it waits
-    /// for a place or once it ended.
+    /// Checks that only a running worker can wait for the model. Queued and
+    /// finished workers can't.
     #[test]
     fn a_worker_waits_on_the_model_while_it_runs() {
         let mut model = Model::new(AgentFilter::Worker("r1".into()));
@@ -2967,8 +2966,8 @@ mod tests {
         assert_eq!(shown(View::Messages), (true, Some(RowKey::Working(6))));
     }
 
-    /// "Working…" goes at the end, below the notes the agent hasn't read,
-    /// which wait below its output.
+    /// Checks that "Working…" appears at the end below unread notes waiting
+    /// after the agent's output.
     #[test]
     fn working_goes_below_the_notes_not_read_yet() {
         let mut note = item(3, Kind::User, "main", "Use release mode.");
@@ -3010,10 +3009,10 @@ mod tests {
         call
     }
 
-    /// A command that the Quiet row before it would take shows nowhere
-    /// while it runs, so the line at the end stands for it, as it does in
-    /// Messages, which counts it. Full shows it on its own row, the live
-    /// line, and so does Quiet once it stands.
+    /// Checks how each view shows a running command that could join the
+    /// preceding Quiet row. Quiet uses the live line at the end until the
+    /// command gets its own row. Messages counts it and uses the final line.
+    /// Full shows it on its own live row from the start.
     #[test]
     fn a_call_waiting_to_join_the_row_before_it_leaves_working_at_the_end() {
         let mut model = model(vec![
@@ -3093,9 +3092,9 @@ mod tests {
         );
     }
 
-    /// What an open Quiet row holds on its rail is that row's, so a thought
-    /// there before a call that waits to join the row leaves the row, whose
-    /// first call runs, the live line.
+    /// Checks that a thought on an open Quiet row's rail belongs to that
+    /// row. If the first call is running and the next call is waiting to
+    /// join, the row remains the live line despite the intervening thought.
     #[test]
     fn what_an_open_row_holds_comes_after_none_of_its_calls() {
         let mut model = model(vec![
@@ -3124,9 +3123,9 @@ mod tests {
         );
     }
 
-    /// Below a note waiting after the row of a command that stood, the line
-    /// at the end stands for the latest call, which waits beside that
-    /// command to join its row, so it says only "Working…".
+    /// Checks the line below a pending note after a command with its own
+    /// row. The latest call is waiting to join that row, so the line
+    /// represents the call with only "Working…".
     #[test]
     fn the_line_below_rows_after_a_call_stands_for_the_latest_call() {
         let mut note = item(2, Kind::User, "main", "Use release mode.");
@@ -3185,7 +3184,7 @@ mod tests {
             refresh,
             said(10, Kind::Reply, 4, "Acknowledged"),
         ]);
-        // After the first: its reply, two messages and a note, two replies.
+        // The count includes three replies, two more messages, and a note.
         assert_eq!(model.messages_after(1), 6);
         assert_eq!(model.messages_after(7), 1);
         assert_eq!(model.last_message(), Some(7));
@@ -3202,8 +3201,9 @@ mod tests {
         assert_eq!(model.busy_reason(), None);
     }
 
-    /// The rows ask for the latest reply as they draw: it is sought once
-    /// for each change of the entries, and streamed text changes nothing.
+    /// Checks that drawing reply rows looks up the latest reply only once
+    /// per change to the entries. Streaming text leaves the result
+    /// unchanged.
     #[test]
     fn the_latest_reply_is_sought_once_for_each_change() {
         let mut model = model(vec![
@@ -3224,7 +3224,7 @@ mod tests {
         );
         assert_eq!(model.last_reply(), Some(2));
         assert_eq!(model.replies_sought.get(), 1);
-        // A new message: no reply after it yet.
+        // The new message has no reply yet.
         model.apply(
             Update::Item(message(3, 2, 2, "Now the docs.")),
             &mut changes,
@@ -3232,7 +3232,8 @@ mod tests {
         assert_eq!(model.last_reply(), None);
         model.apply(Update::Item(said(4, Kind::Reply, 2, "Done.")), &mut changes);
         assert_eq!(model.last_reply(), Some(4));
-        // Cut back to before the message: the first reply is the latest.
+        // After removing the message and everything after it, the first
+        // reply is the latest.
         model.apply(Update::Truncate { from: 3 }, &mut changes);
         assert_eq!(model.last_reply(), Some(2));
         assert_eq!(model.replies_sought.get(), 4);
@@ -3295,7 +3296,8 @@ mod tests {
             refresh,
             restored(10, Kind::Reply, "Acknowledged"),
         ]);
-        // After the first: its reply, two messages and their replies.
+        // The first message is followed by its reply and two more messages
+        // with replies.
         assert_eq!(model.messages_after(1), 5);
         assert_eq!(model.messages_after(7), 1);
         assert_eq!(model.last_reply(), Some(8));
@@ -3329,12 +3331,12 @@ mod tests {
             model.busy_reason(),
             Some("Wait for the workers to finish, or stop them")
         );
-        // No reply yet: nothing to regenerate.
+        // There's nothing to regenerate before a reply arrives.
         assert_eq!(model.last_reply(), None);
     }
 
-    /// A Quiet row opens as the reader chose for it, apart from its calls:
-    /// a call the reader opened inside it doesn't open it.
+    /// Checks that the reader's choice to open a Quiet row is independent of
+    /// its calls. Expanding a call inside the row doesn't open the row.
     #[test]
     fn a_rows_open_state_is_its_own() {
         let model = model(vec![

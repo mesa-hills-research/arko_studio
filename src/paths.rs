@@ -1,16 +1,17 @@
-//! Where Arko Studio keeps its files. Arko's folder is shared with the
-//! terminal app: sessions, keys, history and user themes live there, and
-//! Arko Studio adds its own preferences beside them.
+//! Studio shares the Arko data folder with the terminal app. Both use the
+//! same sessions, keys, message history, and user themes. Studio saves its
+//! own preferences in this folder.
 
 use std::path::{Path, PathBuf};
 
-/// Arko's folder: `ARKO_HOME`, or `arko` in the user's data directory, as
-/// the terminal app finds it (`arko::session::data_root`).
+/// Returns `ARKO_HOME` if set and nonempty, otherwise the `arko` folder
+/// in the user's data directory. The terminal app uses the same rule
+/// (`arko::session::data_root`).
 pub fn arko_folder() -> Option<PathBuf> {
     arko_folder_from(&|name| std::env::var_os(name))
 }
 
-/// [`arko_folder`] with the environment given, for tests.
+/// Resolves [`arko_folder`] using the supplied environment for tests.
 pub fn arko_folder_from(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
     if let Some(home) = var("ARKO_HOME").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(home));
@@ -18,7 +19,7 @@ pub fn arko_folder_from(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Opt
     data_directory(var).map(|base| base.join("arko"))
 }
 
-/// The user's data directory, which holds Arko's folder.
+/// Returns the user's data directory containing the Arko folder.
 fn data_directory(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
     if cfg!(windows) {
         var("LOCALAPPDATA").map(PathBuf::from)
@@ -32,29 +33,28 @@ fn data_directory(var: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<Pa
     }
 }
 
-/// Arko Studio's preferences, in Arko's folder.
+/// Returns the path to Studio's preferences in the Arko data folder.
 pub fn prefs_file(arko: &Path) -> PathBuf {
     arko.join("studio.json")
 }
 
-/// The themes the user added, shared with the terminal app.
+/// Returns the user themes folder shared with the terminal app.
 pub fn themes_folder(arko: &Path) -> PathBuf {
     arko.join("themes")
 }
 
-/// The font files the user added with Add Font File….
+/// Returns the folder for fonts added with Add Font File….
 pub fn fonts_folder(arko: &Path) -> PathBuf {
     arko.join("fonts")
 }
 
-/// Where release builds write their log, as the app found it at start
-/// ([`logs_folder`]).
+/// The release log folder found at startup by [`logs_folder`].
 pub struct LogsFolder(pub Option<PathBuf>);
 
 impl gpui_kit::Global for LogsFolder {}
 
-/// Where release builds write their log: the platform's log folder, under
-/// the app id.
+/// Returns the subfolder named after the app ID in the platform's log
+/// directory. Release builds write their log here.
 pub fn logs_folder() -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let base = if cfg!(target_os = "windows") {

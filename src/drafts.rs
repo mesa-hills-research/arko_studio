@@ -1,14 +1,12 @@
-//! What the user put in each session's composer and hasn't sent: kept
-//! when they switch sessions, and the text across restarts too, in
-//! `<arko folder>/studio-drafts.json`. Typing changes them in memory, and
-//! the file is written after a pause, on a background thread, never per key.
-//! A draft's images are kept in memory only, beside its text, so they're
-//! gone when Studio quits.
+//! Drafts preserve unsent messages when users switch sessions. Typing
+//! updates the draft in memory. After a pause, a background thread saves
+//! text to `<arko folder>/studio-drafts.json` so it survives restarts.
+//! Images stay in memory only until Studio quits.
 //!
-//! The drafts are where a session's unsent words belong, whichever window
-//! shows the session. A window keeps the words it shows ([`save`]), and
-//! words given back go to the draft and into every window that shows the
-//! session, so a window can't erase words it never had.
+//! Every window showing a session shares its draft. A window saves the
+//! text it displays ([`save`]). Restoring text updates the draft and
+//! every window showing that session. A window can't erase text it never
+//! received.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,10 +20,10 @@ use crate::composer::{Attached, Outgoing};
 /// How long typing pauses before the drafts are written.
 pub const SAVE_DELAY: Duration = Duration::from_secs(1);
 
-/// The draft of a new session, before it has an id.
+/// The draft key for a new session without an ID.
 pub const NEW_SESSION: &str = "new";
 
-/// The drafts file in Arko's folder.
+/// Returns the drafts file path in the Arko data folder.
 pub fn file(arko: &Path) -> PathBuf {
     arko.join("studio-drafts.json")
 }
@@ -33,33 +31,34 @@ pub fn file(arko: &Path) -> PathBuf {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct DraftsFile {
-    /// By session id, or [`NEW_SESSION`].
+    /// Draft text by session ID or [`NEW_SESSION`].
     drafts: BTreeMap<String, String>,
 }
 
-/// Puts what a composer holds into the drafts.
+/// A callback that saves the composer's contents as a draft.
 type Keeper = Box<dyn Fn(&mut App)>;
 
 /// Every unsent draft.
 pub struct Drafts {
-    /// The text of each, which is saved.
+    /// Each draft's text for saving to disk.
     drafts: BTreeMap<String, String>,
-    /// The images of each, kept in memory only.
+    /// Each draft's images. They stay in memory only.
     images: BTreeMap<String, Vec<Attached>>,
-    /// What a send or a delete last took from each, which a window still
-    /// showing it doesn't put back (in memory only).
+    /// The last draft each session sent or deleted. Keep it in memory to
+    /// prevent a window still showing the draft from restoring it.
     taken: BTreeMap<String, Outgoing>,
     path: Option<PathBuf>,
     changed: bool,
     saving: Option<Task<()>>,
-    /// Put what composers hold into the drafts before the last save at
-    /// quit. One whose composer is gone does nothing.
+    /// Callbacks that collect drafts before the final save at quit. Each
+    /// skips its composer if it's gone.
     keepers: Vec<Keeper>,
 }
 
 impl Global for Drafts {}
 
-/// Reads the drafts in `path` (before the app starts), or none.
+/// Reads drafts from `path` before startup. Returns an empty collection
+/// if none can be read.
 pub fn load(path: &Path) -> BTreeMap<String, String> {
     std::fs::read_to_string(path)
         .ok()
@@ -68,7 +67,8 @@ pub fn load(path: &Path) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// Keeps `drafts`, saved to `path` (none: in memory only).
+/// Stores `drafts` and saves changes to `path`. With no path, keeps the
+/// drafts in memory only.
 pub fn init(drafts: BTreeMap<String, String>, path: Option<PathBuf>, cx: &mut App) {
     cx.set_global(Drafts {
         drafts,
@@ -80,7 +80,8 @@ pub fn init(drafts: BTreeMap<String, String>, path: Option<PathBuf>, cx: &mut Ap
         keepers: Vec::new(),
     });
     cx.on_app_quit(|cx| {
-        // The last keystrokes, which a composer keeps only once typing rests.
+        // Collect recent keystrokes even if the user hasn't paused long
+        // enough for the composer to save.
         let keepers = std::mem::take(&mut cx.global_mut::<Drafts>().keepers);
         for keep in &keepers {
             keep(cx);
@@ -97,14 +98,14 @@ pub fn init(drafts: BTreeMap<String, String>, path: Option<PathBuf>, cx: &mut Ap
     .detach();
 }
 
-/// Has `keep` put what a composer holds into the drafts before the app
-/// quits.
+/// Registers `keep` to save a composer's contents in the drafts before
+/// the app quits.
 pub fn keep_at_quit(keep: impl Fn(&mut App) + 'static, cx: &mut App) {
     cx.global_mut::<Drafts>().keepers.push(Box::new(keep));
 }
 
-/// The draft of `key` (a session id or [`NEW_SESSION`]), as the composer
-/// restores it.
+/// Returns the draft the composer restores for `key` (a session ID or
+/// [`NEW_SESSION`]).
 pub fn get(key: &str, cx: &App) -> Option<Outgoing> {
     let drafts = cx.global::<Drafts>();
     let text = drafts.drafts.get(key);
@@ -118,8 +119,8 @@ pub fn get(key: &str, cx: &App) -> Option<Outgoing> {
     })
 }
 
-/// Keeps `draft` as the draft of `key`: its text saved, its images in
-/// memory. A draft with neither words nor images forgets it.
+/// Stores `draft` under `key`. Saves text on disk when configured and
+/// keeps images in memory. Removes a draft with neither text nor images.
 pub fn set(key: &str, draft: &Outgoing, cx: &mut App) {
     let text = &draft.text;
     let drafts = cx.global::<Drafts>();
@@ -150,18 +151,19 @@ pub fn set(key: &str, draft: &Outgoing, cx: &mut App) {
     schedule_save(cx);
 }
 
-/// Keeps `draft`, what a window holds now, as the draft of `key`. `kept` is
-/// what the window held when it last took, kept or was given back the
-/// draft, and `sent` is what a send just took from it.
-/// - A window that changed its words keeps them. One that changed nothing
-///   keeps them only where the stored draft is empty, unless a send or a
-///   delete took those very words from it.
-/// - An empty draft takes the stored one's place only when the stored one
-///   is what the window held, or what its own send just took. So a window
-///   that never had another window's words can't erase them.
+/// Saves the window's current `draft` under `key`. `kept` holds the last
+/// draft the window loaded, saved, or received back. `sent` holds what a
+/// send just took from the window.
 ///
-/// Between two windows with different typed words, the last to type wins.
-/// After a resend, another window may still show the words.
+/// Changed text replaces the stored draft. If the text hasn't changed,
+/// the window saves it only when the stored draft is empty and a send or
+/// deletion didn't remove that same content.
+///
+/// An empty draft replaces the stored one only if it matches what the
+/// window held or just sent. This prevents a window from erasing another
+/// window's text that it never received. If two windows contain different
+/// edits, the last to type wins. Another window can still show the text
+/// after a resend.
 pub fn save(key: &str, draft: &Outgoing, kept: &Outgoing, sent: Option<&Outgoing>, cx: &mut App) {
     let stored = get(key, cx).unwrap_or_default();
     let keeps = if is_empty(draft) {
@@ -183,7 +185,7 @@ pub fn save(key: &str, draft: &Outgoing, kept: &Outgoing, sent: Option<&Outgoing
     set(key, draft, cx);
 }
 
-/// Puts `back`, the words of a send that didn't go, after the draft of
+/// Restores `back` after a failed send by appending it to the draft for
 /// `key` ([`with_back`]).
 pub fn give_back(key: &str, back: &Outgoing, cx: &mut App) {
     cx.global_mut::<Drafts>().taken.remove(key);
@@ -191,8 +193,8 @@ pub fn give_back(key: &str, back: &Outgoing, cx: &mut App) {
     set(key, &draft, cx);
 }
 
-/// `draft` with `back`, words given back, after its own words unless it
-/// holds them already, and with the images of `back` it lacks.
+/// Appends the text from `back` to `draft` unless it's already present.
+/// Adds any missing images from `back`.
 pub fn with_back(mut draft: Outgoing, back: &Outgoing) -> Outgoing {
     // Words joined before are one of the draft's parts between blank lines.
     let parts = format!("\n\n{}\n\n", draft.text.trim());
@@ -207,19 +209,20 @@ pub fn with_back(mut draft: Outgoing, back: &Outgoing) -> Outgoing {
     draft
 }
 
-/// Whether `a` and `b` hold the same text and the same images.
+/// Checks whether `a` and `b` contain the same text and images.
 pub fn same(a: &Outgoing, b: &Outgoing) -> bool {
     a.text == b.text
         && a.images.len() == b.images.len()
         && a.images.iter().zip(&b.images).all(|(a, b)| a.is(b))
 }
 
-/// Whether `draft` has neither words nor images.
+/// Returns whether `draft` has neither text nor images.
 fn is_empty(draft: &Outgoing) -> bool {
     draft.text.trim().is_empty() && draft.images.is_empty()
 }
 
-/// `more` after `text`, a blank line between them when both have words.
+/// Appends `more` to `text` with a blank line between them if both
+/// contain words.
 fn joined(text: &str, more: &str) -> String {
     match (text.trim().is_empty(), more.trim().is_empty()) {
         (true, _) => more.to_string(),
@@ -228,7 +231,7 @@ fn joined(text: &str, more: &str) -> String {
     }
 }
 
-/// Keeps `text`, with no images, as the draft of `key`.
+/// Saves `text` as the draft for `key` without images.
 pub fn set_text(key: &str, text: &str, cx: &mut App) {
     set(
         key,
@@ -240,7 +243,8 @@ pub fn set_text(key: &str, text: &str, cx: &mut App) {
     );
 }
 
-/// The drafts to write, when they changed since the last save.
+/// Returns the path and drafts to write if they've changed since the last
+/// save.
 fn unsaved(cx: &App) -> Option<(PathBuf, BTreeMap<String, String>)> {
     let drafts = cx.global::<Drafts>();
     let path = drafts.path.clone()?;
@@ -256,7 +260,7 @@ fn schedule_save(cx: &mut App) {
     if cx.global::<Drafts>().path.is_none() {
         return;
     }
-    // Replacing the task drops the one waiting: only a pause saves.
+    // Replacing the waiting task postpones the save until typing pauses.
     let task = cx.spawn(async move |cx| {
         cx.background_executor().timer(SAVE_DELAY).await;
         let Some((path, drafts)) = cx.update(|cx| {
@@ -315,10 +319,10 @@ mod tests {
         }
     }
 
-    /// A window keeps the words it changed, the last kept winning. One that
-    /// changed nothing keeps its words only in an empty draft that no send
-    /// or delete emptied of them. A window empties the draft only where it
-    /// held it or its send took it.
+    /// Keep the last edit from any window. A window without edits may
+    /// fill an empty draft unless a send or delete removed that same
+    /// text. A window can clear a draft only if it held the draft or sent
+    /// it.
     #[gpui_kit::test]
     fn a_window_keeps_its_words_and_empties_only_its_own(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| init(BTreeMap::new(), None, cx));
@@ -335,13 +339,14 @@ mod tests {
             Some("Count the pears")
         );
         assert_eq!(keep(cx, "Hello", "", None).as_deref(), Some("Hello"));
-        // A window that never had them, untouched or sending other words.
+        // A window that never had this text can leave it alone or send
+        // different text.
         assert_eq!(keep(cx, "", "", None).as_deref(), Some("Hello"));
         assert_eq!(keep(cx, "", "", Some("Go on.")).as_deref(), Some("Hello"));
-        // The window that held them sends them.
+        // The window that held the draft can clear it by sending it.
         assert_eq!(keep(cx, "", "Hello", Some("Hello")), None);
-        // Words another window still shows are kept again, unless a send
-        // took them.
+        // Another window can restore a draft it still displays unless the
+        // draft has already been sent.
         let pears = Some("Count the pears");
         assert_eq!(
             keep(cx, "Count the pears", "Count the pears", None).as_deref(),
@@ -349,7 +354,7 @@ mod tests {
         );
         assert_eq!(keep(cx, "", "Count the pears", pears), None);
         assert_eq!(keep(cx, "Count the pears", "Count the pears", None), None);
-        // Words given back are no longer taken, and come back once.
+        // Restoring a refused message twice adds only one copy.
         cx.update(|cx| give_back("s1", &text("Go on."), cx));
         cx.update(|cx| give_back("s1", &text("Go on."), cx));
         assert_eq!(stored(cx).as_deref(), Some("Go on."));
@@ -358,19 +363,20 @@ mod tests {
             keep(cx, "Count the pears\n\nGo on.", "Go on.", None).as_deref(),
             both
         );
-        // A window that holds only some of them, unchanged, keeps the rest.
+        // A window showing an unchanged part of the draft preserves the
+        // rest.
         assert_eq!(keep(cx, "Go on.", "Go on.", None).as_deref(), both);
-        // A changed one keeps its own, and an emptied one empties it, which
-        // another window still showing them doesn't undo.
+        // Other windows still showing the old text can't undo an edit or
+        // deletion.
         assert_eq!(keep(cx, "Go on", "Go on.", None).as_deref(), Some("Go on"));
         assert_eq!(keep(cx, "", "Go on", None), None);
         assert_eq!(keep(cx, "Go on", "Go on", None), None);
-        // Nor does one with older words over newer ones.
+        // A window with stale text must also preserve newer edits.
         assert_eq!(keep(cx, "Stop.", "", None).as_deref(), Some("Stop."));
         assert_eq!(keep(cx, "Go on", "Go on", None).as_deref(), Some("Stop."));
     }
 
-    /// Words given back come after a draft's own, once, as a part of it.
+    /// Append returned words to the existing draft only once.
     #[test]
     fn words_given_back_join_a_draft_once() {
         let back = text("Go on.");
@@ -384,8 +390,8 @@ mod tests {
         assert_eq!(with("Go on. Then stop."), "Go on. Then stop.\n\nGo on.");
     }
 
-    /// A draft's images are kept beside its text, in memory only: a draft
-    /// of an image alone is kept, and the file never has it.
+    /// Keep draft images in memory alongside the text. Retain image-only
+    /// drafts too, but write no images to disk.
     #[gpui_kit::test]
     async fn a_drafts_images_are_kept_in_memory_only(cx: &mut gpui_kit::TestAppContext) {
         let folder = tempfile::tempdir().unwrap();

@@ -1,5 +1,6 @@
-//! The TLS of the HTTP client that sessions' providers use (arko_ai's, through
-//! arko): it offers the hybrid post-quantum key exchange X25519MLKEM768 first.
+//! Tests TLS in the `arko_ai` HTTP client that Arko uses for session
+//! providers. The client offers the hybrid post-quantum key exchange
+//! X25519MLKEM768 first.
 
 use std::sync::Arc;
 
@@ -8,8 +9,8 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::sign::CertifiedKey;
 use rustls::{HandshakeKind, NamedGroup};
 
-/// A TLS 1.3 server whose only key exchange is X25519MLKEM768, with an
-/// Ed25519 key from a fixed seed and a certificate no client trusts.
+/// Configures a TLS 1.3 server that supports only X25519MLKEM768. It uses an
+/// Ed25519 key from a fixed seed and an untrusted certificate.
 fn post_quantum_only_server() -> Arc<rustls::ServerConfig> {
     #[derive(Debug)]
     struct Key(Arc<CertifiedKey>);
@@ -23,7 +24,7 @@ fn post_quantum_only_server() -> Arc<rustls::ServerConfig> {
         kx_groups: vec![kx_group::X25519MLKEM768],
         ..default_provider()
     };
-    // PKCS #8 for Ed25519: the algorithm's header, then the 32-byte seed.
+    // In PKCS #8 the Ed25519 header precedes the 32-byte seed.
     let mut pkcs8 = vec![
         0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
         0x20,
@@ -43,9 +44,9 @@ fn post_quantum_only_server() -> Arc<rustls::ServerConfig> {
     )
 }
 
-/// The client lists X25519MLKEM768 first, with a key share for it in its first
-/// ClientHello, and X25519 after it. A server that has only X25519MLKEM768
-/// then needs no HelloRetryRequest.
+/// Checks that the client's first ClientHello lists X25519MLKEM768 first and
+/// X25519 later. It includes a key share for X25519MLKEM768 so even a server
+/// that supports only that group can proceed without a HelloRetryRequest.
 #[tokio::test]
 async fn provider_requests_offer_x25519mlkem768_first() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -60,8 +61,9 @@ async fn provider_requests_offer_x25519mlkem768_first() {
             }
         };
         let offered = accepted.client_hello().named_groups().unwrap().to_vec();
-        // Takes the ClientHello and answers it (unsent), or fails without a
-        // group in common.
+        // The server prepares a reply to the ClientHello but doesn't send
+        // it. Negotiation fails if the client and server have no group in
+        // common.
         let negotiated = accepted
             .into_connection(post_quantum_only_server())
             .map(|connection| {
@@ -75,8 +77,8 @@ async fn provider_requests_offer_x25519mlkem768_first() {
             .map_err(|(error, _)| error);
         (offered, negotiated)
     });
-    // The certificate isn't trusted, so the request fails once the server
-    // closes the connection.
+    // The server closes the connection before sending its untrusted
+    // certificate, so the request fails.
     let request = arko_ai::http_client_builder()
         .no_proxy()
         .build()
@@ -97,8 +99,8 @@ async fn provider_requests_offer_x25519mlkem768_first() {
     );
 }
 
-/// Cloudflare's trace names the key exchange the client negotiated. It needs
-/// the network, so it runs only with `--ignored`.
+/// Checks the negotiated key exchange in Cloudflare's trace. This test needs
+/// network access, so run it with `--ignored`.
 #[tokio::test]
 #[ignore = "reads Cloudflare's trace"]
 async fn provider_requests_negotiate_x25519mlkem768_with_a_public_server() {

@@ -1,5 +1,5 @@
-//! Settings in the app's real window, driven by clicks and keys on GPUI's
-//! test platform, on the fake backend: nothing touches Arko's folder.
+//! Tests Settings in the app's real window with clicks and keystrokes on
+//! GPUI's test platform. The fake backend leaves Arko's folder untouched.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -22,8 +22,8 @@ use crate::prefs;
 use crate::tests::{act, open};
 use crate::workspace::{self, Workspace};
 
-/// The app on the sample sessions, with `settings`. Dialogs open and
-/// close without fading, so a click lands on the dialog that's there.
+/// Starts the app with sample sessions and `settings`. Dialogs open and
+/// close without fading so clicks reach the visible dialog.
 fn start_with(cx: &mut TestAppContext, settings: prefs::Prefs) -> Arc<FakeBackend> {
     start_on(
         cx,
@@ -32,7 +32,7 @@ fn start_with(cx: &mut TestAppContext, settings: prefs::Prefs) -> Arc<FakeBacken
     )
 }
 
-/// The app on `backend`, with `settings`, as [`start_with`].
+/// Starts the app as in [`start_with`] using `backend` and `settings`.
 pub(super) fn start_on(
     cx: &mut TestAppContext,
     backend: FakeBackend,
@@ -44,8 +44,8 @@ pub(super) fn start_on(
     backend
 }
 
-/// A window `height` tall on Settings' page `page`. A dialog opened in a
-/// window much taller than the test screen can't be clicked.
+/// Opens Settings at `page` in a window of the given `height`. Clicks can't
+/// reach a dialog in a window much taller than the test screen.
 pub(super) fn settings_window(
     cx: &mut TestAppContext,
     page: usize,
@@ -70,9 +70,8 @@ pub(super) fn settings_window(
     (window, workspace, settings)
 }
 
-/// The default mode and model set in Settings are what a new session's
-/// composer starts with, and the backend has the preferences as they
-/// change.
+/// Checks that the composer starts a new session with the mode and model set
+/// in Settings. The backend receives preference changes as they happen.
 #[gpui_kit::test]
 fn a_new_session_starts_as_settings_say(cx: &mut TestAppContext) {
     let mut settings = prefs::Prefs::default();
@@ -88,7 +87,8 @@ fn a_new_session_starts_as_settings_say(cx: &mut TestAppContext) {
     assert_eq!(backend.defaults().mode, Mode::Chat);
     cx.update(|cx| prefs::update(cx, |prefs| prefs.new_sessions.handover_at = Some(400_000)));
     assert_eq!(backend.defaults().handover_at, Some(400_000));
-    // A window's draft keeps the mode it has: only the next one changes.
+    // The current draft keeps its mode. The new mode applies to the next
+    // draft.
     cx.update(|cx| {
         prefs::update(cx, |prefs| {
             prefs.new_sessions.mode = prefs::NewSessionMode::Agent
@@ -101,8 +101,9 @@ fn a_new_session_starts_as_settings_say(cx: &mut TestAppContext) {
     assert_eq!(mode, Mode::Agent);
 }
 
-/// Last used, the default, starts a new session in the mode the last one
-/// started or switched to, and in Agent before any.
+/// Checks that the default mode, Last used, follows the most recent
+/// session's initial mode or any later switch. Before the first session the
+/// default is Agent.
 #[gpui_kit::test]
 fn last_used_starts_a_new_session_in_the_last_mode(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -134,9 +135,8 @@ fn last_used_starts_a_new_session_in_the_last_mode(cx: &mut TestAppContext) {
     assert_eq!(mode, Mode::Agent);
 }
 
-/// The default model and effort, changed in Settings while a window is
-/// open: its new session's chip names them, and the session starts on
-/// them.
+/// Checks that changing the default model and effort in an open window
+/// updates the new session chip and starts the session with those choices.
 #[gpui_kit::test]
 fn the_chip_follows_the_defaults_set_in_settings(cx: &mut TestAppContext) {
     start_with(cx, prefs::Prefs::default());
@@ -161,8 +161,8 @@ fn the_chip_follows_the_defaults_set_in_settings(cx: &mut TestAppContext) {
     );
 }
 
-/// "Needs an OpenRouter key" in the composer's model list goes once the
-/// key is added in Settings: the composer lists its models again.
+/// Checks that adding an OpenRouter key in Settings refreshes the composer's
+/// model list and clears "Needs an OpenRouter key".
 #[gpui_kit::test]
 fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
     let group = |name: &str, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
@@ -222,16 +222,16 @@ fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
     assert!(!needs_key(cx));
 }
 
-/// A key is added in a masked field, replaced, and removed after a
-/// confirmation, all through the backend. Keys Arko didn't save can't be
-/// removed here.
+/// Checks that the backend adds a key from a masked field, replaces it, and
+/// removes it after confirmation. Only keys saved by Arko can be removed
+/// here.
 #[gpui_kit::test]
 fn api_keys_are_added_and_removed_through_the_backend(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
     let (window, _, _) = settings_window(cx, ACCOUNTS_PAGE, 1400.);
     act(cx, window, |window, _| {
         assert!(window.try_find("key-openrouter").is_some());
-        // The OpenAI key comes from the environment: only Replace.
+        // Only Replace is available for the OpenAI key from the environment.
         assert!(window.try_find("remove-openai").is_none());
         assert!(window.try_find("remove-anthropic").is_some());
     });
@@ -278,8 +278,8 @@ fn api_keys_are_added_and_removed_through_the_backend(cx: &mut TestAppContext) {
     });
 }
 
-/// Enter in the key's field saves the key, as Save does. With nothing
-/// pasted, the dialog stays open and says so.
+/// Checks that Enter in the key field works like Save. If the field is
+/// empty, the dialog stays open and explains why.
 #[gpui_kit::test]
 fn enter_in_the_key_field_saves_the_key(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -306,9 +306,10 @@ fn enter_in_the_key_field_saves_the_key(cx: &mut TestAppContext) {
     });
 }
 
-/// Check again reads Claude Code again. A chosen auth.json joins the ChatGPT
-/// logins, which the page lists in order with Make first and Remove, and the
-/// last one removed goes back to Codex's own.
+/// Tests that "Check again" refreshes Claude Code status and choosing
+/// `auth.json` adds a ChatGPT login. The page lists logins in order with
+/// Make first and Remove. Removing the last chosen login restores Codex's
+/// own.
 #[gpui_kit::test]
 fn logins_are_checked_and_chosen(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -391,15 +392,16 @@ fn the_accounts_page_copes_with_no_chatgpt_login(cx: &mut TestAppContext) {
     });
 }
 
-/// Lets the typing rest: what's typed in Settings is checked and saved.
+/// Waits for Settings to validate and save the input after a pause in
+/// typing.
 fn rest(cx: &mut TestAppContext) {
     cx.executor().advance_clock(super::fields::TYPING_REST);
     cx.run_until_parked();
 }
 
-/// Sizes and times are saved once they read as arko reads them and the
-/// typing rests. Until then the field says why, and the setting stays. A
-/// reset empties the field.
+/// Checks that Settings saves sizes and times after a pause in typing if
+/// Arko accepts them. Invalid input leaves the setting unchanged and shows
+/// an error. Reset empties the field.
 #[gpui_kit::test]
 fn typed_session_defaults_are_checked_and_saved(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -407,7 +409,7 @@ fn typed_session_defaults_are_checked_and_saved(cx: &mut TestAppContext) {
     let page = cx.read(|cx| settings.read(cx).sessions().clone());
     act(cx, window, |window, cx| window.click("handover-at", cx));
     act(cx, window, |window, cx| window.input("5k", cx));
-    // Not while typing: it may go on to 50k.
+    // The user might still enter 50k, so the field waits to report an error.
     assert_eq!(cx.read(|cx| page.read(cx).errors())[0], None);
     rest(cx);
     let errors = cx.read(|cx| page.read(cx).errors());
@@ -418,7 +420,7 @@ fn typed_session_defaults_are_checked_and_saved(cx: &mut TestAppContext) {
     });
     act(cx, window, |window, cx| window.press("secondary-a", cx));
     act(cx, window, |window, cx| window.input("500k", cx));
-    // The reason goes as soon as what's typed reads, the saving waits.
+    // Valid input clears the error immediately. Saving waits for a pause.
     assert_eq!(cx.read(|cx| page.read(cx).errors())[0], None);
     assert_eq!(cx.read(|cx| prefs::get(cx).new_sessions.handover_at), None);
     rest(cx);
@@ -475,8 +477,8 @@ fn typed_session_defaults_are_checked_and_saved(cx: &mut TestAppContext) {
         cx.read(|cx| prefs::get(cx).new_sessions.chat_instructions.clone()),
         "Answer briefly."
     );
-    // Leaving the field saves at once: the window's next frame tells the
-    // field, while the window is active.
+    // Leaving the field saves immediately. The active window notifies the
+    // field on the next frame.
     act(cx, window, |window, _| window.activate_window());
     act(cx, window, |window, cx| window.input(" Always.", cx));
     act(cx, window, |window, cx| window.click("handover-at", cx));
@@ -486,7 +488,7 @@ fn typed_session_defaults_are_checked_and_saved(cx: &mut TestAppContext) {
         "Answer briefly. Always."
     );
 
-    // Reset, as the page's reset does it: the fields follow.
+    // The fields reflect the same reset as on the page.
     cx.update(|cx| {
         prefs::update(cx, |prefs| {
             prefs.new_sessions.handover_at = None;
@@ -499,10 +501,9 @@ fn typed_session_defaults_are_checked_and_saved(cx: &mut TestAppContext) {
     assert_eq!(typed[2].as_ref(), "off");
 }
 
-/// Sessions lists who chooses the workers' models, worker billing, the
-/// daily API budget and how deep workers go in Arko's words, shows the
-/// saved choice, and the choice made there is what the backend starts new
-/// sessions with.
+/// Checks that Sessions uses Arko's wording for who selects worker models,
+/// worker billing, daily API budget, and worker depth. The page shows the
+/// saved choices and the backend applies them to new sessions.
 #[gpui_kit::test]
 fn the_worker_settings_are_chosen_and_passed_on(cx: &mut TestAppContext) {
     use arko::WorkerBilling;
@@ -511,8 +512,9 @@ fn the_worker_settings_are_chosen_and_passed_on(cx: &mut TestAppContext) {
     settings.new_sessions.worker_models = arko::ModelChoice::Profiles;
     let backend = start_with(cx, settings);
     let (window, _, _) = settings_window(cx, SESSIONS_PAGE, 900.);
-    // The group's items: handover size, workers' handover size, models for
-    // workers, worker billing, daily API budget, worker depth.
+    // The first two items set the main agent's and workers' handover sizes.
+    // Models for workers, worker billing, daily API budget, and worker depth
+    // follow.
     let label = |cx: &mut TestAppContext, item: usize| {
         let mut label = None;
         act(cx, window, |window, _| {
@@ -555,7 +557,7 @@ fn the_worker_settings_are_chosen_and_passed_on(cx: &mut TestAppContext) {
         started_with(),
         (Some(arko::ModelChoice::Profiles), None, None, Some(2))
     );
-    // Choosing from the menus: Arko's labels, in its order.
+    // The menus use Arko's labels and order.
     for (item, choice) in [(2, 2usize), (3, 0usize), (5, 3usize)] {
         act(cx, window, |window, cx| {
             window
@@ -612,10 +614,10 @@ fn the_worker_settings_are_chosen_and_passed_on(cx: &mut TestAppContext) {
     assert_eq!(label(cx, 5).as_deref(), Some("1"));
 }
 
-/// While the preferences leave worker billing and the daily API budget to
-/// Arko, Sessions shows what ARKO_WORKER_BILLING and ARKO_API_BUDGET give
-/// new sessions, which Arko reads itself. A choice made there wins, and a
-/// reset leaves them to the variables again.
+/// Checks that Sessions shows `ARKO_WORKER_BILLING` and `ARKO_API_BUDGET`
+/// when preferences leave worker billing and the daily API budget to Arko.
+/// Arko reads these variables for new sessions. Choosing a value overrides
+/// the variable until Reset.
 #[gpui_kit::test]
 fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppContext) {
     use crate::backend::{SetIn, VariablesFromEnv};
@@ -673,8 +675,8 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
         "{}",
         description(cx, 3)
     );
-    // Set in Arko's .env, it's every project's default, and a project's
-    // own .env comes first. Set in the environment, it comes first itself.
+    // The project's `.env` overrides defaults in Arko's `.env`. The
+    // environment takes precedence over both.
     assert!(description(cx, 3).ends_with(
         "Until it’s set here, ARKO_WORKER_BILLING decides, unless a project’s .env sets it."
     ));
@@ -705,7 +707,7 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     assert!(!budget_on(cx));
     assert!(description(cx, 4).starts_with("No daily limit"));
     assert_eq!(started_with(), (Some(WorkerBilling::Ask), Some(None)));
-    // Reset, as the page's reset does it: the variables decide again.
+    // Resetting the page restores the environment values.
     cx.update(|cx| {
         prefs::update(cx, |prefs| {
             prefs.new_sessions.worker_billing = None;
@@ -716,10 +718,10 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     assert!(budget_on(cx));
 }
 
-/// A variable Arko doesn't take keeps new sessions from starting while
-/// worker billing or the budget is left to it, so the setting says so
-/// under it, in the warning style, until a choice is made there. The
-/// setting shows Arko's default meanwhile.
+/// Checks that an invalid variable for worker billing or the budget prevents
+/// new sessions from starting while it controls the setting. The page shows
+/// Arko's default and a warning below the setting until the user chooses a
+/// value.
 #[gpui_kit::test]
 fn a_variable_arko_refuses_is_flagged_on_its_setting(cx: &mut TestAppContext) {
     use crate::backend::VariablesFromEnv;
@@ -771,9 +773,9 @@ fn a_variable_arko_refuses_is_flagged_on_its_setting(cx: &mut TestAppContext) {
     assert!(!shows(cx, "api-budget-variable"));
 }
 
-/// Tools shows what ARKO_TOOLS gives new sessions while the preferences
-/// leave them to Arko, and a choice made there goes to new sessions. A
-/// value Arko doesn't take is flagged under it until a choice is made.
+/// Checks that Tools shows the value of `ARKO_TOOLS` for new sessions unless
+/// preferences override it. A choice here applies to new sessions and clears
+/// any warning below Tools about an invalid value.
 #[cfg(feature = "code-mode")]
 #[gpui_kit::test]
 fn the_tools_of_new_sessions_show_the_variable_until_chosen(cx: &mut TestAppContext) {
@@ -858,8 +860,8 @@ fn the_tools_of_new_sessions_show_the_variable_until_chosen(cx: &mut TestAppCont
     assert_eq!(tools(cx), "Both");
 }
 
-/// A value of ARKO_TOOLS that Arko doesn't take is flagged under Tools,
-/// which shows Arko's default, until a choice is made there.
+/// Checks that Tools shows Arko's default and flags an invalid `ARKO_TOOLS`
+/// value below the setting until the user chooses a value.
 #[cfg(feature = "code-mode")]
 #[gpui_kit::test]
 fn a_tools_variable_arko_refuses_is_flagged(cx: &mut TestAppContext) {
@@ -918,9 +920,9 @@ fn the_chat_instructions_follow_the_input_settings(cx: &mut TestAppContext) {
     );
 }
 
-/// Opening Settings reads nothing on the UI thread: the installed fonts
-/// and the accounts are read in the background while the page shows, and
-/// the fonts once for the app.
+/// Checks that opening Settings performs no reads on the UI thread.
+/// Installed fonts and accounts load in the background while the page is
+/// visible. Fonts load once per app.
 #[gpui_kit::test]
 fn opening_settings_leaves_the_reading_to_the_background(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -957,9 +959,8 @@ fn opening_settings_leaves_the_reading_to_the_background(cx: &mut TestAppContext
     assert!(cx.read(|cx| settings.read(cx).font_pickers().is_some()));
 }
 
-/// A moment after the app starts, the fonts Settings lists are read in the
-/// background, so the first opening of Settings shows its font pickers at
-/// once, as the later ones do.
+/// Checks that background font loading shortly after startup makes the font
+/// pickers available immediately on the first and later visits to Settings.
 #[gpui_kit::test]
 fn the_fonts_settings_lists_are_read_a_moment_after_the_start(cx: &mut TestAppContext) {
     start_with(cx, prefs::Prefs::default());
@@ -1026,7 +1027,7 @@ fn a_model_that_needs_a_key_opens_its_row(cx: &mut TestAppContext) {
         assert!(focus.is_focused(window));
         assert!(window.try_find("account-openai").is_some());
     });
-    // Enter on the row does what its button does: the key's dialog.
+    // Enter on the row opens the key dialog just like the button.
     act(cx, window, |window, cx| window.press("enter", cx));
     act(cx, window, |window, cx| {
         assert!(window.has_active_dialog(cx));
@@ -1072,7 +1073,7 @@ fn the_web_page_address_and_port_are_checked_and_used(cx: &mut TestAppContext) {
     rest(cx);
     assert!(cx.read(|cx| page.read(cx).errors())[1].is_some());
     act(cx, window, |window, cx| window.press("secondary-a", cx));
-    // 9, 90 and 900 aren't saved on the way to 9000.
+    // 9, 90, and 900 aren't saved on the way to 9000.
     for key in ["9", "0", "0", "0"] {
         act(cx, window, |window, cx| window.input(key, cx));
         assert_eq!(cx.read(|cx| prefs::get(cx).web_page.port), None);
@@ -1145,9 +1146,10 @@ fn switch_on(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str)
     .unwrap()
 }
 
-/// Agents ask before adding MCP servers until the user turns it off, which
-/// asks first, and they save project skills without asking until the user
-/// turns that on. With no session open, Arko's folder is written here.
+/// Checks the approval defaults. Agents must ask before adding MCP servers
+/// and can save project skills without asking. Disabling MCP approval
+/// requires confirmation. Enabling skill review makes agents ask. Without an
+/// open session, Studio writes to Arko's folder.
 #[gpui_kit::test]
 fn the_approvals_switches_save_what_agents_may_add(cx: &mut TestAppContext) {
     use crate::backend::extensions::Switch;
@@ -1300,9 +1302,8 @@ fn what_an_agent_added_is_removed_after_asking(cx: &mut TestAppContext) {
     assert!(projects[0].servers.as_ref().unwrap().is_empty());
 }
 
-/// The switches for Arko's built-in skills, all of them and each by name,
-/// reach the options of the sessions opened after, and switching back on
-/// is passed on too.
+/// Checks that new sessions use the global and individual settings for
+/// Arko's built-in skills. This includes turning a skill back on.
 #[gpui_kit::test]
 fn the_built_in_skill_switches_reach_the_sessions_options(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -1319,7 +1320,7 @@ fn the_built_in_skill_switches_reach_the_sessions_options(cx: &mut TestAppContex
     };
     assert_eq!(on(cx, "builtin-skills"), Some(true));
     assert_eq!(on(cx, "builtin-skill-ponytail"), Some(true));
-    // (prose is a skill Arko has, which the sessions' options keep.)
+    // The session options retain Arko's `prose` skill.
     act(cx, window, |window, cx| {
         window.click("builtin-skill-prose", cx)
     });
@@ -1378,8 +1379,8 @@ fn mcp_config_files_are_added_and_removed(cx: &mut TestAppContext) {
     assert_eq!(listed(cx), 0);
 }
 
-/// Add… under Advanced takes MCP config files only: another file is
-/// refused with why, and the others are added.
+/// Checks that Add… under Advanced accepts only MCP configuration files. It
+/// explains why it rejects any other file and still adds the valid ones.
 #[gpui_kit::test]
 fn only_mcp_config_files_are_added(cx: &mut TestAppContext) {
     let backend = start_with(cx, prefs::Prefs::default());
@@ -1404,9 +1405,9 @@ fn only_mcp_config_files_are_added(cx: &mut TestAppContext) {
     });
 }
 
-/// The MCP config files are removed one by one, with Remove. The
-/// Advanced page's reset leaves the list, which would take a file dialog
-/// per file to make again.
+/// Checks that Remove deletes MCP configuration files one at a time. Reset
+/// on Advanced preserves the list because restoring it would require a file
+/// dialog for every file.
 #[gpui_kit::test]
 fn advanced_resets_keep_the_mcp_config_files(cx: &mut TestAppContext) {
     let mut settings = prefs::Prefs::default();
@@ -1419,15 +1420,15 @@ fn advanced_resets_keep_the_mcp_config_files(cx: &mut TestAppContext) {
     });
 }
 
-/// Moving or resizing the window changes its placement in the preferences
-/// many times a second: the pages aren't built again for it. A preference
-/// they show still shows at once.
+/// Checks that Settings avoids rebuilding pages when moving or resizing the
+/// window updates its saved placement many times a second. Changes to
+/// displayed preferences still appear immediately.
 #[gpui_kit::test]
 fn a_resize_leaves_the_pages_as_they_are(cx: &mut TestAppContext) {
     start_with(cx, prefs::Prefs::default());
     let (window, _, settings) = settings_window(cx, APPEARANCE_PAGE, 900.);
     let builds = |cx: &mut TestAppContext| cx.read(|cx| settings.read(cx).builds);
-    // A frame as the platform asks for one: only what changed draws again.
+    // Only changed content redraws on a frame requested by the platform.
     let frame = |cx: &mut TestAppContext| {
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
@@ -1455,9 +1456,10 @@ fn a_resize_leaves_the_pages_as_they_are(cx: &mut TestAppContext) {
     assert!(builds(cx) > before);
 }
 
-/// The choices on Input, Models & accounts and Sessions stay inside their
-/// rows from 460 to 1300 pixels wide: beside their titles where they fit,
-/// under them where they don't, and across a narrow page.
+/// Checks that choices on Input, Models & accounts, and Sessions stay within
+/// their rows at widths from 460 to 1300 pixels. They appear beside the
+/// title when space allows, below it otherwise, and across the page in narrow
+/// windows.
 #[gpui_kit::test]
 fn the_choices_stay_inside_their_rows(cx: &mut TestAppContext) {
     use gpui_kit::{ElementId, Window, base::test_support::snapshots};
@@ -1467,8 +1469,8 @@ fn the_choices_stay_inside_their_rows(cx: &mut TestAppContext) {
         cx.update(|cx| settings.update(cx, |settings, cx| settings.show_page(page, cx)));
         act(cx, window, |_, _| {});
     };
-    // The dropdowns' buttons on the page shown, as their right edges:
-    // the kit's and OpenRouter's menus.
+    // Measure the right edges of the visible dropdown buttons for both
+    // GPUI Kit and OpenRouter menus.
     let menus = [
         "btn",
         "openrouter-region",
@@ -1491,8 +1493,8 @@ fn the_choices_stay_inside_their_rows(cx: &mut TestAppContext) {
             .map(|element| element.bounds().right())
             .collect::<Vec<_>>()
     };
-    // How many choices each page had in view, over all the widths: a
-    // narrow page can push them below the window.
+    // Count visible choices on each page across all widths. Narrow pages can
+    // push choices below the window.
     let mut checked = [0; 3];
     for width in (460..=1300).step_by(40) {
         cx.simulate_window_resize(window, size(px(width as f32), px(1200.)));
@@ -1525,13 +1527,12 @@ fn the_choices_stay_inside_their_rows(cx: &mut TestAppContext) {
     assert!(checked.iter().all(|&count| count > 20), "{checked:?}");
 }
 
-/// A preference changed outside Settings shows at once in its group, which
-/// otherwise draws again only when what it shows changes.
+/// Checks that a Settings group immediately reflects an external preference
+/// change and redraws only when its displayed data changes.
 #[gpui_kit::test]
 fn a_group_shows_a_preference_changed_elsewhere(cx: &mut TestAppContext) {
     start_with(cx, prefs::Prefs::default());
-    // Notifications: When a turn ends, When a question arrives, When a
-    // worker reports, fails or stops, Cache reminders, Sound.
+    // Sound follows the four notification triggers in the list.
     let (window, _, _) = settings_window(cx, NOTIFICATIONS_PAGE, 900.);
     let sound = |cx: &mut TestAppContext| {
         let mut checked = None;
@@ -1549,8 +1550,8 @@ fn a_group_shows_a_preference_changed_elsewhere(cx: &mut TestAppContext) {
     assert_eq!(sound(cx), on);
 }
 
-/// The models of the model settings' tests: the sample's Anthropic models,
-/// and Kimi K3 on OpenRouter.
+/// Returns the sample Anthropic models and Kimi K3 on OpenRouter for the
+/// model settings tests.
 pub(super) fn openrouter_models() -> ModelChoices {
     let choice = |name: &str, alias: &str, billing: &str| ModelChoice {
         name: name.into(),
@@ -1578,9 +1579,9 @@ pub(super) fn openrouter_models() -> ModelChoices {
     }
 }
 
-/// Model and Default workers' model are found by typing, and a model
-/// none of the groups lists is chosen in OpenRouter's catalog, which opens
-/// on what was typed.
+/// Checks that typing finds Model and Default workers' model. For a model
+/// missing from all groups, the OpenRouter catalog opens with the typed
+/// query and allows selection there.
 #[gpui_kit::test]
 fn the_model_settings_find_a_model_and_browse_openrouter(cx: &mut TestAppContext) {
     let backend = FakeBackend::sample("/arko", SystemTime::now())
@@ -1601,8 +1602,8 @@ fn the_model_settings_find_a_model_and_browse_openrouter(cx: &mut TestAppContext
             Some("Model, Sonnet 5.5 · Anthropic API")
         );
     });
-    // GLM 5 isn't listed: Enter takes the one row left, which opens the
-    // catalog on "glm", and Enter there picks it.
+    // GLM 5 isn't listed. Enter selects the only remaining row and opens the
+    // catalog on "glm". Enter there selects the model.
     pick(cx, window, "new-sessions-worker-model-button", "glm");
     act(cx, window, |window, cx| {
         assert!(window.has_active_dialog(cx));
@@ -1626,9 +1627,9 @@ fn the_model_settings_find_a_model_and_browse_openrouter(cx: &mut TestAppContext
     });
 }
 
-/// OpenRouter's routing settings are saved through the backend as they're
-/// changed, zero data retention turning "No data collection" on for good,
-/// and Refresh fetches the models again.
+/// Checks that the backend saves each OpenRouter routing change and Refresh
+/// fetches the models again. Zero data retention enforces "No data
+/// collection".
 #[gpui_kit::test]
 fn the_openrouter_settings_are_saved_through_the_backend(cx: &mut TestAppContext) {
     use arko::openrouter::{Precision, Region, Sort};
@@ -1643,8 +1644,7 @@ fn the_openrouter_settings_are_saved_through_the_backend(cx: &mut TestAppContext
     act(cx, window, |window, cx| window.click("openrouter-zdr", cx));
     assert!(backend.openrouter().zdr());
     assert!(cx.read(|cx| part.read(cx).settings().unwrap().data_collection_implied()));
-    // Region, Providers by and Precision, from their menus: each choice
-    // in arko's order.
+    // Region, Providers by, and Precision list choices in Arko's order.
     for (menu, choice) in [
         ("openrouter-region", 3usize),
         ("openrouter-sort", 2),
@@ -1693,10 +1693,9 @@ fn openrouter_part(
     part
 }
 
-/// Two windows' OpenRouter settings, each read before the other's change,
-/// each change one control: both changes are kept, zero data retention
-/// included, and each window shows them. So does a change made elsewhere,
-/// which the next change here keeps.
+/// Checks that two windows can read the same OpenRouter settings and then
+/// change one control each. Both windows show both changes, including zero
+/// data retention. A later edit also preserves a change made outside Studio.
 #[gpui_kit::test]
 fn openrouter_changes_from_two_windows_keep_each_other(cx: &mut TestAppContext) {
     use arko::openrouter::{Region, Sort};
@@ -1725,8 +1724,8 @@ fn openrouter_changes_from_two_windows_keep_each_other(cx: &mut TestAppContext) 
             Some(saved.clone())
         );
     }
-    // The terminal app sets the providers' order; a region chosen here
-    // keeps it.
+    // Choosing a region here preserves the provider order set in the
+    // terminal.
     backend.change_openrouter_elsewhere(|settings| settings.set_sort(Sort::Latency));
     cx.update(|cx| {
         first.update(cx, |part, cx| {
@@ -1739,9 +1738,9 @@ fn openrouter_changes_from_two_windows_keep_each_other(cx: &mut TestAppContext) 
     assert!(saved.zdr());
 }
 
-/// A save that fails says why, and what shows is what's saved: the
-/// settings as they were when nothing else waits, else what the later
-/// change saved.
+/// Checks that a failed save shows the reason and restores the previous
+/// settings. If another change was pending, the page shows what that later
+/// save wrote instead.
 #[gpui_kit::test]
 fn a_failed_openrouter_save_shows_what_is_saved(cx: &mut TestAppContext) {
     use arko::openrouter::{Region, Sort};
@@ -1882,9 +1881,8 @@ fn a_saved_filter_fetches_the_models_again_when_a_later_save_fails(cx: &mut Test
     );
 }
 
-/// The model lists' rows and OpenRouter's controls have names a screen
-/// reader says: each row its model, way and state, each control its field
-/// and value.
+/// Checks that screen readers announce the model, access method, and state
+/// for each model row and the field and value for each OpenRouter control.
 #[gpui_kit::test]
 fn the_model_rows_and_openrouter_controls_have_names(cx: &mut TestAppContext) {
     use gpui_kit::base::test_support::snapshots;

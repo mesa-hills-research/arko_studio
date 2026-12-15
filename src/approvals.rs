@@ -1,25 +1,29 @@
-//! The approval tray above the message box: the requests that wait for the
-//! user's approval (a worker profile or a skill to save, an MCP server to
-//! add, a worker to start on a model billed per token), a row each, which
-//! opens in place to its details. With several, each row has a box, all
-//! checked at first. Approve approves the rows checked and rejects the
-//! others in the same click, and Reject all rejects them all. While the
-//! message box has text, Include message says whether it goes to the agent
-//! with the answer ([`arko::Input::AnswerApprovals`]). It starts off for a
-//! draft that was there when the newest request came, and on for one
-//! written after ([`MessageSwitch`]). Approve and Reject answer only the
-//! requests shown for half a second, and their labels count those
-//! ([`ShownApprovals`]). The session view sends the answer (see
-//! `SessionView::answer_approvals`).
+//! The approval tray above the message box lists pending requests. The
+//! agent may ask to save a worker profile or skill, add an MCP server, or
+//! start a worker on a model billed per token. Each row expands in place
+//! to show details.
 //!
-//! Mod+Shift+A and Mod+Shift+R answer from anywhere in the window, the
-//! message box too. Alt+A gives the tray the keyboard, where ↑ and ↓ move
-//! between the rows, Space checks one, A checks all or none, → opens a
-//! row's details, M turns Include message on or off, Enter approves, and Esc
-//! closes the details, then gives the
-//! keyboard back to the message box. Tab reaches the boxes of text in the
-//! details, where ↑ and ↓ scroll a line, Page Up and Page Down a box's
-//! height, and Home and End to its start and end.
+//! With multiple requests, each row has a checkbox. All start checked.
+//! Approve accepts the checked requests and rejects the rest in one
+//! click. Reject all rejects every request. If the message box contains
+//! text, Include message controls whether the answer includes that text
+//! ([`arko::Input::AnswerApprovals`]). It's off for an existing draft
+//! when the latest request arrives and on for text written afterward
+//! ([`MessageSwitch`]).
+//!
+//! Approve and Reject apply only to requests visible for at least half a
+//! second. Their labels count those requests ([`ShownApprovals`]). The
+//! session view sends the answer (see `SessionView::answer_approvals`).
+//!
+//! Mod+Shift+A and Mod+Shift+R work anywhere in the window, including the
+//! message box. Alt+A focuses the tray. Use ↑ and ↓ to move between rows,
+//! Space to toggle a checkbox, and A to select all or none. Press → for
+//! details, M to toggle Include message, and Enter to approve. Esc closes
+//! the details if open. Otherwise it returns focus to the message box.
+//!
+//! Tab moves focus to text boxes in the details. Use ↑ and ↓ to scroll
+//! one line, Page Up and Page Down to scroll one box height, and Home and
+//! End to reach the start and end.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -49,22 +53,23 @@ use gpui_kit::*;
 /// The key context of the tray.
 pub const CONTEXT: &str = "ApprovalTray";
 
-/// The tallest the tray grows, as a share of the window's height, before
-/// its rows scroll.
+/// The maximum fraction of the window height the tray can use before its
+/// rows scroll.
 pub const MAX_HEIGHT: f32 = 0.6;
 
-/// The tallest it grows under the answer panel, which then has room too.
+/// The maximum tray height when it shares space with the answer panel.
 pub const MAX_HEIGHT_UNDER_PANEL: f32 = 0.3;
 
-/// The least the tray gives way to in a short window, in rem: its heading,
-/// its first row and its buttons. A tray with one request is taller.
+/// The minimum tray height in rem for short windows. It leaves room for
+/// the heading, first row, and buttons. A single request needs more
+/// height.
 pub const LEAST: f32 = 7.75;
 
-/// The narrowest window, in rem, whose tray buttons print their shortcuts.
+/// The minimum window width in rem for showing shortcuts on the tray
+/// buttons.
 const KEYS_FIT: f32 = 30.;
 
-/// Whether `window` is wide enough for the tray buttons' shortcuts, which
-/// keeps their line whole.
+/// Returns whether the buttons fit on one line with their shortcuts.
 fn keys_fit(window: &Window) -> bool {
     window.viewport_size().width >= window.rem_size() * KEYS_FIT
 }
@@ -111,37 +116,38 @@ gpui_kit::actions!(
     ]
 );
 
-/// The key context of a box of text in a request's details.
+/// The key context for a text box in the request details.
 pub const BOX_CONTEXT: &str = "ApprovalBox";
 
-/// What the tray asks of the session view.
+/// An action the tray asks the session view to perform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrayEvent {
-    /// Answer every request: those checked approved and the others rejected
-    /// when `approve`, else all rejected.
+    /// Answer every request. If `approve` is true, approve the checked
+    /// requests and reject the rest. Otherwise reject them all.
     Answer { approve: bool },
     /// Give the keyboard back to the message box.
     Leave,
-    /// Turn Include message over.
+    /// Toggle Include message.
     FlipMessage,
 }
 
 impl EventEmitter<TrayEvent> for ApprovalTray {}
 
-/// The id of a part of the request `id` in the tray. It follows the
-/// request, not its place.
+/// Returns an element ID for part of request `id`. The ID stays with the
+/// request if the row moves.
 pub(crate) fn part(name: &str, id: &str) -> ElementId {
     SharedString::from(format!("{name}-{id}")).into()
 }
 
-/// The contrast the tray's warnings need on its fill, WCAG's for body text.
+/// The minimum WCAG contrast ratio for body text on the tray background.
+/// This applies to warnings.
 pub(crate) const WARNING_CONTRAST: f32 = 4.5;
 
-/// The color of the tray's warnings, and of a scope of every project. It's
-/// the theme's warning color while that reads at [`WARNING_CONTRAST`] on
-/// the tray's fill and on a row's hovered fill, else that color darkened
-/// (or, on a dark fill, lightened) until it does. Most light themes' amber
-/// is too light for a hovered row.
+/// Returns the color for tray warnings and the scope covering all
+/// projects. Uses the theme's warning color if it meets [`WARNING_CONTRAST`]
+/// on both the tray background and a hovered row. Otherwise darkens it
+/// (or lightens it on a dark background) until it meets the threshold.
+/// Amber in most light themes is too light for a hovered row.
 pub(crate) fn warning_color(theme: &Theme) -> Hsla {
     use gpui_kit::component::contrast_ratio;
     let fill = theme.background.blend(theme.popover);
@@ -152,7 +158,7 @@ pub(crate) fn warning_color(theme: &Theme) -> Hsla {
             .map(|surface| contrast_ratio(surface.blend(color), *surface))
             .fold(f32::INFINITY, f32::min)
     };
-    // Black or white, whichever stands out more.
+    // Choose the higher contrast of black and white.
     let (black, white) = (gpui_kit::black(), gpui_kit::white());
     let toward = if least(black) >= least(white) {
         black
@@ -165,8 +171,8 @@ pub(crate) fn warning_color(theme: &Theme) -> Hsla {
         .unwrap_or(toward)
 }
 
-/// Splits `text` at its backticks into the words and the byte ranges of
-/// its code, without the backticks.
+/// Removes backticks from `text` and returns the text and byte ranges of
+/// its code spans.
 pub fn code_spans(text: &str) -> (String, Vec<Range<usize>>) {
     let mut words = String::new();
     let mut code = Vec::new();
@@ -180,8 +186,7 @@ pub fn code_spans(text: &str) -> (String, Vec<Range<usize>>) {
     (words, code)
 }
 
-/// Which of the tray's requests the user checked and which took their
-/// option.
+/// Checked requests and requests with their option selected.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TraySelection {
     /// The requests it is of.
@@ -199,45 +204,46 @@ fn set(set: &mut HashSet<String>, id: &str, on: bool) {
     }
 }
 
-/// Where each row's line was drawn, by request, as the rows draw, with
-/// what of the window it could be seen in then (the clips of the tray's
-/// list and of everything around the tray).
+/// The bounds of each request line and the area where it could be seen
+/// when drawn. The list and the tray's ancestors can both clip the line.
 type DrawnLines = Rc<RefCell<Vec<(String, Bounds<Pixels>, Bounds<Pixels>)>>>;
 
-/// The requests in the tray, with what the user set for each.
+/// The pending requests and the user's choices for each.
 pub struct ApprovalTray {
     requests: Vec<ApprovalRequest>,
-    /// Those not checked. Each starts checked.
+    /// The unchecked requests. All start checked.
     unselected: HashSet<String>,
-    /// Those whose option is on.
+    /// The requests with their option enabled.
     options: HashSet<String>,
-    /// The one whose details show.
+    /// The request with its details open.
     open: Option<String>,
-    /// The one the keyboard is on.
+    /// The request with keyboard focus.
     cursor: Option<String>,
-    /// The keyboard came by a key (Alt+A or the tray's own), so the row it
-    /// is on is ringed. A click on a row leaves it plain.
+    /// Whether the user focused the row with Alt+A or the tray's own
+    /// keys. Keyboard focus draws a ring around the row. A click leaves
+    /// it plain.
     keyed: bool,
-    /// The file a skill's box shows, by its place among the skill's files.
+    /// The index of the file on display in each skill's file list.
     files: HashMap<String, usize>,
     focus: FocusHandle,
-    /// The rows, which scroll to the one the keyboard is on.
+    /// A handle for scrolling to the focused row.
     scroll: ScrollHandle,
-    /// Include message as the session has it, which the tray shows.
+    /// The session's Include message switch as shown in the tray.
     message: MessageSwitch,
-    /// When each request came into sight, which answers take only once it
-    /// could be read.
+    /// When each request came into view. The user needs time to read it
+    /// before answering.
     shown: ShownApprovals,
-    /// What the tray's clock counts from.
+    /// The start of the tray's clock.
     epoch: Instant,
-    /// Where each row's line was drawn in the last frame, by request.
+    /// The bounds of each request line in the last frame.
     lines: DrawnLines,
     /// Draws the tray again when its next request can be answered.
     ready_timer: Option<(u64, Task<()>)>,
-    /// Its session shows in the active window, so it can be seen.
+    /// Whether the tray's session is visible in the active window.
     exposed: bool,
-    /// The attempt whose engine its requests are of. Each engine numbers its
-    /// requests from a1, so what the tray kept by ID goes with the engine.
+    /// The session attempt that owns these requests. Each engine starts
+    /// numbering requests at a1, so the tray keeps state by ID only for
+    /// the lifetime of that engine.
     engine: u64,
 }
 
@@ -263,13 +269,16 @@ impl ApprovalTray {
         }
     }
 
-    /// Shows `requests` of the engine of attempt `engine`, in the order they
-    /// came, with Include message as the session has it (`message`).
-    /// `waiting` is every request the session's status lists, those whose
-    /// answer is on its way included, which the reading guard follows, so an
-    /// answer that comes back is ready at once. What was set for those gone
-    /// goes, and those new join checked. Another engine's requests are all
-    /// new, whatever their IDs.
+    /// Shows `requests` from attempt `engine` in arrival order. Sets
+    /// Include message from the session's `message` switch. Drops choices
+    /// for requests that disappeared and checks new requests by default.
+    /// A different engine starts with fresh requests even if the IDs
+    /// match.
+    ///
+    /// `waiting` contains every request in the session status, including
+    /// requests with answers in flight. The reading guard tracks this set
+    /// so a request that returns after an unsuccessful answer is ready
+    /// immediately.
     pub fn set_requests(
         &mut self,
         requests: Vec<ApprovalRequest>,
@@ -312,12 +321,12 @@ impl ApprovalTray {
         cx.notify();
     }
 
-    /// The requests it shows.
+    /// Returns the requests shown in the tray.
     pub fn requests(&self) -> &[ApprovalRequest] {
         &self.requests
     }
 
-    /// How many requests are checked.
+    /// Counts checked requests.
     pub fn selected(&self) -> usize {
         self.requests
             .iter()
@@ -325,8 +334,8 @@ impl ApprovalTray {
             .count()
     }
 
-    /// Which of its requests are checked and which take their option, to
-    /// set them back with [`select`](Self::select).
+    /// Returns the checked requests and selected options for
+    /// [`select`](Self::select) to restore.
     pub fn selection(&self) -> TraySelection {
         TraySelection {
             requests: self
@@ -339,8 +348,8 @@ impl ApprovalTray {
         }
     }
 
-    /// Checks the requests `selection` names, and their options, as it had
-    /// them. The others stay as they are.
+    /// Restores the requests and options in `selection`. Leaves other
+    /// selections unchanged.
     pub fn select(&mut self, selection: &TraySelection, cx: &mut Context<Self>) {
         for request in &self.requests {
             let id = &request.id;
@@ -359,7 +368,7 @@ impl ApprovalTray {
         now.saturating_duration_since(self.epoch).as_millis() as u64
     }
 
-    /// The requests an answer takes now, those shown long enough to read.
+    /// Returns requests that have been visible long enough to answer.
     pub fn ready(&self, cx: &App) -> Vec<&ApprovalRequest> {
         let now = self.now_ms(cx);
         self.requests
@@ -368,10 +377,11 @@ impl ApprovalTray {
             .collect()
     }
 
-    /// The answer to the requests shown long enough to read, with `words`,
-    /// the message box's text when Include message is on. When `approve`,
-    /// those checked are approved (with their options) and the others
-    /// rejected, else all are rejected. The others keep waiting.
+    /// Builds an answer for requests visible long enough to read. Pass
+    /// the message box text in `words` when Include message is on. If
+    /// `approve` is true, approves checked requests with their options
+    /// and rejects the rest. Otherwise rejects all eligible requests.
+    /// Newer requests keep waiting.
     pub fn answers(&self, approve: bool, words: &str, cx: &App) -> ApprovalAnswers {
         let ready: Vec<ApprovalRequest> = self.ready(cx).into_iter().cloned().collect();
         let words = if ready.is_empty() { "" } else { words };
@@ -383,17 +393,16 @@ impl ApprovalTray {
         )
     }
 
-    /// Whether the tray can be seen (`exposed`). It can't while the window
-    /// shows Settings or another session in its place, or isn't the active
-    /// window. Out of sight, a request not read yet waits again when it
-    /// comes back, and rows drawn meanwhile don't count as read.
+    /// Records whether the tray is visible. It's hidden when the window
+    /// is inactive or shows Settings or another session. Rows drawn while
+    /// hidden don't count toward the reading time. Requests that hadn't
+    /// met the threshold start waiting again when they reappear.
     pub fn set_exposed(&mut self, exposed: bool, cx: &mut Context<Self>) {
         if exposed == self.exposed {
             return;
         }
         self.exposed = exposed;
         if exposed {
-            // Drawn again, its rows in sight start their time.
             cx.notify();
             return;
         }
@@ -402,11 +411,13 @@ impl ApprovalTray {
         self.ready_timer = None;
     }
 
-    /// The rows whose line the last frame drew whole in sight, within the
-    /// tray's list and whatever clips the tray (the column it scrolls in
-    /// with the answer panel in a short window), while the tray can be
-    /// seen in the active window. A request out of sight before it could be
-    /// read waits again.
+    /// Records which request lines were fully visible in the last frame.
+    /// The tray must be visible in the active window. Both the list and
+    /// its ancestors can clip a line. In a short window the tray and the
+    /// answer panel scroll in the same column.
+    ///
+    /// If a request goes out of view before the user has had time to read
+    /// it, the wait starts over.
     fn rows_drawn(&mut self, window: &Window, cx: &mut Context<Self>) {
         let lines = std::mem::take(&mut *self.lines.borrow_mut());
         let exposed = self.exposed && window.is_window_active();
@@ -436,9 +447,9 @@ impl ApprovalTray {
         }
     }
 
-    /// The least the tray gives way to ([`LEAST`]), and more in a narrow
-    /// window, where its buttons wrap to a line of their own below the
-    /// message switch, and Reject below Approve.
+    /// Returns the minimum tray height ([`LEAST`]). A narrow window needs
+    /// more height because the buttons wrap below the message switch and
+    /// Reject moves below Approve.
     pub fn least(&self, window: &Window) -> Pixels {
         let lines = match (keys_fit(window), self.message.has_text()) {
             (true, _) => 0.,
@@ -448,7 +459,7 @@ impl ApprovalTray {
         window.rem_size() * (LEAST + lines * 2.25)
     }
 
-    /// Gives the tray the keyboard, on the row it was last on (Alt+A).
+    /// Focuses the last active row in the tray (Alt+A).
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.cursor.is_none() {
             self.cursor = self.requests.first().map(|request| request.id.clone());
@@ -458,7 +469,7 @@ impl ApprovalTray {
         cx.notify();
     }
 
-    /// Whether the keyboard is in the tray.
+    /// Returns whether the tray contains keyboard focus.
     pub fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
     }
@@ -690,7 +701,7 @@ impl ApprovalTray {
         let lines = self.lines.clone();
         v_flex()
             .w_full()
-            // Where its line is drawn, which says whether it's in sight.
+            // Record the line's position to check visibility after drawing.
             .on_children_prepainted(move |bounds, window, _| {
                 if let Some(line) = bounds.first() {
                     let seen = window.content_mask().bounds;
@@ -704,9 +715,9 @@ impl ApprovalTray {
             .into_any_element()
     }
 
-    /// A request's details, as its row opens to them: what it asks, its
-    /// lines, a skill's files with the one chosen in the box, and its
-    /// option.
+    /// Shows the request, its detail lines, and its option in the expanded
+    /// row. For a skill, also lists its files and shows the selected file
+    /// in a text box.
     fn render_details(
         &self,
         request: &ApprovalRequest,
@@ -721,8 +732,9 @@ impl ApprovalTray {
             Approval::Skill(skill) if !skill.files.is_empty() => Some(skill.files.clone()),
             _ => None,
         };
-        // The box of a skill's SKILL.md, which the files below show. An
-        // update's changed lines have a box of their own.
+        // The file box below starts with SKILL.md. The user can select
+        // another file to show there. Updates have a separate box for the
+        // changed lines.
         let main_text = files
             .as_ref()
             .and_then(|files| files[0].text.as_deref())
@@ -762,7 +774,6 @@ impl ApprovalTray {
                     .text_color(warning)
                     .child(SelectableText::new(line_id, detail.text))
                     .into_any_element(),
-                // A skill's files show below, with the one chosen in the box.
                 Look::Box if main_text == Some(detail.text.as_str()) => continue,
                 Look::File if files.is_some() => continue,
                 Look::Box if files.is_some() => {
@@ -840,10 +851,10 @@ impl ApprovalTray {
     }
 }
 
-/// A box of text in a request's details, such as SKILL.md or an update's
-/// changed lines, at most 10 rem tall. It scrolls by the wheel and its
-/// scrollbar, and once Tab reaches it, by ↑ and ↓ a line at a time, Page Up
-/// and Page Down, Home and End.
+/// A text box up to 10 rem tall in the request details. It can show
+/// SKILL.md or the lines an update changed. Scroll with the wheel or the
+/// scrollbar. After Tab gives the box focus, ↑ and ↓ scroll one line at a
+/// time. Page Up, Page Down, Home, and End also work.
 #[derive(IntoElement)]
 struct TextBox {
     /// What its parts are named after, with the request's id.
@@ -942,7 +953,7 @@ impl RenderOnce for TextBox {
 /// What [`wheel_stays`] keeps of the wheel events over a box.
 #[derive(Default)]
 struct Wheel {
-    /// The box's place before it handled the event being dispatched.
+    /// The box's scroll position before it handled the current event.
     before: Option<Point<Pixels>>,
     /// When the last event over the box came.
     last: Option<std::time::Instant>,
@@ -953,16 +964,15 @@ struct Wheel {
 /// A pause between wheel events this long starts a new gesture.
 const GESTURE_GAP: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Keeps the wheel over a box of text from scrolling the tray's rows too.
-/// GPUI gives each wheel event to every scroll area under the pointer, so
-/// this reads the box's place before the box handles an event, and once the
-/// box has moved, the event goes no further. At the box's end the event
-/// goes on to the rows, unless the box moved earlier in the same gesture.
+/// Keeps a scroll gesture in the text box from scrolling the tray too.
+/// GPUI sends each wheel event to every scroll area under the pointer.
+/// Compare the box's position before and after the event. At either end,
+/// pass the event on to the rows only if the box hasn't scrolled during
+/// this gesture.
 ///
-/// This mirrors the nested scrolling GPUI Kit keeps private to its own
-/// scroll areas, a shortcut taken because those keep their scroll handle
-/// to themselves and the keys need it. Use the kit's once it gives a
-/// handle.
+/// GPUI Kit handles nested scrolling internally, but its scroll areas
+/// keep the handle private. Keyboard scrolling needs that handle. Switch
+/// to the kit's implementation once it exposes one.
 fn wheel_stays(wheel: Entity<Wheel>, scroll: &ScrollHandle) -> impl IntoElement {
     let scroll = scroll.clone();
     canvas(
@@ -1007,9 +1017,10 @@ fn wheel_stays(wheel: Entity<Wheel>, scroll: &ScrollHandle) -> impl IntoElement 
     .inset_0()
 }
 
-/// The box's place within its range. A div adds a wheel's move to its
-/// place at once and keeps it in range when it's next laid out, so a move
-/// at the end would otherwise look like one.
+/// Returns the box's scroll offset clamped to its range. A div applies
+/// wheel movement immediately but clamps it only at the next layout.
+/// Without clamping here, scrolling past the end would look like a change
+/// in position.
 fn clamped_offset(scroll: &ScrollHandle) -> Point<Pixels> {
     let most = scroll.max_offset();
     let offset = scroll.offset();
@@ -1108,9 +1119,9 @@ impl Render for ApprovalTray {
             .on_action(
                 cx.listener(|this, _: &SelectNext, window, cx| this.move_cursor(true, window, cx)),
             )
-            // The session view sets how tall it grows. It scrolls its rows,
-            // down to its heading, its first row and its buttons. (One
-            // request, closed, is as tall as that already.)
+            // The session view caps the height. Rows scroll once the tray
+            // shrinks to its heading, first row, and buttons. A single
+            // collapsed request already fits that height.
             .flex_shrink(1.)
             .when(several || open, |this| this.min_h(least))
             .w_full()
@@ -1145,7 +1156,7 @@ impl Render for ApprovalTray {
                     .text_sm()
                     .children(rows),
             )
-            // Once the rows are drawn, which of them are in sight.
+            // Check visibility once every row has drawn.
             .child(
                 canvas(
                     move |_, window, cx| {
@@ -1199,7 +1210,7 @@ impl Render for ApprovalTray {
     }
 }
 
-/// A request from its JSON, as arko's status gives it (tests).
+/// Parses a request from Arko's status JSON for tests.
 #[cfg(test)]
 pub(crate) fn request(json: serde_json::Value) -> ApprovalRequest {
     serde_json::from_value(json).unwrap()
@@ -1225,10 +1236,9 @@ mod tests {
         );
     }
 
-    /// The tray's warnings, and a scope of every project, read on its fill
-    /// and on a hovered row in every bundled theme, light and dark, in a
-    /// shade of the theme's warning color. One that reads there already
-    /// stays as it is.
+    /// Check warnings and the all-projects scope on the tray and on
+    /// hovered rows in every bundled light and dark theme. Adjust the
+    /// theme's warning color only when it lacks contrast.
     #[gpui_kit::test]
     fn warnings_read_on_the_tray_in_every_bundled_theme(cx: &mut TestAppContext) {
         cx.update(|cx| {

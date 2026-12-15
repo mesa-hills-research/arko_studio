@@ -1,6 +1,6 @@
-//! Settings › Worker profiles in the app's real window, driven by clicks on
-//! GPUI's test platform, on the fake backend (profiles in memory) and on the
-//! real one over a temporary folder.
+//! Tests Settings › Worker profiles by clicking in the app window on GPUI's
+//! test platform. The fake backend stores profiles in memory and the real
+//! backend uses a temporary folder.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -20,7 +20,7 @@ use crate::tests::act;
 
 use std::sync::Arc;
 
-/// The app with three profiles of the user's, as the fake backend has them.
+/// Starts the app with three user profiles from the fake backend.
 fn start_with_profiles(cx: &mut TestAppContext, profiles: Profiles) -> Arc<FakeBackend> {
     start_on(
         cx,
@@ -65,8 +65,8 @@ fn shows(
     .unwrap()
 }
 
-/// Opens the model list of the button `button`, finds `query` and picks
-/// the first model found.
+/// Opens the model list with `button`, searches for `query`, and selects the
+/// first match.
 pub(super) fn pick_model(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -127,7 +127,8 @@ fn a_profile_is_added_in_the_editor(cx: &mut TestAppContext) {
             Some("Effort, The session’s worker effort")
         );
     });
-    // Nothing yet: Save says what is missing, and writes nothing.
+    // On an empty form, Save explains what's missing without writing
+    // anything.
     act(cx, window, |window, cx| window.click("profile-save", cx));
     assert!(shows(window, cx, "profile-error"));
     assert!(names(&backend).is_empty());
@@ -350,7 +351,7 @@ fn a_profile_is_duplicated(cx: &mut TestAppContext) {
     let draft = cx.read(|cx| copy.read(cx).draft(cx));
     assert_eq!(draft.model.as_deref(), Some("sol"));
     assert_eq!(draft.effort, Some(arko::Effort::High));
-    // It is a new profile: no Delete, and Save adds it.
+    // New profiles have no Delete button. Save adds the profile.
     assert!(!shows(window, cx, "profile-delete"));
     act(cx, window, |window, cx| window.click("profile-save", cx));
     assert_eq!(
@@ -427,9 +428,9 @@ fn a_file_edited_elsewhere_shows_after_the_window_regains_focus(cx: &mut TestApp
     assert!(!shows(window, cx, ("edit-profile", 2usize)));
 }
 
-/// A model that needs a key says so in its row and in the editor, and a
-/// project's profiles are listed read only under its folder, with the
-/// files that can't be read.
+/// Checks that a model's key requirement appears in its row and in the
+/// editor. Project profiles appear as read-only entries under their folders
+/// alongside unreadable files.
 #[gpui_kit::test]
 fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAppContext) {
     let mut profiles = Profiles::sample(Path::new("/arko"));
@@ -486,7 +487,7 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
     assert!(shows(window, cx, ("edit-profile", 2usize)));
     assert!(!shows(window, cx, ("edit-profile", 3usize)));
     assert!(shows(window, cx, ("show-profile", 0usize)));
-    // The project's lint profile runs on haiku, which needs a key.
+    // The project's lint profile uses haiku and needs a key.
     let words = cx.read(|cx| {
         let page = page.read(cx);
         let profiles = page.profiles().unwrap();
@@ -538,8 +539,9 @@ fn the_page_lists_a_repository_and_saves_where_profiles_are_kept(cx: &mut TestAp
     assert_eq!(kept(), arko::profiles::Preferences::default());
     act(cx, window, |window, cx| window.click("keep-out-of-git", cx));
     cx.run_until_parked();
-    // With no session open, it is saved here, as `/extensions` saves it in
-    // a session in the latest project, whose .arko folder follows it.
+    // With no session open, the page saves the setting as `/extensions`
+    // would in the most recent project. The change applies to that project's
+    // `.arko` folder.
     let latest: Vec<std::path::PathBuf> =
         crate::session_view::recent_folders(&backend.sessions().unwrap())
             .into_iter()
@@ -567,9 +569,10 @@ fn the_page_lists_a_repository_and_saves_where_profiles_are_kept(cx: &mut TestAp
     );
 }
 
-/// With sessions open, "Keep agents' project files out of git" is saved
-/// for each of their projects, whose .arko folders follow it, and the
-/// sessions are sent nothing. The page shows it at once.
+/// Checks that "Keep agents' project files out of git" takes effect
+/// immediately on the page. The setting is saved for each open session's
+/// project and applies to its `.arko` folder without sending anything to the
+/// sessions.
 #[gpui_kit::test]
 fn the_git_switch_follows_the_open_sessions_projects(cx: &mut TestAppContext) {
     use crate::live::{LiveSession, LiveSessions};
@@ -615,8 +618,8 @@ fn the_git_switch_follows_the_open_sessions_projects(cx: &mut TestAppContext) {
     }));
 }
 
-/// The profiles of a real folder: what the page's backend saves is the file
-/// Arko reads, and what is on disk lists.
+/// Checks that the page lists profiles on disk and its backend saves files
+/// that Arko reads from the same folder.
 #[gpui_kit::test]
 fn the_real_backend_saves_files_arko_reads(cx: &mut TestAppContext) {
     use crate::backend::Backend as _;
@@ -677,8 +680,9 @@ fn the_editor_picks_a_model_from_openrouters_catalog(cx: &mut TestAppContext) {
     });
 }
 
-/// Esc in the editor's model list, or in OpenRouter's catalog opened from
-/// it, backs out of that alone: the editor stays open with what was typed.
+/// Checks that Esc closes only the editor's model list or the OpenRouter
+/// catalog opened from it. The editor stays open with the text entered so
+/// far.
 #[gpui_kit::test]
 fn esc_in_the_model_list_or_the_catalog_keeps_the_editor(cx: &mut TestAppContext) {
     let backend = FakeBackend::sample("/arko", SystemTime::now())

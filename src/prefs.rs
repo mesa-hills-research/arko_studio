@@ -1,13 +1,13 @@
-//! Arko Studio's preferences, kept in `<arko folder>/studio.json`.
+//! Studio saves preferences in `<arko folder>/studio.json`. Each field
+//! has a default so both newer and older versions can read the file.
+//! Studio reads one field at a time. An unreadable value (for example, a
+//! choice from a newer version or a number entered by hand) defaults
+//! without affecting the other settings.
 //!
-//! Every field has a default, so an older file loads in a newer app and a
-//! newer file in an older one. The file is read field by field: a value
-//! this version can't read (a choice a newer version added, a number typed
-//! by hand) keeps its own default, and the other settings load as they
-//! are. What the app doesn't read, values and fields alike, is written back
-//! as it was, unless its setting was changed here. Changes are written
-//! after a short pause, on a background thread, through a temporary file
-//! renamed over the old one, so a crash never leaves half a file.
+//! Studio preserves unknown fields and unreadable values when saving
+//! unless the user changed the corresponding setting. After a short
+//! pause, a background thread writes a temporary file and renames it over
+//! the old file so a crash can't leave a partial file.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use gpui_kit::{App, BorrowAppContext as _, Global, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// How long a change waits for the next one before the file is written.
+/// The delay between the last change and the next write.
 pub const SAVE_DELAY: Duration = Duration::from_millis(400);
 
 /// Everything Arko Studio remembers between runs.
@@ -29,12 +29,12 @@ pub struct Prefs {
     pub window: Option<WindowPlacement>,
     pub sidebar: SidebarPrefs,
     pub workers_panel: PanelPrefs,
-    /// How much of a session the transcript shows, app-wide.
+    /// The transcript detail level across all sessions.
     pub view: TranscriptView,
     pub sessions: SessionPrefs,
     /// Sharing sessions on the web page (Settings › Web page).
     pub web_page: WebPagePrefs,
-    /// What new sessions start with.
+    /// Defaults for new sessions.
     pub new_sessions: NewSessions,
     /// Which of Arko's built-in skills sessions get (Settings › Extensions).
     pub extensions: ExtensionsPrefs,
@@ -60,33 +60,34 @@ impl Default for Prefs {
     }
 }
 
-/// The address the web page is served on when none is chosen: every
-/// network this computer is on, so a phone or another computer on the same
-/// network can open it.
+/// The default address for sharing on every network connected to this
+/// computer. A phone or another computer on the same network can open the
+/// page.
 pub const DEFAULT_WEB_PAGE_ADDRESS: &str = "0.0.0.0";
 
 /// The address that keeps the web page to this computer.
 pub const THIS_COMPUTER_ONLY: &str = "127.0.0.1";
 
-/// Where sessions serve their web page, and whether they do from the start.
+/// The web page address and whether sharing starts when a session opens.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebPagePrefs {
     /// Every session serves its web page as it opens.
     pub share_by_default: bool,
-    /// The IP address to serve on, `None` for every network this computer
-    /// is on ([`DEFAULT_WEB_PAGE_ADDRESS`]). [`THIS_COMPUTER_ONLY`] reaches
-    /// this computer only. Kept as `ip`: earlier versions kept the address
-    /// as `address`, with this computer only as the default (see
-    /// [`migrate`]).
+    /// The IP address to serve on. `None` uses every connected network
+    /// ([`DEFAULT_WEB_PAGE_ADDRESS`]). [`THIS_COMPUTER_ONLY`] restricts
+    /// access to this computer. The file stores this field as `ip`.
+    /// Earlier versions used `address` and defaulted to this computer
+    /// only (see [`migrate`]).
     #[serde(rename = "ip", skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
-    /// `None`: arko's port (8765), or any free one when that's taken.
+    /// The port to use. `None` selects Arko's port (8765) or any free
+    /// port if it's taken.
     pub port: Option<u16>,
 }
 
 impl WebPagePrefs {
-    /// The address to serve on: the one chosen, else the default.
+    /// Returns the selected address or the default.
     pub fn address(&self) -> &str {
         self.address
             .as_deref()
@@ -95,8 +96,8 @@ impl WebPagePrefs {
             .unwrap_or(DEFAULT_WEB_PAGE_ADDRESS)
     }
 
-    /// The address to serve on as an IP address, `None` when the one chosen
-    /// isn't one (a hand-edited word or host name).
+    /// Parses the selected IP address. Returns `None` for a host name or
+    /// other non-IP value entered by hand.
     pub fn ip(&self) -> Option<std::net::IpAddr> {
         self.address()
             .trim_start_matches('[')
@@ -105,11 +106,11 @@ impl WebPagePrefs {
             .ok()
     }
 
-    /// The argument `/remote` takes to serve there, the address always
-    /// given (arko's own default is this computer only, and without one a
-    /// session serves where it served last): `0.0.0.0`, `0.0.0.0:9000`,
-    /// `127.0.0.1` or `[::]:9000`. An address that isn't an IP address
-    /// serves on this computer only.
+    /// Builds the bind argument for `/remote` (for example, `0.0.0.0`,
+    /// `0.0.0.0:9000`, `127.0.0.1` or `[::]:9000`). Always includes the
+    /// address because Arko defaults to this computer only and a session
+    /// can reuse its last address if none is supplied. An invalid IP
+    /// address restricts sharing to this computer.
     pub fn bind_argument(&self) -> String {
         let ip = self
             .ip()
@@ -121,15 +122,15 @@ impl WebPagePrefs {
     }
 }
 
-/// Brings a preferences file of an earlier version up to this one's, in
-/// place: the web page's `address`, where this computer only was the
-/// default and saved as such (it couldn't be chosen apart from the
-/// default), becomes `ip` when it names another address or automatic
-/// sharing is on. An inactive local default follows the new default.
+/// Migrates older preferences in place. The former `address` field
+/// defaulted to this computer only and couldn't distinguish a local
+/// choice from the default. Preserves the address as `ip` for a different
+/// address or when automatic sharing was on. An inactive local default
+/// follows the new default.
 fn migrate(file: &mut Value) {
-    // Agent was the default mode before Last used was. A file saved before
-    // has no `last_mode`, and its Agent becomes Last used, which starts in
-    // Agent until a chat is started.
+    // Older files lack `last_mode` and used Agent as the default. Migrate
+    // Agent to Last used. The first session still defaults to Agent until
+    // the user starts a chat.
     if let Some(new) = file.get_mut("new_sessions").and_then(Value::as_object_mut)
         && !new.contains_key("last_mode")
         && new.get("mode").and_then(Value::as_str) == Some("agent")
@@ -154,19 +155,19 @@ fn migrate(file: &mut Value) {
     }
 }
 
-/// How sessions behave, app-wide (Settings › Sessions).
+/// App-wide session preferences (Settings › Sessions).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionPrefs {
-    /// Quitting, or closing a session, asks first when background jobs or
-    /// workers would stop.
+    /// Whether to ask before quitting or closing a session if that would
+    /// stop background jobs or workers.
     pub ask_before_quit: bool,
-    /// Switching an open session between Chat and Agent asks first, with
-    /// what it costs, and so does moving its main agent to another model,
-    /// which starts a new conversation.
+    /// Whether to explain the cost and ask before switching an open
+    /// session between Chat and Agent or changing the main agent's model.
+    /// Changing models starts a new conversation.
     pub ask_before_switch: bool,
-    /// Editing or regenerating a message asks first, saying how many
-    /// messages after it go.
+    /// Whether to ask before editing or regenerating a message and show
+    /// how many later messages will be removed.
     pub ask_before_edit: bool,
 }
 
@@ -180,7 +181,7 @@ impl Default for SessionPrefs {
     }
 }
 
-/// How a new session works, before the user picks in its composer.
+/// The initial mode before the user chooses one in the composer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NewSessionMode {
@@ -191,8 +192,8 @@ pub enum NewSessionMode {
     Agent,
 }
 
-/// Which of a project's AGENTS.md and CLAUDE.md the agents get (arko's
-/// `--project-instructions`).
+/// The project's instruction files (AGENTS.md and CLAUDE.md) to give
+/// agents through Arko's `--project-instructions` option.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectInstructions {
@@ -203,64 +204,66 @@ pub enum ProjectInstructions {
     Off,
 }
 
-/// What new sessions start with (Settings › Models & accounts and
-/// Sessions). A session keeps what it started with: changing these leaves
-/// the sessions there are alone. `None` leaves the choice to arko, as the
-/// terminal app makes it.
+/// Defaults for new sessions in Settings › Models & accounts and Settings
+/// › Sessions. Changes leave existing sessions untouched. `None` lets
+/// Arko choose as it does in the terminal app.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NewSessions {
     pub mode: NewSessionMode,
-    /// The mode the session started last began in, Chat or Agent, which
-    /// [`NewSessionMode::Last`] takes.
+    /// The initial mode (Chat or Agent) of the last session started.
+    /// [`NewSessionMode::Last`] uses this value.
     pub last_mode: Option<NewSessionMode>,
-    /// The main agent's model, as `/model` takes it. `None`: the last
-    /// session's, else one the credentials allow.
+    /// The main agent's model in `/model` syntax. `None` uses the last
+    /// session's model or a model available with the current credentials.
     pub model: Option<String>,
-    /// As `/model` takes it (`high`). `None`: arko's default, xhigh.
+    /// The effort level in `/model` syntax (for example, `high`). `None`
+    /// uses Arko's default of xhigh.
     pub effort: Option<String>,
-    /// The workers' model. `None`: the last session's workers' when the
-    /// main agent starts on the last session's model, else the main
-    /// agent's.
+    /// The worker model. With `None`, reuse the last session's worker
+    /// model if the main agent starts on the same model as last time.
+    /// Otherwise use the main agent's model.
     pub worker_model: Option<String>,
-    /// `None`: the main agent's effort.
+    /// The worker effort level. `None` uses the main agent's effort.
     pub worker_effort: Option<String>,
-    /// The long prompt cache, an hour on Claude models and 12 hours on
-    /// OpenAI models with an API key. `None`: as `ARKO_CACHE_1H` in the
-    /// environment or a `.env` file says, else off.
+    /// The extended prompt cache lasts one hour on Claude models and 12
+    /// hours on OpenAI GPT-5.6 and later with an API key. `None` uses
+    /// `ARKO_CACHE_1H` from the environment or a `.env` file and defaults
+    /// to off.
     pub cache_1h: Option<bool>,
-    /// The main agent's handover size, in tokens. `None`: its model's own.
+    /// The main agent's handover size in tokens. `None` uses the model's
+    /// default.
     pub handover_at: Option<usize>,
-    /// The workers' handover size, in tokens. `None`: the main agent's.
+    /// The workers' handover size in tokens. `None` uses the main agent's
+    /// size.
     pub workers_handover_at: Option<usize>,
-    /// After how many seconds a shell command still running moves to the
-    /// background, 0 for never. `None`: arko's 10 minutes.
+    /// Seconds before a running shell command moves to the background.
+    /// Use 0 to disable this or `None` for Arko's default of 10 minutes.
     pub background_after: Option<u64>,
-    /// How long after the user's last message a monitor's warning before
-    /// it ends still wakes the agent, as `/monitor-wakes` takes it (`auto`,
-    /// `2h`, `always`, `off`). `None`: arko's `auto`.
+    /// How long after the last user message a monitor's expiry warning
+    /// can wake the agent. Uses `/monitor-wakes` syntax (`auto`, `2h`,
+    /// `always`, `off`). `None` uses Arko's default of `auto`.
     pub monitor_wakes: Option<String>,
-    /// Who chooses the workers' models, as `/worker-models` takes it.
+    /// Who chooses the worker models, as set by `/worker-models`.
     pub worker_models: arko::ModelChoice,
-    /// Whether workers may run on models billed per token, as
-    /// `/worker-billing` takes it. `None`: as `ARKO_WORKER_BILLING` says,
-    /// else ask first.
+    /// Whether workers may use models billed per token
+    /// (`/worker-billing`). `None` uses `ARKO_WORKER_BILLING` and
+    /// defaults to asking first.
     pub worker_billing: Option<arko::WorkerBilling>,
-    /// Whether the daily API budget is on, at Arko's default amount, as
-    /// `/api-budget on` sets it. `None`: as `ARKO_API_BUDGET` says, else
+    /// Whether to enable Arko's default daily API budget as with
+    /// `/api-budget on`. `None` uses `ARKO_API_BUDGET` and defaults to
     /// off.
     pub api_budget: Option<bool>,
-    /// Which tools the agents are offered, as `/tools` takes it. `None`: as
-    /// `ARKO_TOOLS` says, else classic.
+    /// The tools available to agents (`/tools`). `None` uses `ARKO_TOOLS`
+    /// and defaults to classic.
     pub tools: Option<arko::code_mode::Tools>,
-    /// How many levels of workers the session allows, 1 to 4, as
-    /// `/worker-depth` takes it.
+    /// The maximum worker depth from 1 to 4 (`/worker-depth`).
     pub worker_depth: u32,
-    /// A worker fails after a number of failed model requests in a row,
-    /// which Arko sets to its default, as `/worker-retry-cap on` does.
+    /// Whether a worker fails after consecutive failed model requests
+    /// reach Arko's default limit, as with `/worker-retry-cap on`.
     pub worker_retry_cap: bool,
-    /// The agent that started a worker gets a copy of the messages the user
-    /// sends the worker, as `/message-copies` takes it.
+    /// Whether the agent that started a worker receives copies of
+    /// messages the user sends that worker (`/message-copies`).
     pub message_copies: bool,
     /// The agents may change files outside the session's folder.
     pub outside_access: bool,
@@ -273,13 +276,14 @@ pub struct NewSessions {
     pub project_instructions: ProjectInstructions,
     /// Workers get the project's instructions too.
     pub worker_project_instructions: bool,
-    /// What a new chat's model is told, on top of Arko's own instructions.
+    /// Instructions for a new chat in addition to Arko's own
+    /// instructions.
     pub chat_instructions: String,
 }
 
 impl NewSessions {
-    /// The mode a new session starts in, Chat or Agent: the one chosen, or
-    /// for Last used the last session's.
+    /// Returns the selected mode (Chat or Agent) for a new session. Last
+    /// used takes the mode of the previous session.
     pub fn starting_mode(&self) -> NewSessionMode {
         match self.mode {
             NewSessionMode::Last => match self.last_mode {
@@ -322,26 +326,27 @@ impl Default for NewSessions {
     }
 }
 
-/// Which of Arko's built-in skills every session gets as it opens, new or
-/// resumed (Settings › Extensions). A session already open keeps the skills
-/// it started with. Each field is `None` until the user chooses it, which
-/// leaves it to Arko's `ARKO_BUILTIN_SKILLS` and `ARKO_BUILTIN_SKILLS_OFF`.
+/// Built-in skills for new and resumed sessions (Settings › Extensions).
+/// Open sessions retain their initial skills. Until the user sets a
+/// field, `None` defers to Arko's `ARKO_BUILTIN_SKILLS` and
+/// `ARKO_BUILTIN_SKILLS_OFF` settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExtensionsPrefs {
     /// Whether the agents get the built-in skills at all.
     pub builtin_skills: Option<bool>,
-    /// The built-in skills left out, by name.
+    /// Names of excluded built-in skills.
     pub builtin_skills_off: Option<Vec<String>>,
 }
 
 impl ExtensionsPrefs {
-    /// Whether the built-in skills are on at all.
+    /// Returns whether built-in skills are enabled as a group.
     pub fn builtin_skills_on(&self) -> bool {
         self.builtin_skills.unwrap_or(true)
     }
 
-    /// Whether the built-in skill `name` isn't left out by name.
+    /// Checks whether `name` is absent from the list of excluded built-in
+    /// skills.
     pub fn builtin_skill_on(&self, name: &str) -> bool {
         !self
             .builtin_skills_off
@@ -351,7 +356,7 @@ impl ExtensionsPrefs {
             .any(|off| off == name)
     }
 
-    /// Leaves out the built-in skill `name`, or stops leaving it out.
+    /// Adds `name` to the built-in skill exclusions or removes it.
     pub fn set_builtin_skill(&mut self, name: &str, on: bool) {
         let off = self.builtin_skills_off.get_or_insert_with(Vec::new);
         off.retain(|left| left != name);
@@ -373,10 +378,12 @@ pub enum WindowsShell {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AdvancedPrefs {
-    /// `None`: as `ARKO_SHELL` says, else PowerShell.
+    /// The shell for Windows. `None` uses `ARKO_SHELL` or PowerShell if
+    /// unset.
     pub windows_shell: Option<WindowsShell>,
-    /// MCP config files every session starts the servers of, besides the
-    /// project's `.mcp.json` and Arko's `mcp.json` (arko's `--mcp-config`).
+    /// Additional MCP configuration files for every session (Arko's
+    /// `--mcp-config`). Sessions start these servers alongside those in
+    /// the project's `.mcp.json` and Arko's `mcp.json`.
     pub mcp_config: Vec<PathBuf>,
 }
 
@@ -390,12 +397,12 @@ pub enum TranscriptView {
     /// Calls in a few words, those of a kind together, and each thought
     /// as its first line.
     Quiet,
-    /// Only the messages, questions and answers.
+    /// Only the messages, questions, and answers.
     Messages,
 }
 
 impl TranscriptView {
-    /// The next view, as View › Next transcript view steps.
+    /// Returns the next view in View › Next transcript view order.
     pub fn next(self) -> Self {
         match self {
             TranscriptView::Full => TranscriptView::Quiet,
@@ -405,7 +412,7 @@ impl TranscriptView {
     }
 }
 
-/// Light, dark, or as the system is.
+/// Light mode, dark mode, or the system appearance.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -415,8 +422,8 @@ pub enum ThemeMode {
     Dark,
 }
 
-/// Whether animations play: as the system's reduced-motion setting says, or
-/// always, or never.
+/// The animation policy. Follow the system's reduced-motion setting,
+/// always play animations, or never play them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Motion {
@@ -426,8 +433,8 @@ pub enum Motion {
     Off,
 }
 
-/// How a time of day reads: "8:00PM" on a 12-hour clock, "20:00" on a
-/// 24-hour one.
+/// The clock format for times of day ("8:00PM" on a 12-hour clock or
+/// "20:00" on a 24-hour clock).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HourCycle {
     #[default]
@@ -441,11 +448,12 @@ pub const DEFAULT_LIGHT_THEME: &str = "macOS Classic Light";
 pub const DEFAULT_DARK_THEME: &str = "macOS Classic Dark";
 pub const DEFAULT_UI_FONT: &str = gpui_kit::assets::fonts::WORK_SANS_FAMILY;
 pub const DEFAULT_CODE_FONT: &str = gpui_kit::assets::fonts::JETBRAINS_MONO_FAMILY;
-/// The interface's base size at 100 % zoom: the rem every size derives from.
+/// The base interface size at 100% zoom. It defines the rem that all
+/// other sizes use.
 pub const DEFAULT_UI_SIZE: f32 = 16.;
 pub const DEFAULT_CODE_SIZE: f32 = 13.;
 
-/// The zoom steps Mod+= and Mod+- move through, as browsers have them.
+/// The browser-style zoom steps used by Mod+= and Mod+-.
 pub const ZOOM_STEPS: [f32; 11] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -494,7 +502,7 @@ impl Default for Appearance {
 }
 
 impl Appearance {
-    /// The zoom, held to the range the steps cover.
+    /// Returns the zoom level clamped to the range of available steps.
     pub fn zoom(&self) -> f32 {
         if self.zoom.is_finite() {
             self.zoom
@@ -505,7 +513,8 @@ impl Appearance {
     }
 }
 
-/// The next zoom step up (`direction` > 0) or down from `zoom`.
+/// Returns the next step up from `zoom` for a positive `direction` or
+/// down otherwise.
 pub fn step_zoom(zoom: f32, direction: i32) -> f32 {
     if direction > 0 {
         ZOOM_STEPS
@@ -539,7 +548,7 @@ impl FontChoice {
         }
     }
 
-    /// The size, held to what the font picker offers.
+    /// Returns the size clamped to the range offered by the font picker.
     pub fn size(&self) -> f32 {
         if self.size.is_finite() {
             self.size.clamp(6., 96.)
@@ -594,7 +603,7 @@ pub struct Input {
     pub keymap: Keymap,
     /// Pastes longer than this many lines become a token.
     pub paste_token_lines: u32,
-    /// The composer's tall mode, kept app-wide.
+    /// Whether the composer uses its expanded height across the app.
     pub composer_expanded: bool,
 }
 
@@ -617,7 +626,8 @@ impl Default for Input {
 pub struct Notifications {
     pub turn_ended: bool,
     pub question: bool,
-    /// A worker the main agent started reports, or any worker fails.
+    /// Notifications for reports from workers started by the main agent
+    /// and for failures or stops of any worker.
     pub workers: bool,
     pub cache_reminders: bool,
     pub sound: bool,
@@ -656,7 +666,7 @@ pub struct SidebarPrefs {
     /// In rem, so it follows the zoom.
     pub width: f32,
     pub open: bool,
-    /// The groups the user closed: `chats`, or a folder's path.
+    /// Collapsed group IDs. Each ID is `chats` or a folder path.
     pub collapsed: Vec<String>,
 }
 
@@ -704,20 +714,20 @@ impl Prefs {
     }
 }
 
-/// What a file held that this version doesn't read: fields it doesn't know
-/// and values it can't read, each where it was. They are written back on
-/// save where the setting is still as it was read.
+/// Unknown fields and unreadable values with their original locations in
+/// the file. A save restores each entry if its setting hasn't changed
+/// since loading.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Unread {
     /// Each value, by its path of keys in the file.
     values: Vec<(Vec<String>, Value)>,
-    /// The preferences as read, which tell whether a setting changed since.
+    /// The original preferences used to detect later changes.
     read: Value,
 }
 
 impl Unread {
-    /// `value` (the preferences to save) with what wasn't read put back,
-    /// where its setting is as it was read.
+    /// Restores unread values in the preferences being saved (`value`)
+    /// for settings unchanged since loading.
     fn restore(&self, mut value: Value) -> Value {
         for (path, kept) in &self.values {
             let pointer = pointer(path);
@@ -729,9 +739,9 @@ impl Unread {
     }
 }
 
-/// Reads the preferences in `file`, field by field: a value that can't be
-/// read keeps its default, and goes in what isn't read, as do fields this
-/// version doesn't know.
+/// Reads preferences from `file` one field at a time. Invalid values fall
+/// back to defaults. Preserves those values and unknown fields for the
+/// next save.
 fn read_fields(file: &Value) -> (Prefs, Unread) {
     let mut values = Vec::new();
     let mut prefs = serde_json::from_value::<Prefs>(file.clone()).unwrap_or_else(|_| {
@@ -750,10 +760,10 @@ fn read_fields(file: &Value) -> (Prefs, Unread) {
     (prefs, Unread { values, read })
 }
 
-/// Puts each field of `file` (at `path` in it) into `accepted`, the
-/// preferences read so far, where the preferences still read with it.
-/// A value that doesn't goes in `unread` (a section is tried field by
-/// field). Fields no preference has are left to [`unknown_fields`].
+/// Adds fields at `path` in `file` to `accepted` if the preferences still
+/// parse after each addition. Tries individual fields in invalid sections
+/// and stores rejected values in `unread`. Leaves unknown fields to
+/// [`unknown_fields`].
 fn take_fields(
     accepted: &mut Value,
     file: &Value,
@@ -784,8 +794,8 @@ fn take_fields(
     }
 }
 
-/// The fields of `file` (at `path` in it) that `known`, the preferences as
-/// read from it, doesn't have.
+/// Finds fields at `path` in `file` missing from the parsed preferences
+/// `known`.
 fn unknown_fields(
     file: &Value,
     known: &Value,
@@ -812,7 +822,8 @@ fn pointer(path: &[String]) -> String {
         .collect()
 }
 
-/// Sets the value at `path` in `value`, making the objects on the way.
+/// Sets the value at `path` in `value` and creates intermediate objects
+/// as needed.
 fn put(value: &mut Value, path: &[String], new: Value) {
     let Some((last, parents)) = path.split_last() else {
         *value = new;
@@ -837,8 +848,8 @@ fn put(value: &mut Value, path: &[String], new: Value) {
         .insert(last.clone(), new);
 }
 
-/// Writes `text` to `path` through a temporary file in the same folder, so
-/// readers see the old file or the new one, never part of one.
+/// Writes `text` to a temporary file in the same folder and renames it to
+/// `path`. Readers see the complete old or new file.
 pub fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
@@ -850,8 +861,8 @@ pub fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// The preferences in force, and where they are saved. Observing this global
-/// hears every change to the preferences.
+/// Current preferences and their storage location. Observers of this
+/// global receive every preference change.
 pub struct PrefsStore {
     prefs: Prefs,
     /// `None` keeps them in memory only (tests, or no Arko folder).
@@ -871,11 +882,14 @@ impl PrefsStore {
         }
     }
 
-    /// The preferences in the file at `path`, saved there. Each value that
-    /// can't be read keeps its default alone ([`read_fields`]). A missing
-    /// file gives the defaults. A file that isn't JSON is copied beside it
-    /// as `studio.json.bad` before the first save replaces it, and one that
-    /// can't be read at all is left alone: this run's changes aren't saved.
+    /// Loads preferences from `path` and saves changes there. Each
+    /// unreadable field falls back to its own default ([`read_fields`]).
+    /// A missing file uses all defaults.
+    ///
+    /// If the file isn't JSON, Studio copies it to `studio.json.bad` in
+    /// the same folder before replacing it on the first save. If the file
+    /// can't be read at all, Studio leaves it untouched and skips saving
+    /// changes for this run.
     pub fn load(path: &Path) -> Self {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
@@ -941,7 +955,7 @@ struct Saver {
 
 impl Global for Saver {}
 
-/// The file, its text and the change it holds, while the file is behind.
+/// Returns the file path, text, and change number if a save is pending.
 fn unsaved(cx: &App) -> Option<(PathBuf, String, u64)> {
     let store = cx.global::<PrefsStore>();
     let saver = cx.global::<Saver>();
@@ -977,13 +991,13 @@ pub fn init(store: PrefsStore, cx: &mut App) {
     .detach();
 }
 
-/// The preferences in force.
+/// Returns the current preferences.
 pub fn get(cx: &App) -> &Prefs {
     &cx.global::<PrefsStore>().prefs
 }
 
-/// Changes the preferences and saves them after [`SAVE_DELAY`]. Observers of
-/// [`PrefsStore`] hear of the change only when something changed.
+/// Updates the preferences and saves them after [`SAVE_DELAY`]. Notifies
+/// observers of [`PrefsStore`] only if something changed.
 pub fn update(cx: &mut App, change: impl FnOnce(&mut Prefs)) {
     let mut prefs = get(cx).clone();
     change(&mut prefs);
@@ -1176,8 +1190,9 @@ mod tests {
         assert_eq!(prefs.new_sessions.worker_depth, 3);
     }
 
-    /// The built-in skills are left to Arko until chosen, the choice reads
-    /// back as saved, and a file from before it has none.
+    /// Let Arko choose the built-in skills by default. Preserve an
+    /// explicit choice when reloading preferences. Older files lack the
+    /// setting.
     #[test]
     fn the_built_in_skill_choice_starts_with_arko_and_reads_back() {
         assert_eq!(Prefs::default().extensions, ExtensionsPrefs::default());
@@ -1233,9 +1248,9 @@ mod tests {
         );
     }
 
-    /// One value that doesn't read (a choice a newer version added, a
-    /// negative number typed by hand) keeps its own default: every other
-    /// setting loads as it is.
+    /// Use the default only for an invalid value. An option from a newer
+    /// version or a negative number entered by hand shouldn't affect
+    /// other settings.
     #[test]
     fn a_value_that_doesnt_read_keeps_only_its_own_default() {
         let folder = tempfile::tempdir().unwrap();
@@ -1268,8 +1283,8 @@ mod tests {
         assert_eq!(prefs.window, None);
     }
 
-    /// What the app doesn't read, values and fields alike, is saved as it
-    /// was, until its setting is changed here.
+    /// Preserve unrecognized values and fields when saving until the user
+    /// changes the corresponding setting.
     #[gpui_kit::test]
     async fn what_isnt_read_is_saved_as_it_was(cx: &mut gpui_kit::TestAppContext) {
         let folder = tempfile::tempdir().unwrap();
@@ -1326,8 +1341,8 @@ mod tests {
             address: Some(address.into()),
             port,
         };
-        // The default is every network, which arko's own default isn't:
-        // the address is always given.
+        // Studio defaults to all networks unlike Arko. Always supply the
+        // address.
         assert_eq!(WebPagePrefs::default().bind_argument(), "0.0.0.0");
         assert_eq!(page("", None).bind_argument(), "0.0.0.0");
         assert_eq!(page("127.0.0.1", None).bind_argument(), "127.0.0.1");
@@ -1339,8 +1354,8 @@ mod tests {
         assert_eq!(page("0.0.0.0", Some(9000)).bind_argument(), "0.0.0.0:9000");
         assert_eq!(page("::", Some(9000)).bind_argument(), "[::]:9000");
         assert_eq!(page("[::1]", None).bind_argument(), "::1");
-        // A word or a host name isn't taken for a command or looked up: the
-        // page stays on this computer.
+        // Treat neither a word nor a host name as a command or lookup.
+        // Keep the page local.
         for address in ["off", "new-key", "my-laptop"] {
             assert_eq!(page(address, None).ip(), None);
             assert_eq!(page(address, None).bind_argument(), "127.0.0.1");
@@ -1392,8 +1407,8 @@ mod tests {
         );
     }
 
-    /// The default address isn't written, a chosen one is, and either
-    /// reads back as it was.
+    /// Save only explicitly chosen addresses. Reload default and explicit
+    /// choices unchanged.
     #[test]
     fn web_page_addresses_round_trip() {
         let folder = tempfile::tempdir().unwrap();
@@ -1409,8 +1424,8 @@ mod tests {
         }
     }
 
-    /// Times read on a 12-hour clock until the 24-hour one is chosen, which
-    /// reads back as saved.
+    /// Default to a 12-hour clock and preserve a switch to the 24-hour
+    /// clock after saving.
     #[test]
     fn the_clock_is_12_hour_until_chosen_and_reads_back() {
         assert_eq!(Prefs::default().appearance.hour_cycle, HourCycle::Twelve);
@@ -1435,7 +1450,7 @@ mod tests {
         assert_eq!(step_zoom(1.0, -1), 0.9);
         assert_eq!(step_zoom(2.0, 1), 2.0);
         assert_eq!(step_zoom(0.5, -1), 0.5);
-        // Between steps, the next one in that direction.
+        // Between steps, use the next step in the chosen direction.
         assert_eq!(step_zoom(1.17, 1), 1.25);
         assert_eq!(step_zoom(1.17, -1), 1.1);
     }

@@ -1,10 +1,10 @@
-//! The command palette (Mod+K, also Mod+Shift+P): every command of the app,
-//! the Settings pages and the sessions, found by typing, in a dialog.
+//! The command palette (Mod+K or Mod+Shift+P) lets users search for
+//! commands, Settings pages, and sessions by typing.
 //!
-//! Its rows carry no action of their own: the dialog sits outside the
-//! window's content, where the window's commands aren't handled. Choosing a
-//! row closes the dialog and runs the row in the window, from where the
-//! keyboard was before.
+//! The dialog sits outside the window content that handles commands, so
+//! rows don't dispatch actions directly. Selecting a row closes the
+//! dialog and runs the command in the window from the previously focused
+//! element.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,12 +26,12 @@ pub enum Target {
     SettingsPage(usize),
     /// Opens a session.
     Session(SessionId),
-    /// One of Arko's commands (`/cost`), as if typed in the composer: it
-    /// runs at once, or waits there for its arguments.
+    /// An Arko command like `/cost`. As in the composer, it runs
+    /// immediately or waits for arguments.
     Slash(&'static str),
 }
 
-/// A row: its label, more words it's found by, and what it does.
+/// A palette row with a label, search keywords, and an action.
 pub struct Row {
     pub label: SharedString,
     pub keywords: Vec<SharedString>,
@@ -44,8 +44,8 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// The palette's sections: the commands by group, Arko's own commands,
-/// Settings' pages and the sessions.
+/// Builds sections for commands by group, Arko's commands, Settings pages,
+/// and sessions.
 pub fn sections(sessions: &[SessionEntry]) -> Vec<Section> {
     let commands = commands();
     let mut sections: Vec<Section> = Group::ALL
@@ -106,8 +106,8 @@ pub fn sections(sessions: &[SessionEntry]) -> Vec<Section> {
     sections
 }
 
-/// Arko's commands, as the composer's slash menu lists them: each found by
-/// its name and what it does.
+/// Lists Arko's commands from the slash menu. Users can search by name or
+/// description.
 fn arko_commands() -> Section {
     Section {
         title: "Arko commands",
@@ -219,8 +219,6 @@ fn group(section: &Section) -> CommandGroup {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{Target, sections};
     use crate::backend::{Backend as _, FakeBackend};
     use std::time::SystemTime;

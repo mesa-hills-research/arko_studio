@@ -1,8 +1,8 @@
-//! Actions, key bindings and the menus.
+//! Menus, actions, and key bindings.
 //!
-//! macOS shows the menus in the system menu bar. Windows and Linux show them
-//! in the title bar, through GPUI Kit's `AppMenuBar`. `secondary` in a key
-//! binding is Cmd on macOS and Ctrl elsewhere (the design's Mod).
+//! macOS uses the system menu bar. Windows and Linux use GPUI Kit's
+//! `AppMenuBar` in the title bar. In a key binding, `secondary` (Mod)
+//! means Cmd on macOS and Ctrl elsewhere.
 
 use gpui_kit::component::{GlobalState, input};
 use gpui_kit::*;
@@ -93,8 +93,8 @@ pub fn init(cx: &mut App) {
         cx.open_with_system(&root);
     });
 
-    // Windows and Linux close windows with Alt+F4 through the system, which
-    // runs the close check.
+    // On Windows and Linux the system handles Alt+F4 and runs the close
+    // check.
     cx.bind_keys(crate::commands::key_bindings());
     set_menus(cx);
     // The menus show the sidebar's and the panel's state, so they follow it.
@@ -112,7 +112,7 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// What the menus show of the app's state.
+/// App state reflected in the menus.
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(crate) struct MenuStateKey {
     sidebar_open: bool,
@@ -123,8 +123,8 @@ pub(crate) struct MenuStateKey {
     source: bool,
 }
 
-/// The state the menus were last built for. Title bars observe it to draw
-/// the menus again.
+/// The state used to build the current menus. Title bars observe it to
+/// redraw the menus.
 #[derive(Default)]
 pub struct MenuState(MenuStateKey);
 
@@ -325,8 +325,6 @@ fn help_menu(mac: bool) -> Menu {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{MenuStateKey, menus};
     use crate::APP_NAME;
     use gpui_kit::{Menu, MenuItem};

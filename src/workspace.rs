@@ -1,6 +1,6 @@
-//! A window: the title bar, the sessions sidebar, the main column (a
-//! session, or Settings), the workers panel and the status bar, laid out
-//! for the window's width.
+//! The window layout adapts to its width. It includes a title bar,
+//! sessions sidebar, workers panel, and status bar. The main column shows
+//! a session or Settings.
 
 use gpui_kit::component::{
     ActiveTheme as _, Placement, WindowExt as _, h_flex, notification::Notification, v_flex,
@@ -41,7 +41,7 @@ pub fn open(cx: &mut App) -> Option<AnyWindowHandle> {
     open_with(None, cx)
 }
 
-/// Opens a window with `options`, and gives back its workspace.
+/// Opens a window with `options` and returns its workspace.
 pub fn open_window(
     options: WindowOptions,
     cx: &mut App,
@@ -51,7 +51,7 @@ pub fn open_window(
     })
 }
 
-/// Opens a window, showing `session` when given.
+/// Opens a window and shows `session` if supplied.
 pub fn open_with(session: Option<SessionId>, cx: &mut App) -> Option<AnyWindowHandle> {
     match open_window(chrome::window_options(cx), cx) {
         Ok((handle, workspace)) => {
@@ -77,15 +77,14 @@ enum Edge {
     Sidebar,
     /// The workers panel.
     Panel,
-    /// The notifications panel, which takes the workers panel's place.
+    /// The notifications panel in place of the workers panel.
     Notifications,
 }
 
 #[derive(Clone)]
 struct ResizeDrag(Edge);
 
-/// The pane at the window's right, which the workers panel and the
-/// notifications panel share.
+/// The right pane shared by workers and notifications.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RightPane {
     Workers,
@@ -132,14 +131,13 @@ pub struct Workspace {
     /// The title the window last showed.
     shown_title: Option<SharedString>,
     width: WidthClass,
-    /// The pane docked at the right, where the width docks it.
+    /// The right pane docked when the window is wide enough.
     right: Option<RightPane>,
     /// The pane showing as a sheet over a narrow window.
     sheet: Option<Edge>,
-    /// The sidebar's state and the panes' widths in the preferences, as the
-    /// window last followed them.
+    /// The last sidebar state and pane widths applied from preferences.
     panes: (bool, f32, f32),
-    /// Widths while a drag resizes them, in rem; saved when it ends.
+    /// Pane widths in rem during a resize. Saved when dragging ends.
     sidebar_width: f32,
     panel_width: f32,
     _subscriptions: Vec<Subscription>,
@@ -174,8 +172,8 @@ impl Workspace {
                 chrome::remember_placement(window, cx);
                 this.update_width(window, cx);
             }),
-            // Coming back to the window lists the sessions again: the
-            // terminal may have made or changed some.
+            // Refresh the list on activation in case the terminal app created
+            // or changed a session.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
@@ -243,7 +241,7 @@ impl Workspace {
         textarea.update(cx, |textarea, cx| textarea.focus(window, cx));
     }
 
-    /// The session this window shows.
+    /// Returns the session shown in this window.
     pub fn live_session(&self) -> Option<&Entity<LiveSession>> {
         self.session.as_ref()
     }
@@ -252,13 +250,13 @@ impl Workspace {
         &self.sidebar
     }
 
-    /// The workers panel (tests and screenshots).
+    /// Returns the workers panel for tests and screenshots.
     #[doc(hidden)]
     pub fn workers_panel(&self) -> &Entity<WorkersPanel> {
         &self.workers
     }
 
-    /// The notifications panel (tests and screenshots).
+    /// Returns the notifications panel for tests and screenshots.
     #[doc(hidden)]
     pub fn notifications_panel(&self) -> &Entity<NotificationsPanel> {
         &self.notifications
@@ -284,17 +282,19 @@ impl Workspace {
         self.width
     }
 
-    /// Whether the workers panel shows, docked or as a sheet.
+    /// Returns whether the workers panel is visible as a docked panel or
+    /// sheet.
     pub fn is_workers_open(&self) -> bool {
         self.shows(RightPane::Workers)
     }
 
-    /// Whether the notifications panel shows, docked or as a sheet.
+    /// Returns whether the notifications panel is visible as a docked
+    /// panel or sheet.
     pub fn is_notifications_open(&self) -> bool {
         self.shows(RightPane::Notifications)
     }
 
-    /// Whether `pane` shows, docked or as a sheet.
+    /// Returns whether `pane` is visible either docked or as a sheet.
     fn shows(&self, pane: RightPane) -> bool {
         match self.width.docks_panel() {
             true => self.right == Some(pane),
@@ -302,7 +302,7 @@ impl Workspace {
         }
     }
 
-    /// Whether the sidebar shows docked beside the main column.
+    /// Returns whether the sidebar is docked beside the main column.
     pub fn is_sidebar_docked(&self, cx: &App) -> bool {
         self.width.docks_sidebar() && prefs::get(cx).sidebar.open
     }
@@ -335,9 +335,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Follows the preferences the window's layout takes: whether the
-    /// sidebar shows, and the panes' widths. Others (the window's own
-    /// placement, saved as it moves) leave it as it is.
+    /// Applies changes in sidebar visibility and pane widths. Other
+    /// preferences don't affect the layout, including the window position
+    /// saved as it moves.
     fn prefs_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prefs = prefs::get(cx);
         let panes = (
@@ -379,8 +379,8 @@ impl Workspace {
             true => prefs::get(cx).sidebar.open,
             false => self.sheet == Some(Edge::Sidebar),
         };
-        // The workers panel's button: for a session that has or had
-        // workers, or while the panel shows anyway (from the View menu).
+        // Show the workers button if this session has ever had workers or
+        // the panel is already open (for example, from the View menu).
         let workers_open = self.is_workers_open();
         let workers = (had_workers || workers_open).then_some(workers_open);
         self.workers
@@ -403,8 +403,8 @@ impl Workspace {
         window.set_window_title(&format!("{title} – {}", crate::APP_NAME));
     }
 
-    /// Shows the session `id` in this window: the one running in this app,
-    /// or it opens. The session shown before keeps running.
+    /// Shows session `id` in this window. Opens the session unless it's
+    /// already running in this app. The previous session keeps running.
     pub fn open_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
         // What was said of it while it was out of sight is seen now.
         crate::notifications::mark_session_read(&id, cx);
@@ -442,7 +442,7 @@ impl Workspace {
                 LiveSession::resume(&entry, cx)
             }
         };
-        // Refused at once: open elsewhere, or gone.
+        // A session that's gone or open elsewhere can fail immediately.
         if let Phase::Failed(why) = session.read(cx).phase() {
             window.push_notification(
                 Notification::error(format!("Couldn’t open the session. {why}")),
@@ -454,7 +454,7 @@ impl Workspace {
         self.after_choosing(window, cx);
     }
 
-    /// Shows the conversation `number` of the session `id`, as `/resume N`.
+    /// Shows conversation `number` in session `id` as with `/resume N`.
     fn open_conversation(
         &mut self,
         id: SessionId,
@@ -478,7 +478,7 @@ impl Workspace {
         }
     }
 
-    /// After a session is picked: the sheet closes and the composer has focus.
+    /// Closes the sheet and focuses the composer after session selection.
     fn after_choosing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_sheet(window, cx);
         self.close_settings(window, cx);
@@ -493,8 +493,8 @@ impl Workspace {
         }
     }
 
-    /// Shows a pane as a sheet: the sidebar from the left, the panel from
-    /// the right.
+    /// Opens the sidebar as a sheet from the left or a panel from the
+    /// right.
     fn open_sheet(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
         let view = match edge {
             Edge::Sidebar => AnyView::from(self.sidebar.clone()),
@@ -626,8 +626,9 @@ impl Workspace {
                 self.sidebar.update(cx, |sidebar, cx| sidebar.refresh(cx));
                 self.sync_chrome(window, cx);
             }
-            // `/exit` typed with jobs or workers running: closing asks first.
-            // (A close the app started asks through its own dialog.)
+            // If the user types `/exit` with jobs or workers running, ask
+            // before closing. The app has its own dialog for closes it
+            // initiates.
             LiveEvent::QuitAsked if *session.read(cx).phase() != Phase::Closing => {
                 let Some(ask) = session.read(cx).quit_ask().cloned() else {
                     return;
@@ -691,8 +692,9 @@ impl Workspace {
                 self.workers
                     .update(cx, |panel, cx| panel.show_worker(id.clone(), window, cx));
             }
-            // The message shows in the worker's transcript only. Unless the
-            // docked panel shows that transcript, a notification says it went.
+            // The message appears only in the worker's transcript. Confirm
+            // delivery with a notification unless the docked panel already
+            // shows that transcript.
             SessionViewEvent::SentToWorker(id) => {
                 let shown = self.width.docks_panel()
                     && self.right == Some(RightPane::Workers)
@@ -704,7 +706,7 @@ impl Workspace {
         }
     }
 
-    /// Makes sure the workers panel shows: docked, or as a sheet.
+    /// Shows the workers panel docked or as a sheet.
     fn show_workers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.width.docks_panel() {
             if self.right != Some(RightPane::Workers) {
@@ -717,8 +719,9 @@ impl Workspace {
         }
     }
 
-    /// Opens a branch of the shown session (it keeps running): it sends
-    /// `first` as its first message, or shows `draft` in its composer.
+    /// Opens a branch of the current session without stopping it. Sends
+    /// `first` as the branch's first message or displays `draft` in the
+    /// composer.
     fn open_branch(
         &mut self,
         entry: SessionEntry,
@@ -849,8 +852,8 @@ impl Workspace {
         crate::web_page::stop(&session, window, cx);
     }
 
-    /// The session shown here, or `None` with `why_not` in a notification:
-    /// a new session runs once its first message is sent.
+    /// Returns the displayed session or shows a `why_not` notification
+    /// and returns `None`. A new session starts with its first message.
     fn running_session(
         &self,
         why_not: &'static str,
@@ -874,7 +877,7 @@ impl Workspace {
         self.show(Some(session), window, cx);
     }
 
-    /// Closes the session shown here, asking first about what runs.
+    /// Closes the displayed session after asking about running work.
     fn close_shown_session(
         &mut self,
         _: &menus::CloseSession,
@@ -913,7 +916,8 @@ impl Workspace {
             }
             SidebarEvent::OpenInNewWindow(id) => {
                 if shows(self, id, cx) {
-                    // It moves: the new window shows it, this one a new session.
+                    // Move the session rather than opening a second copy. Start a new
+                    // session in this window.
                     self.show(None, window, cx);
                 }
                 let id = id.clone();
@@ -978,7 +982,7 @@ impl Workspace {
         }
     }
 
-    /// Makes sure the sidebar shows: docked, or as a sheet on narrow windows.
+    /// Shows the sidebar docked or as a sheet in narrow windows.
     fn reveal_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.width.docks_sidebar() {
             if !prefs::get(cx).sidebar.open {
@@ -1054,8 +1058,6 @@ impl Workspace {
             self.open_sheet(Edge::Panel, window, cx);
             true
         };
-        // The keyboard goes with the panel: into it as it opens, back to the
-        // composer when it closes with the focus in it.
         if open {
             let workers = self.workers.clone();
             window.defer(cx, move |window, cx| {
@@ -1082,8 +1084,6 @@ impl Workspace {
             self.open_sheet(Edge::Notifications, window, cx);
             true
         };
-        // The keyboard goes with the panel: into it as it opens, back to the
-        // composer when it closes with the focus in it.
         if open {
             let panel = self.notifications.clone();
             window.defer(cx, move |window, cx| {
@@ -1187,7 +1187,7 @@ impl Workspace {
         );
     }
 
-    /// Runs what the palette chose, as if from `focus`.
+    /// Runs the selected palette command as if invoked from `focus`.
     pub fn run(
         &mut self,
         target: palette::Target,
@@ -1198,7 +1198,8 @@ impl Workspace {
         match target {
             palette::Target::Action(action) => {
                 let focus = focus.unwrap_or_else(|| self.focus_handle.clone());
-                // After this update: the command may be one of this window's.
+                // Dispatch after the update because this window may handle the
+                // command.
                 window.defer(cx, move |window, cx| {
                     focus.focus(window, cx);
                     focus.dispatch_action(action.as_ref(), window, cx);
@@ -1279,16 +1280,15 @@ impl Workspace {
     fn render_main(&self) -> AnyElement {
         match &self.settings {
             Some(settings) => pane(settings),
-            // Kept like the panes around it, so a frame drawn for another view
-            // (the sidebar's spinner, the status bar's clock) takes it from
-            // the frame before. A reused view keeps its nodes in what a
-            // screen reader sees.
+            // Cache the session view like the other panes. When only the
+            // sidebar spinner or status clock changes, reuse the previous
+            // frame's view and its screen reader nodes.
             None => pane(&self.session_view),
         }
     }
 }
 
-/// The session view of the workspace `window` shows.
+/// Returns the session view for the workspace in `window`.
 pub(crate) fn session_view_of(window: &Window, cx: &App) -> Option<Entity<SessionView>> {
     let workspace = gpui_kit::base::Root::read(window, cx)
         .view()
@@ -1298,16 +1298,16 @@ pub(crate) fn session_view_of(window: &Window, cx: &App) -> Option<Entity<Sessio
     Some(workspace.read(cx).session_view().clone())
 }
 
-/// What the window says when a message to the worker `id` went and its
-/// transcript isn't in sight.
+/// Returns the confirmation shown after sending a message to worker `id`
+/// while its transcript is out of view.
 pub(crate) fn sent_to(id: &str) -> String {
     format!("Sent to {id}.")
 }
 
-/// A pane of the window filling its place, kept from frame to frame and
-/// drawn again only when something in it changed: a frame drawn for one
-/// view (a tick of the status bar's clock, the composer's caret) takes the
-/// panes around it from the frame before.
+/// Fills the available space with a pane and caches it between frames.
+/// Only changes inside the pane trigger a redraw. A tick of the status
+/// bar clock or composer caret reuses the surrounding panes from the
+/// previous frame.
 fn pane<V: Render>(view: &Entity<V>) -> AnyElement {
     view.clone()
         .cached(StyleRefinement::default().size_full())
@@ -1330,7 +1330,8 @@ fn resize_handle(edge: Edge, cx: &mut Context<Workspace>) -> impl IntoElement {
             Edge::Sidebar => this.right(px(-3.)),
             Edge::Panel | Edge::Notifications => this.left(px(-3.)),
         })
-        // A physical hit area: 6 px at any zoom, around a 1 px hairline.
+        // Keep the drag target 6 px wide around the 1 px divider at any
+        // zoom.
         .w(px(6.))
         .flex()
         .justify_center()

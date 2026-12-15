@@ -1,13 +1,15 @@
-//! The composer's text field: what the user writes to the agent.
+//! The composer uses GPUI Kit's textarea for messages to the agent.
+//! Settings › Input sets the send key. Mod+Enter always sends. The field
+//! supports smooth typing, spelling, and word suggestions from the shared
+//! writing tools, Arko's slash command menu, and dictation
+//! ([`Dictation`]). At the edges of the field, ↑ and ↓ navigate the input
+//! history.
 //!
-//! GPUI Kit's textarea, with the send key from Settings › Input (Mod+Enter
-//! always sends too), smooth typing, spell checking and word suggestions
-//! from the shared writing tools, long pastes as tokens, images pasted,
-//! dropped or attached as tiles, the input history on ↑ and ↓ at its edges,
-//! a menu of arko's slash commands, and dictation ([`Dictation`]). It is a
-//! view of its own, so typing never draws the transcript or the rest of the
-//! window again. The session view around it decides what a sent message is
-//! (a message, a note, an answer, a command) and clears it once taken.
+//! Long pastes appear as tokens. Pasted, dropped, and attached images
+//! appear as tiles. Typing redraws only the composer because it has its
+//! own view. The surrounding session view decides whether a submission is
+//! a message, note, answer, or command. It clears the field after
+//! accepting the submission.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -38,11 +40,10 @@ use crate::writing::WritingAids;
 /// The key context of the composer's field.
 pub const CONTEXT: &str = "Composer";
 
-/// Binds ↑ and ↓ to the input history in the empty composer, and while it
-/// shows a message from the history, in every keymap. Emacs binds them to
-/// its own line motions, and Vim to its motions, which would leave the
-/// history out. Vim keeps them as motions after a count, an operator or in
-/// visual mode, and j and k stay motions.
+/// Binds ↑ and ↓ to input history in every keymap when the composer is
+/// empty or showing an entry from history. This overrides Emacs line
+/// movement and Vim motions. Vim retains its motions after a count or
+/// operator and in visual mode. The j and k keys remain motions.
 pub(crate) fn init(cx: &mut App) {
     let context = "ComposerHistory > Input && (keymap != vim || (vim_mode == normal && !vim_count) || vim_mode == insert)";
     cx.bind_keys([
@@ -60,11 +61,11 @@ actions!(
     ]
 );
 
-/// The most lines the composer grows to before it scrolls.
+/// The maximum number of lines before the composer scrolls.
 pub const MAX_ROWS: usize = 10;
 
-/// A paste this long (or longer than the lines Settings › Input sets)
-/// becomes a token.
+/// The paste size limit in bytes. A paste becomes a token if it exceeds
+/// this limit or the line limit in Settings › Input.
 pub const PASTE_TOKEN_BYTES: usize = 2048;
 
 /// The most rows the slash menu lists at once.
@@ -73,19 +74,19 @@ const MENU_ROWS: usize = 8;
 /// The most files an @-mention offers.
 const MENTION_ROWS: usize = 50;
 
-/// How long a folder's files listed for @-mentions are used before they
-/// are listed again (the agent may make files meanwhile).
+/// How long to reuse a folder listing for @-mentions. The agent may
+/// create files between scans.
 const FILES_FRESH: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The screen commands the app runs itself. The rest of them belong to the
 /// terminal's full-screen view.
 const APP_COMMANDS: &[&str] = &["/view", "/settings"];
 
-/// An image the next message takes along.
+/// An image attached to the next message.
 #[derive(Clone)]
 pub struct Attached {
     pub name: Option<String>,
-    /// The image, which its tile previews.
+    /// The image the tile previews.
     image: Arc<Image>,
 }
 
@@ -107,13 +108,13 @@ impl Attached {
         }
     }
 
-    /// Whether `other` is this very image (one the composer held), not
-    /// just one alike.
+    /// Checks whether `other` is the same image instance from the
+    /// composer. Matching content alone isn't enough.
     pub fn is(&self, other: &Attached) -> bool {
         Arc::ptr_eq(&self.image, &other.image)
     }
 
-    /// As arko sends it with a message.
+    /// Converts the image to the format Arko sends with a message.
     pub fn to_arko(&self) -> arko::Attachment {
         arko::Attachment {
             bytes: Arc::from(self.image.bytes()),
@@ -123,8 +124,8 @@ impl Attached {
     }
 }
 
-/// The image format of the file at `path`, by its extension; `None` for
-/// other files.
+/// Returns the image format based on the file extension of `path`, or
+/// `None` for other files.
 pub fn image_format(path: &Path) -> Option<ImageFormat> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     Some(match extension.as_str() {
@@ -138,39 +139,39 @@ pub fn image_format(path: &Path) -> Option<ImageFormat> {
     })
 }
 
-/// What the composer holds, sends or restores: the text (tokens expanded)
-/// and the images.
+/// The text and images the composer holds, sends, or restores. Paste
+/// tokens are expanded.
 #[derive(Debug, Clone, Default)]
 pub struct Outgoing {
     pub text: String,
     pub images: Vec<Attached>,
 }
 
-/// What the composer asks of the view around it.
+/// A request from the composer to its enclosing view.
 #[derive(Debug, Clone)]
 pub enum ComposerEvent {
-    /// The user sent this. The view clears the composer with
-    /// [`Composer::sent`] once it takes it.
+    /// The message to send. The view clears the composer with
+    /// [`Composer::sent`] once it accepts the message.
     Submit(Outgoing),
-    /// Esc while a turn runs: stop it.
+    /// Stops the current turn (Esc).
     Stop,
-    /// Esc while the composer is in a mode Esc ends (editing a message,
+    /// Cancels the current composer mode (Esc while editing a message or
     /// writing to a worker).
     Cancel,
-    /// Esc with nothing else to end or stop, after which the transcript
-    /// follows its end.
+    /// Resumes following the end of the transcript (Esc when there's
+    /// nothing to cancel or stop).
     Follow,
     /// Alt+↑ in the empty composer while the latest message can be edited.
     EditLast,
     /// The text changed.
     Edited,
-    /// The text was replaced whole, by a draft or a message given back, or
-    /// emptied once its words went.
+    /// A draft or returned message replaced all the text, or the composer
+    /// cleared it after sending.
     Replaced,
 }
 
-/// The chords that send, as Settings › Input chose: Mod+Enter always sends
-/// too, so the same keys work whatever the setting.
+/// Returns the send chords selected in Settings › Input. Mod+Enter always
+/// sends regardless of the setting.
 pub fn submit_keys(send_key: SendKey) -> Vec<SubmitKey> {
     match send_key {
         SendKey::Enter => vec![SubmitKey::Enter, SubmitKey::SecondaryEnter],
@@ -179,7 +180,7 @@ pub fn submit_keys(send_key: SendKey) -> Vec<SubmitKey> {
     }
 }
 
-/// The chord shown for sending, in GPUI's notation.
+/// Returns the displayed send chord in GPUI notation.
 pub fn send_chord(send_key: SendKey) -> &'static str {
     match send_key {
         SendKey::Enter => "enter",
@@ -188,7 +189,7 @@ pub fn send_chord(send_key: SendKey) -> &'static str {
     }
 }
 
-/// GPUI Kit's keybinding scheme for the composer.
+/// Returns the GPUI Kit keymap for the composer.
 pub fn text_keymap(keymap: prefs::Keymap) -> Keymap {
     match keymap {
         prefs::Keymap::Standard => Keymap::Cua,
@@ -197,12 +198,13 @@ pub fn text_keymap(keymap: prefs::Keymap) -> Keymap {
     }
 }
 
-/// Whether a paste of `text` becomes a token.
+/// Returns whether pasting `text` creates a token.
 pub fn pastes_as_token(text: &str, max_lines: u32) -> bool {
     text.len() > PASTE_TOKEN_BYTES || text.lines().count() > max_lines as usize
 }
 
-/// A token's label for a paste of `text`: "Pasted 120 lines".
+/// Formats the token label for pasted `text` (for example, "Pasted 120
+/// lines").
 pub fn paste_label(text: &str) -> String {
     let lines = text.lines().count();
     if lines > 1 {
@@ -215,14 +217,14 @@ pub fn paste_label(text: &str) -> String {
 /// A row of the slash menu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuItem {
-    /// What it puts in the field.
+    /// The text to insert in the field.
     pub insert: String,
-    /// The command or the word, as listed.
+    /// The displayed command or word.
     pub label: SharedString,
-    /// What may follow a command: `on|off`.
+    /// Possible command arguments such as `on|off`.
     pub hint: SharedString,
     pub about: SharedString,
-    /// A space follows it (more may be typed after).
+    /// Whether to insert a trailing space for more input.
     pub more: bool,
 }
 
@@ -235,46 +237,46 @@ pub enum MenuKind {
     Mention,
 }
 
-/// The slash menu: arko's commands while the first word is typed, then the
-/// words an argument may be. Also the files an "@" mentions.
+/// The menu lists Arko commands as the user types the first word and
+/// possible arguments after that. It also lists files for @-mentions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlashMenu {
     pub items: Vec<MenuItem>,
     pub selected: usize,
-    /// The bytes a choice replaces.
+    /// The byte range to replace when the user selects an item.
     pub range: Range<usize>,
     pub kind: MenuKind,
     /// The mention words these choices were ranked for.
     words: Option<String>,
-    /// What is typed is a whole command already (`/cost`, `/stop-workers
-    /// r1` with r10 running too): Enter sends it as it is.
+    /// Whether the text already forms a complete command. Enter sends it
+    /// as typed, for example `/cost` or `/stop-workers r1` even if r10 is
+    /// also running.
     pub complete: bool,
-    /// Enter takes the selected choice: always a command's, and a file
-    /// that matches strongly (its letters in a row, or each starting a
-    /// word) or that the user moved to. Otherwise Enter does what it does
-    /// without a menu. Tab always takes the choice.
+    /// Whether Enter accepts the selected item. It accepts command
+    /// choices and files the user navigated to or matched strongly
+    /// (consecutive letters or word initials). Otherwise Enter works as
+    /// if the menu were closed. Tab always accepts the choice.
     pub takes_enter: bool,
-    /// What the menu says while it has no choices yet: the folder is being
-    /// listed.
+    /// A message shown while the menu waits for the folder listing.
     pub note: Option<SharedString>,
 }
 
-/// The commands the menu offers: the session's, and the screen ones the
-/// app runs.
+/// Returns whether the menu offers this command. It includes session
+/// commands and the screen commands the app can run.
 fn offered(command: &arko::commands::Command) -> bool {
     command.runs == arko::commands::Runs::Session || APP_COMMANDS.contains(&command.name)
 }
 
-/// The commands the app offers, which a mistyped command's warning names
-/// the closest of.
+/// Lists available commands. The warning for a mistyped command suggests
+/// the closest match.
 pub fn offered_commands() -> impl Iterator<Item = &'static arko::commands::Command> {
     arko::commands::COMMANDS
         .iter()
         .filter(|command| offered(command))
 }
 
-/// The slash menu for `text`, from the commands and the session's status
-/// `reading`, or `None` when it isn't a command being typed.
+/// Builds the slash menu for `text` from the commands and session status
+/// `reading`. Returns `None` unless the user is typing a command.
 pub fn slash_menu(text: &str, reading: &Reading) -> Option<SlashMenu> {
     if !text.starts_with('/') || text.contains('\n') {
         return None;
@@ -284,8 +286,9 @@ pub fn slash_menu(text: &str, reading: &Reading) -> Option<SlashMenu> {
             .into_iter()
             .filter(|command| offered(command))
             .collect();
-        // Typed in full, a command that goes without arguments is whole
-        // (`/new`, though `/new continue` is offered after a space).
+        // A command with optional arguments is complete on its own. For
+        // example, `/new` can run even though a space after it offers
+        // `continue`.
         let complete = commands
             .iter()
             .any(|command| command.name == text && goes_bare(command.args));
@@ -346,9 +349,11 @@ pub fn slash_menu(text: &str, reading: &Reading) -> Option<SlashMenu> {
     })
 }
 
-/// Whether a command whose arguments `args` reads as its help does
-/// (`[continue]`, `[main|workers] SIZE`) may go without any: one of its
-/// ways (split by `|` outside brackets) has nothing outside brackets.
+/// Checks whether the command can run without arguments. In the help
+/// syntax for `args`, `|` outside brackets separates alternatives. At
+/// least one alternative must have no required arguments outside
+/// brackets. For example, `[continue]` qualifies but `[main|workers]
+/// SIZE` requires a size.
 fn goes_bare(args: &str) -> bool {
     let mut depth = 0usize;
     let mut bare = true;
@@ -369,14 +374,14 @@ fn goes_bare(args: &str) -> bool {
     bare
 }
 
-/// The menu of the files `ranked` for an @-mention over `range`, if any.
+/// Builds a menu for the @-mention at `range` if any files match.
 fn mention_list(
     ranked: Vec<crate::mentions::Ranked>,
     range: Range<usize>,
     words: String,
 ) -> Option<SlashMenu> {
-    // An ordinary word after an "@" ("@here") can hold a file's letters
-    // here and there: Enter sends it then, as typed.
+    // A word like "@here" may match scattered letters in a file name.
+    // Enter should still send it as typed.
     let strong = ranked.first().is_some_and(|ranked| ranked.strong);
     let items: Vec<MenuItem> = ranked
         .into_iter()
@@ -406,7 +411,8 @@ fn mention_list(
     })
 }
 
-/// Whether ↑ in the empty composer edits the latest message.
+/// A check for whether Alt+↑ in the empty composer edits the latest
+/// message.
 type EditsLast = Rc<dyn Fn(&App) -> bool>;
 
 /// The composer's field.
@@ -417,37 +423,38 @@ pub struct Composer {
     pastes: HashMap<SharedString, String>,
     /// The images the message takes along.
     images: Vec<Attached>,
-    /// The session works in a folder: files other than images go in as
-    /// their paths.
+    /// Whether the session works in a folder. In that case, insert
+    /// non-image files as paths.
     agent: bool,
     pasted: u32,
-    /// Walking the input history: where, and the draft it started from.
+    /// The current position in the input history and the draft the user
+    /// started with.
     walk: Option<(usize, String)>,
     menu: Option<SlashMenu>,
     /// The text the menu was closed for with Escape.
     dismissed: Option<String>,
     /// The session's status, for the slash menu's choices.
     reading: Arc<Reading>,
-    /// A turn runs: Esc stops it.
+    /// Whether a turn is running. Esc can stop it.
     working: bool,
     /// Esc ends a mode first ([`ComposerEvent::Cancel`]).
     cancellable: bool,
     /// Whether Alt+↑ in the empty composer edits the latest message now.
     edits_last: Option<EditsLast>,
-    /// The folder whose files "@" mentions: an agent session's.
+    /// The agent session's folder for @-mentions.
     mention_folder: Option<PathBuf>,
     /// The files listed there, and when.
     files: Option<(PathBuf, std::time::Instant, Arc<crate::mentions::Files>)>,
-    /// The files each recent query matched, by its lowercase words (the
-    /// latest last): a query that extends one is ranked among those only.
+    /// The files matched by recent lowercase queries, newest last.
+    /// Extending a query limits the search to its previous matches.
     narrowed: Vec<(String, Arc<Vec<u32>>)>,
     listing: Option<Task<()>>,
-    /// The files ranked for what follows the "@", off the UI thread. A
-    /// newer query replaces it, so the latest one's files show.
+    /// The background task that ranks files for an @-mention. A new query
+    /// replaces the task so only the latest results appear.
     ranking: Option<Task<()>>,
-    /// Mentions inserted so far, for their tokens' ids.
+    /// The number of mentions inserted so far. Used to assign token IDs.
     mentioned: u32,
-    /// The model the images go to, which says which it can't take.
+    /// The destination model determines which images it can accept.
     image_model: Option<String>,
     /// Speech typed into the field, with its button beside Send.
     dictation: Entity<Dictation>,
@@ -524,12 +531,13 @@ impl Composer {
         });
     }
 
-    /// The text field's state.
+    /// Returns the text field state.
     pub fn textarea(&self) -> &Entity<TextareaState> {
         &self.textarea
     }
 
-    /// The field's dictation, whose button goes beside Send.
+    /// Returns the field's dictation control. Its button sits beside
+    /// Send.
     pub fn dictation(&self) -> &Entity<Dictation> {
         &self.dictation
     }
@@ -543,7 +551,7 @@ impl Composer {
         self.textarea.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// The text as typed, tokens as their labels' text.
+    /// Returns the text as typed with paste tokens shown as labels.
     pub fn text(&self, cx: &App) -> String {
         self.textarea.read(cx).value().to_string()
     }
@@ -552,7 +560,7 @@ impl Composer {
         self.textarea.read(cx).value().trim().is_empty()
     }
 
-    /// The text with every paste token replaced by what was pasted.
+    /// Returns the text with paste tokens expanded to the pasted content.
     pub fn expanded_text(&self, cx: &App) -> String {
         let content = self.textarea.read(cx).content();
         let mut text = content.text().to_string();
@@ -564,8 +572,9 @@ impl Composer {
         text
     }
 
-    /// Replaces the text with `text` (a draft, a message to edit). Every
-    /// replacement of the whole text comes here, and ends a recording first.
+    /// Replaces all text with `text`, for example when loading a draft or
+    /// editing a message. All whole-field replacements go through this
+    /// method so recording ends first.
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.dictation.update(cx, |dictation, cx| dictation.end(cx));
         self.walk = None;
@@ -591,16 +600,16 @@ impl Composer {
         });
     }
 
-    /// The session's status, for the slash menu, whether a turn runs, and
-    /// whether it works in a folder.
+    /// Sets the session status used by the slash menu and records whether
+    /// a turn is running and whether the session works in a folder.
     pub fn set_session_state(&mut self, reading: Arc<Reading>, working: bool, agent: bool) {
         self.reading = reading;
         self.working = working;
         self.agent = agent;
     }
 
-    /// Lets "@" mention the files of `folder` (an agent session's), or
-    /// nothing (`None`: a chat).
+    /// Enables @-mentions for files in an agent session's `folder`. Use
+    /// `None` for a chat.
     pub fn set_mention_folder(&mut self, folder: Option<PathBuf>) {
         if self.mention_folder != folder {
             self.mention_folder = folder;
@@ -610,18 +619,18 @@ impl Composer {
         }
     }
 
-    /// Whether Esc ends a mode of the composer before anything else.
+    /// Sets whether Esc exits a composer mode before doing anything else.
     pub fn set_cancellable(&mut self, cancellable: bool) {
         self.cancellable = cancellable;
     }
 
-    /// Tells whether Alt+↑ in the empty composer edits the latest message,
-    /// asked as the key comes.
+    /// Sets the check for whether Alt+↑ in an empty composer edits the
+    /// latest message. Runs the check on keypress.
     pub fn set_edits_last(&mut self, edits_last: impl Fn(&App) -> bool + 'static) {
         self.edits_last = Some(Rc::new(edits_last));
     }
 
-    /// Gives the model the images go to: the main agent's.
+    /// Sets the main agent's model as the recipient of attached images.
     pub fn set_image_model(&mut self, model: Option<String>, cx: &mut Context<Self>) {
         if self.image_model != model {
             self.image_model = model;
@@ -629,13 +638,14 @@ impl Composer {
         }
     }
 
-    /// Why the model can't take `image`, if it can't.
+    /// Returns the reason the model can't accept `image`, if any.
     fn refusal(&self, image: &Attached) -> Option<String> {
         let model = self.image_model.as_deref()?;
         arko::models::image_refusal(model, image.image.format().mime_type())
     }
 
-    /// Why the message can't go with its images, if it can't.
+    /// Returns the reason the message can't be sent with its images, if
+    /// any.
     pub fn image_refusal(&self) -> Option<String> {
         self.images.iter().find_map(|image| self.refusal(image))
     }
@@ -652,14 +662,14 @@ impl Composer {
         cx.notify();
     }
 
-    /// What it holds, to send. Everything that sends from the composer takes
-    /// it here, and gets nothing while a recording is on, since its last
-    /// words aren't in yet.
+    /// Returns the message to send. Every send from the composer goes
+    /// through this method. It returns `None` during recording because
+    /// the last words may still be missing.
     pub fn to_send(&self, cx: &App) -> Option<Outgoing> {
         (!self.dictation.read(cx).is_recording(cx)).then(|| self.draft(cx))
     }
 
-    /// What it holds, as a draft to keep.
+    /// Returns the composer contents as a draft.
     pub fn draft(&self, cx: &App) -> Outgoing {
         Outgoing {
             text: self.expanded_text(cx),
@@ -667,7 +677,7 @@ impl Composer {
         }
     }
 
-    /// Holds `draft` in place of what it held.
+    /// Replaces the composer contents with `draft`.
     pub fn restore(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         self.set_text(&draft.text, window, cx);
         self.set_images(draft.images, cx);
@@ -688,9 +698,9 @@ impl Composer {
         }
     }
 
-    /// Files given to the composer (dropped, pasted, attached): images go
-    /// with the message, read off the UI thread. In an agent session other
-    /// files go in the text as their paths.
+    /// Handles files dropped, pasted, or attached to the composer. Reads
+    /// images off the UI thread and attaches them to the message. In an
+    /// agent session, inserts paths for other files into the text.
     pub fn attach_paths(
         &mut self,
         paths: Vec<PathBuf>,
@@ -747,8 +757,8 @@ impl Composer {
         .detach();
     }
 
-    /// Grows with its text from `least` lines to `most`, or is `least`
-    /// lines tall when the two are equal (expanded).
+    /// Lets the field grow with its text from `least` to `most` lines.
+    /// Equal limits keep the expanded composer at a fixed height.
     pub fn set_rows(&mut self, (least, most): (usize, usize), cx: &mut Context<Self>) {
         self.textarea
             .update(cx, |textarea, cx| textarea.set_auto_grow(least, most, cx));
@@ -758,8 +768,8 @@ impl Composer {
         self.menu.as_ref()
     }
 
-    /// Opens the slash menu for the text as it stands (a command put in the
-    /// composer from the palette).
+    /// Opens the slash menu for the current text, for example after
+    /// inserting a command from the palette.
     pub fn show_menu(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);
         self.dismissed = None;
@@ -767,13 +777,13 @@ impl Composer {
         cx.notify();
     }
 
-    /// The message was taken: the composer empties, the history and the
-    /// vocabulary learn it.
+    /// Clears the composer after the message is accepted. Updates the
+    /// history and learned vocabulary.
     pub fn sent(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.images.clear();
         crate::history::add(text, cx);
-        // The last sentence of a message sent with Enter often has no full
-        // stop: learn it now, as typed.
+        // A message sent with Enter may end without a period. Learn the
+        // last sentence now, just as the user typed it.
         self.suggestions.learn_rest(self.textarea.read(cx).text());
         crate::writing::save(cx);
         self.set_text("", window, cx);
@@ -856,8 +866,8 @@ impl Composer {
         });
     }
 
-    /// The menu for the text as it stands: a command's, else the files an
-    /// "@" before the caret mentions.
+    /// Updates the command menu for `text`. If no command menu applies,
+    /// checks for an @-mention before the caret.
     fn refresh_menu(&mut self, text: &str, cx: &mut Context<Self>) {
         // A mention's list stays up while the files for what is typed now
         // are ranked.
@@ -870,11 +880,13 @@ impl Composer {
         self.menu = self.mention_menu(text, shown, cx);
     }
 
-    /// The files an "@" before the caret mentions, once the session's
-    /// folder is listed (in the background, the first time). They are
-    /// ranked off the UI thread. Until they come, `shown` (the list of what
-    /// was typed before) stays on screen, but a key that chooses from it
-    /// ranks what is typed now first (see `settle_mentions`).
+    /// Builds the menu for an @-mention before the caret. The first
+    /// mention starts a background scan of the session's folder. Files
+    /// are ranked off the UI thread.
+    ///
+    /// The previous results (`shown`) stay on screen while ranking runs.
+    /// A keystroke that selects a file ranks the current query first (see
+    /// `settle_mentions`).
     fn mention_menu(
         &mut self,
         text: &str,
@@ -899,8 +911,8 @@ impl Composer {
                 files
             }
             None => {
-                // The first time, the folder is listed off the UI thread
-                // (seconds on a cold disk): the menu says so meanwhile.
+                // A first scan can take seconds on a cold disk. Run it off the UI
+                // thread and show progress in the menu.
                 self.list_files(folder, cx);
                 return Some(SlashMenu {
                     items: Vec::new(),
@@ -918,8 +930,8 @@ impl Composer {
         shown
     }
 
-    /// The folder, the bytes from the "@" to the caret, and what follows
-    /// the "@", while a mention is typed.
+    /// Returns the session folder, the byte range from “@” to the caret,
+    /// and the text after “@” while the user types a mention.
     fn mention_typed(&self, text: &str, cx: &App) -> Option<(PathBuf, Range<usize>, String)> {
         let folder = self.mention_folder.clone()?;
         let caret = self.textarea.read(cx).selected_range();
@@ -930,9 +942,9 @@ impl Composer {
         Some((folder, range, typed.to_string()))
     }
 
-    /// Ranks `files` for `typed` on a background thread, then shows them,
-    /// if the same mention is still being typed. A newer call drops this
-    /// one's task, so only the latest query's files ever show.
+    /// Ranks `files` for `typed` in the background and shows the results
+    /// if the mention is still current. A new query cancels the previous
+    /// task.
     fn rank_mentions(
         &mut self,
         files: Arc<crate::mentions::Files>,
@@ -940,7 +952,8 @@ impl Composer {
         range: Range<usize>,
         cx: &mut Context<Self>,
     ) {
-        // The latest query this one extends: its files hold this one's.
+        // The newest matching prefix already contains every possible
+        // result.
         let words = crate::mentions::lowercase(&typed);
         self.narrowed
             .retain(|(earlier, _)| !earlier.is_empty() && words.starts_with(earlier.as_str()));
@@ -990,8 +1003,8 @@ impl Composer {
         }));
     }
 
-    /// Lists the files of `folder` off the UI thread, then shows the menu
-    /// for what is typed.
+    /// Lists `folder` off the UI thread and updates the menu for the
+    /// current text.
     fn list_files(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         if self.listing.is_some() {
             return;
@@ -1024,9 +1037,9 @@ impl Composer {
         }));
     }
 
-    /// Whether `menu`'s choices were made for what is typed now. A mention's
-    /// list stays on screen while the next words' files are ranked, but
-    /// its choices go only where they were ranked for.
+    /// Checks whether `menu` matches the current text. Previous results
+    /// stay on screen while the next query runs, but a selection applies
+    /// only to the query that produced it.
     fn menu_is_current(&self, menu: &SlashMenu, cx: &App) -> bool {
         menu.kind != MenuKind::Mention
             || self
@@ -1036,10 +1049,10 @@ impl Composer {
                 })
     }
 
-    /// Ranks the files for the mention typed now, on the UI thread, when a
-    /// key chooses from the menu before the background ranking came. That
-    /// key then chooses among the files for what was typed, never among an
-    /// earlier query's (Enter right after a quick change, for instance).
+    /// Ranks the current query on the UI thread if the user selects a
+    /// file before the background results arrive. Pressing Enter
+    /// immediately after an edit then selects from the new matches
+    /// instead of the previous list.
     fn settle_mentions(&mut self, cx: &mut Context<Self>) {
         let stale = match &self.menu {
             Some(menu) => menu.kind == MenuKind::Mention && !self.menu_is_current(menu, cx),
@@ -1064,8 +1077,8 @@ impl Composer {
         else {
             return;
         };
-        // The files of an earlier query that this one extends, as the
-        // background ranking would look among.
+        // Reuse the matches for a prefix of this query just as the
+        // background task would.
         let words = crate::mentions::lowercase(&typed);
         let among = self
             .narrowed
@@ -1124,9 +1137,10 @@ impl Composer {
         cx.notify();
     }
 
-    /// Puts the file `path` (relative to the session's folder) in place of
-    /// `range` as a token showing its name (with its folder's, when another
-    /// file has the name), which sends as the path.
+    /// Replaces `range` with a token for `path` relative to the session
+    /// folder. The token shows the file name and adds the folder name if
+    /// several files share that name. Sending expands the token to the
+    /// path.
     fn insert_mention(
         &mut self,
         range: Range<usize>,
@@ -1154,8 +1168,8 @@ impl Composer {
         self.textarea.update(cx, |textarea, cx| {
             match textarea.replace_range_with_token(range.clone(), token, window, cx) {
                 Ok(()) => textarea.insert(" ".to_string(), window, cx),
-                // A token can't go here (an input method is composing): the
-                // path itself.
+                // An input method can prevent token insertion during composition.
+                // Insert the path instead.
                 Err(_) => {
                     textarea.set_selected_range(range, cx);
                     textarea.replace(format!("{path} "), window, cx);
@@ -1185,14 +1199,14 @@ impl Composer {
         }
     }
 
-    /// Whether the caret is on the field's first (`up`) or last row, with
-    /// nothing selected: where ↑ and ↓ walk the history.
+    /// Checks whether ↑ or ↓ can browse input history. The selection must
+    /// be empty and the caret on the first row (`up`) or the last.
     fn at_edge(&self, up: bool, cx: &App) -> bool {
         let textarea = self.textarea.read(cx);
         if !textarea.selected_range().is_empty() {
             return false;
         }
-        // The row the caret is drawn on, where the field has been laid out.
+        // Use the caret's visual row after layout.
         if let (Some((caret, _)), Some(text), Some(line)) = (
             textarea.cursor_layout(),
             textarea.text_bounds(),
@@ -1205,7 +1219,8 @@ impl Composer {
             };
         }
         let position = textarea.cursor_position();
-        // (Only before the field is laid out: never in a window the user sees.)
+        // This fallback only applies before layout, before the window is
+        // visible.
         let lines = textarea.value().split('\n').count();
         if up {
             position.line == 0
@@ -1250,9 +1265,9 @@ impl Composer {
         }
     }
 
-    /// Edits the latest message, in the empty composer when the
-    /// conversation can change. ↑ walks the input history, as in a
-    /// terminal, and can't cut a conversation by accident.
+    /// Edits the latest message if the composer is empty and the
+    /// conversation can change. As in a terminal, ↑ browses input history
+    /// without risking accidental truncation of the conversation.
     fn on_edit_last(&mut self, _: &EditLastMessage, _: &mut Window, cx: &mut Context<Self>) {
         if self.edits_last_now(cx) {
             cx.emit(ComposerEvent::EditLast);
@@ -1260,8 +1275,9 @@ impl Composer {
         }
     }
 
-    /// Alt+↑ on macOS, where the default keymap takes it to the line's
-    /// start, which in the empty composer goes nowhere.
+    /// Handles Alt+↑ on macOS. The default keymap moves to the start of
+    /// the line, so in an empty composer the shortcut is free to edit the
+    /// latest message.
     fn on_line_start(
         &mut self,
         _: &gpui_kit::base::input::cua::MoveBackwardToLineStart,
@@ -1274,8 +1290,9 @@ impl Composer {
         }
     }
 
-    /// Whether the latest message can be edited from here now: nothing
-    /// typed or attached, and the conversation can change.
+    /// Returns whether the user can edit the latest message. The composer
+    /// must have no text, attachments, or open menu. The user must be
+    /// outside input history and the conversation must allow edits.
     fn edits_last_now(&self, cx: &App) -> bool {
         self.menu.is_none()
             && self.walk.is_none()
@@ -1306,9 +1323,10 @@ impl Composer {
     }
 
     fn on_enter(&mut self, enter: &Enter, window: &mut Window, cx: &mut Context<Self>) {
-        // A chord that sends reaches the view through `PressEnter`. One that
-        // breaks a line chooses from the menu instead while it is open, or
-        // closes it over a whole command, which it leaves as typed.
+        // Send shortcuts reach the view through `PressEnter`. With the
+        // menu open, a line break shortcut picks an item. If the command
+        // is already complete, it closes the menu and leaves the command
+        // as typed.
         let sends = self
             .textarea
             .read(cx)
@@ -1358,11 +1376,11 @@ impl Composer {
         }
     }
 
-    /// Escape with the Vim keymap, once Vim let it through: in normal mode
-    /// with nothing pending (Vim keeps the others, out of insert mode or
-    /// of a half-typed command). It ends what the strip or the chip above
-    /// says Esc ends. It doesn't stop a turn: Vim's users press Escape out
-    /// of habit.
+    /// Handles Esc in Vim normal mode with no command pending. Vim
+    /// handles Esc itself to leave insert mode or cancel a partial
+    /// command. Here it cancels the mode shown in the strip or chip above
+    /// the composer. Vim users often press Esc out of habit, so it won't
+    /// stop a turn.
     fn on_vim_escape(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
         if escape && self.cancellable && self.textarea.read(cx).current_keymap() == Keymap::Vim {
@@ -1385,8 +1403,8 @@ impl Composer {
             Ok(()) => {
                 self.pastes.insert(id, text);
             }
-            // A token can't go here (an input method is composing): paste
-            // the text itself.
+            // During composition an input method may block tokens. Paste plain
+            // text instead.
             Err(_) => self
                 .textarea
                 .update(cx, |textarea, cx| textarea.replace(text, window, cx)),
@@ -1414,8 +1432,8 @@ impl Composer {
         }
     }
 
-    /// The images the message takes along, as tiles above the text, each
-    /// with its remove control.
+    /// Shows each attached image in a tile above the text with a control
+    /// to remove it.
     fn render_images(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .id("composer-images")
@@ -1575,7 +1593,7 @@ impl Render for Composer {
                 this.capture_action(cx.listener(Self::on_line_start))
             })
             .on_key_down(cx.listener(Self::on_vim_escape))
-            // Files dropped on the composer: images go with the message.
+            // Attach images dropped on the composer to the message.
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_target))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.attach_paths(paths.paths().to_vec(), window, cx)
@@ -1598,7 +1616,8 @@ impl Render for Composer {
                         }
                     })
                     .on_paste(move |item, window, cx| {
-                        // Images go with the message; copied files as dropped.
+                        // Handle copied files like dropped files. Images become
+                        // attachments.
                         let mut images = Vec::new();
                         let mut paths = Vec::new();
                         for entry in item.entries() {
@@ -1648,8 +1667,6 @@ impl Render for Composer {
 
 #[cfg(test)]
 mod tests {
-    // Named, not `super::*`: GPUI's glob brings a `test` macro that would
-    // shadow Rust's.
     use super::{
         APP_COMMANDS, PASTE_TOKEN_BYTES, SendKey, SubmitKey, goes_bare, offered_commands,
         paste_label, pastes_as_token, slash_menu,
@@ -1683,10 +1700,9 @@ mod tests {
         assert_eq!(paste_label(&"x".repeat(3000)), "Pasted 3 KB");
     }
 
-    /// The commands the app runs itself, and those it sends the session on
-    /// the user's behalf, are commands. A mistyped one names the closest
-    /// the app offers, and not one only the terminal's full-screen view
-    /// runs.
+    /// Recognize both commands that Studio runs and those it forwards to
+    /// a session. Suggest the closest available command for a typo,
+    /// excluding commands specific to the full-screen terminal.
     #[test]
     fn the_apps_own_commands_are_known_and_a_mistyped_one_names_the_closest() {
         let unknown = |text: &str| arko::commands::unknown(text, offered_commands());
@@ -1780,8 +1796,8 @@ mod tests {
         assert!(!slash_menu("/hand", &reading).unwrap().complete);
     }
 
-    /// `/new` goes as typed, and offers `continue` after a space. A
-    /// command whose arguments are all optional is whole without them.
+    /// Send `/new` as typed and offer `continue` after a space. A command
+    /// with only optional arguments is complete without them.
     #[test]
     fn new_goes_as_typed_and_offers_continue() {
         let reading = Reading::default();

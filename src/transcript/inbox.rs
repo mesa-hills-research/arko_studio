@@ -1,7 +1,6 @@
-//! The feed's history and updates on their way to a transcript: taken off
-//! the UI thread as they come, held until the transcript's next frame, and
-//! applied then, all at once (or a moment later, by a transcript that
-//! isn't drawn).
+//! The inbox collects feed history and updates off the UI thread as they
+//! arrive. The transcript applies them together on its next frame or after a
+//! short delay if the view isn't drawn.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,14 +11,15 @@ use tokio::sync::Notify;
 
 use super::TranscriptView;
 
-/// What came since the transcript last drew.
+/// Feed data received since the transcript last drew.
 #[derive(Default)]
 pub(crate) struct Pending {
-    /// The history so far, once, as the subscription starts: the updates
-    /// that follow it come after it.
+    /// The initial history snapshot. It arrives once at subscription time
+    /// before any updates.
     pub snapshot: Option<Snapshot>,
     pub updates: Vec<Update>,
-    /// The activity as of the latest `Update::Activity` (which carries none).
+    /// Activity at the latest `Update::Activity`. The update itself carries
+    /// no activity data.
     pub activity: Option<Activity>,
 }
 
@@ -28,7 +28,8 @@ impl Pending {
         self.snapshot.is_none() && self.updates.is_empty() && self.activity.is_none()
     }
 
-    /// Adds `update`, joining text appended to the update before it.
+    /// Adds `update` and merges appended text into the previous update when
+    /// possible.
     fn push(&mut self, update: Update) {
         if let Update::Append { id, text } = &update
             && let Some(last) = self.updates.last_mut()
@@ -52,8 +53,8 @@ impl Pending {
     }
 }
 
-/// How long updates wait for a frame before a transcript that isn't drawn
-/// (one kept for a session not on screen) takes them anyway.
+/// The maximum wait for a frame before an off-screen transcript applies
+/// pending updates.
 pub(super) const CATCH_UP: Duration = Duration::from_millis(500);
 
 /// A transcript's subscription to a feed.
@@ -65,19 +66,19 @@ pub(crate) struct Inbox {
 }
 
 impl Inbox {
-    /// Subscribes to `feed`: an inbox that gets the history so far and then
-    /// the updates, and asks the transcript to draw again (once) when they
-    /// come, unless none of them changes anything for it
-    /// ([`TranscriptView::updates_came`]). Subscribing copies the history
-    /// under the feed's lock, so it happens on a background thread too.
+    /// Subscribes to `feed` and collects the initial history followed by
+    /// updates. The inbox requests one redraw per batch of pending updates
+    /// unless none affect the transcript ([`TranscriptView::updates_came`]).
+    /// Subscribing also runs on a background thread because it copies the
+    /// history under the feed lock.
     ///
-    /// A transcript that doesn't draw within [`CATCH_UP`] takes the
-    /// updates then: the model's work is quick, and the frame that shows
-    /// it again has no long backlog to go through.
+    /// If the transcript hasn't drawn within [`CATCH_UP`], it applies the
+    /// updates then. Updating the model is quick and keeps the next visible
+    /// frame from having to process a long backlog.
     pub fn subscribe(feed: &Feed, cx: &mut Context<TranscriptView>) -> Self {
         let pending = Arc::new(Mutex::new(Pending::default()));
-        // Woken when updates come to an empty inbox: one to draw, one to
-        // catch up if no frame comes.
+        // An empty inbox wakes two tasks when updates arrive. One requests a
+        // frame and the other catches up if no frame arrives.
         let notify = Arc::new(Notify::new());
         let catch_up = Arc::new(Notify::new());
         let drain = cx.background_spawn({
@@ -108,8 +109,8 @@ impl Inbox {
                         }
                         was_empty && !pending.is_empty()
                     };
-                    // One wake while updates wait: the frame that takes them
-                    // takes all that came meanwhile.
+                    // Wake the tasks only once. The frame takes all updates
+                    // received in the meantime.
                     if wake {
                         notify.notify_one();
                         catch_up.notify_one();
@@ -155,8 +156,8 @@ impl Inbox {
         std::mem::take(&mut *self.pending.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// Drops what came, if `unused` says that none of it changes anything
-    /// for the transcript. Returns whether it did.
+    /// Drops the pending data if `unused` finds no change for the
+    /// transcript. Returns whether the data was dropped.
     pub fn drop_unused(&self, unused: impl FnOnce(&Pending) -> bool) -> bool {
         let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
         let drop = unused(&pending);

@@ -1,23 +1,24 @@
-//! The app's assets: GPUI Kit's default icons, plus the Lucide icons Arko
-//! Studio uses beyond them, embedded from the kit's set by name.
+//! Studio embeds GPUI Kit's default icons and selects additional Lucide
+//! icons by name from the kit.
 
 use std::borrow::Cow;
 
 use gpui_kit::{AssetSource, Result, SharedString};
 
-// The composer's and the dialogs' (Plug and MessageCircleQuestionMark come
-// with the transcript's).
+// Composer and dialog icons. The transcript supplies Plug and
+// MessageCircleQuestionMark.
 gpui_kit::assets::icon_assets!(pub ExtraIcons, [Paperclip, Maximize2, Minimize2, MessageSquare, KeyRound]);
-// The transcript's: tool icons, the question label, Edit, Branch and
-// Regenerate, and the line that opens a turn Arko started.
+// The transcript uses icons for tools, questions, and the Edit, Branch,
+// and Regenerate actions. It also marks the start of a turn Arko
+// initiated.
 gpui_kit::assets::icon_assets!(pub TranscriptIcons, [FilePen, FolderTree, Plug, Wrench, Activity, MessageCircleQuestionMark, SquarePen, GitBranch, RotateCcw, Inbox]);
 // The status bar's cache timer.
 gpui_kit::assets::icon_assets!(pub StatusIcons, [Timer]);
-// The worker profiles page and its editor, and the sidebar's mark of a
-// session that needs approval.
+// Icons for the worker profiles page, its editor, and the sidebar's
+// approval indicator.
 gpui_kit::assets::icon_assets!(pub ProfileIcons, [UserCog, Trash, ShieldCheck]);
 
-/// The icons the app draws, for `Application::with_assets`.
+/// The app's icons for `Application::with_assets`.
 pub struct Assets;
 
 impl AssetSource for Assets {

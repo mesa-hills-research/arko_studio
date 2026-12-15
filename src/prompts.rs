@@ -1,11 +1,12 @@
-//! What a session asks of the user, as dialogs: the credentials it can't
-//! open without (a key entered in a masked field, the ChatGPT login file,
-//! Claude Code installed and signed in), whether to start a project's MCP
-//! servers, and whether to stop running jobs and workers to close it.
+//! Session dialogs request credentials, ask whether to start a project's
+//! MCP servers, and confirm stopping jobs and workers when closing the
+//! session. A session may need an API key entered in a masked field, a
+//! ChatGPT login file, or an installation of Claude Code with an active
+//! login.
 //!
-//! A dialog closed without an answer leaves the question waiting: the
-//! session view shows a strip to come back to it, so the user can look
-//! something up (or open Settings) first.
+//! Closing a dialog without answering leaves the question pending. The
+//! user can look something up or open Settings and then return to the
+//! dialog from a strip in the session view.
 
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -23,7 +24,7 @@ use crate::live::{
 use crate::prefs;
 use crate::workers;
 
-/// The provider keys a session can ask for, as arko names them.
+/// The names Arko uses for the provider keys a session can request.
 const KEY_PROVIDERS: [(&str, &str); 4] = [
     ("anthropic", "Anthropic"),
     ("openai", "OpenAI"),
@@ -31,8 +32,8 @@ const KEY_PROVIDERS: [(&str, &str); 4] = [
     ("openrouter", "OpenRouter"),
 ];
 
-/// What the session needs, in a line: the strip's text and the dialog's
-/// title.
+/// Summarizes the session's requirement in one line for the strip and
+/// dialog title.
 pub fn need_title(need: &arko::Need) -> String {
     match need {
         arko::Need::Any => "Arko needs a way to reach a model.".to_string(),
@@ -56,7 +57,8 @@ fn shown(model: &str) -> String {
     arko::models::display_name(model)
 }
 
-/// The provider whose key `need` asks for, `None` for the others.
+/// Returns the provider if `need` requests a provider key, otherwise
+/// `None`.
 pub fn key_provider(need: &arko::Need) -> Option<&'static str> {
     match need {
         arko::Need::AnthropicKey { .. } => Some("anthropic"),
@@ -67,7 +69,7 @@ pub fn key_provider(need: &arko::Need) -> Option<&'static str> {
     }
 }
 
-/// Shows the dialog for the prompt `session` waits on, if any.
+/// Shows the pending prompt for `session`, if any.
 pub fn show(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
@@ -87,8 +89,9 @@ pub fn show(session: &Entity<LiveSession>, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Whether a key meets `need`, entered in the dialog or set in the
-/// environment: a need for any credentials, or for one provider's key.
+/// Returns whether a key from the dialog or environment satisfies `need`.
+/// A key can satisfy a request for any credentials or for a specific
+/// provider's key.
 pub(crate) fn takes_key(need: &arko::Need) -> bool {
     matches!(need, arko::Need::Any) || key_provider(need).is_some()
 }
@@ -99,8 +102,8 @@ pub struct CredentialsForm {
     /// The prompt it answers, and no other.
     prompt: PromptId,
     need: arko::Need,
-    /// Where a key that meets the need goes, if one does, as the prompt
-    /// came with it.
+    /// The prompt specifies where to enter a key if a key can satisfy
+    /// this request.
     key_entry: Option<KeyEntry>,
     /// The provider whose key is entered.
     provider: &'static str,
@@ -142,8 +145,8 @@ impl CredentialsForm {
         }
     }
 
-    /// A button of the dialog answers its prompt, which does nothing once
-    /// that was answered elsewhere, and closes the dialog clicked.
+    /// Sends the answer from a dialog button and closes that dialog. The
+    /// session ignores the answer if someone already answered elsewhere.
     fn answer(&mut self, answer: PromptAnswer, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = self.prompt;
         self.session
@@ -151,9 +154,9 @@ impl CredentialsForm {
         window.close_dialog(cx);
     }
 
-    /// What a save or a chosen login file answers once it's done. The
-    /// dialog closes only if its prompt took the answer, since another may
-    /// be on top by then.
+    /// Sends the answer after saving a key or choosing a login file.
+    /// Another dialog may now be on top, so close it only if the prompt
+    /// accepts the answer.
     fn answered(&mut self, answer: PromptAnswer, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = self.prompt;
         if self
@@ -164,8 +167,9 @@ impl CredentialsForm {
         }
     }
 
-    /// Saves the key in the keyring, then lets the session check again. It
-    /// saves once while a save runs (Enter pressed twice).
+    /// Saves the key in the keyring and asks the session to check again.
+    /// Pressing Enter twice won't start a second save while the first
+    /// runs.
     fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -201,8 +205,9 @@ impl CredentialsForm {
         .detach();
     }
 
-    /// Asks for Codex's `auth.json`, then lets the session check again. It
-    /// asks once while it waits for the choice or uses it.
+    /// Asks for Codex's `auth.json` and lets the session check again.
+    /// Ignores repeat requests while the user chooses a file or the app
+    /// processes it.
     fn choose_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -243,10 +248,10 @@ impl CredentialsForm {
     }
 }
 
-/// What the credentials dialog says for `need`, given where a key that
-/// meets it goes. Only a key's words change without a keyring: sign-ins and
-/// installs are done as ever. A key set in the environment reaches Arko
-/// Studio only as it starts again.
+/// Returns the instructions for `need` in the credentials dialog. Without
+/// a keyring, only the instructions for API keys change. Sign-ins and
+/// installs work as usual. Arko Studio must restart to pick up a key from
+/// the environment.
 fn credentials_text(need: &arko::Need, key_entry: Option<KeyEntry>) -> String {
     if key_entry == Some(KeyEntry::Environment) {
         if matches!(need, arko::Need::Any) {
@@ -281,7 +286,7 @@ fn credentials_text(need: &arko::Need, key_entry: Option<KeyEntry>) -> String {
                 problem: arko::accounts::Problem::Outdated { version },
                 ..
             } => arko::accounts::outdated_text(version),
-            // (Arko's own words: install, sign in or update the CLI.)
+            // Use Arko's instructions to install, sign in, or update the CLI.
             arko::Need::Antigravity { .. } => need.message(),
             _ => "The session uses the key at once.".to_string(),
         }
@@ -299,8 +304,8 @@ impl Render for CredentialsForm {
         v_flex()
             .id("credentials-form")
             .test_support()
-            // Enter in the key's field saves it, as the button does (the
-            // dialog would close unanswered).
+            // Enter in the key field must save just like the button. Otherwise
+            // the dialog closes without answering.
             .when(enters_key, |this| {
                 this.on_action(cx.listener(
                     |this, _: &gpui_kit::base::actions::Confirm, window, cx| {
@@ -447,8 +452,8 @@ fn show_credentials(
     });
 }
 
-/// The question whether to start a project's MCP servers. Its buttons
-/// answer the prompt `prompt` only, and close the dialog.
+/// Asks whether to start the project's MCP servers. The buttons answer
+/// only `prompt` and close the dialog.
 fn show_mcp(
     session: Entity<LiveSession>,
     prompt: PromptId,
@@ -538,9 +543,11 @@ fn show_mcp(
     });
 }
 
-/// A token count as the context ring labels it: "8.2k", "142k", "1.02M".
+/// Formats a token count for the context ring ("8.2k", "142k", or
+/// "1.02M").
 pub fn short_tokens(tokens: usize) -> String {
-    // The unit is picked after rounding: 999,600 is 1.00M, not 1000k.
+    // Round before choosing the unit so 999,600 becomes 1.00M instead of
+    // 1000k.
     let thousands = tokens as f64 / 1e3;
     if tokens < 1_000 {
         tokens.to_string()
@@ -553,8 +560,8 @@ pub fn short_tokens(tokens: usize) -> String {
     }
 }
 
-/// What switching costs, in a sentence: the conversation is read again
-/// without its cache.
+/// Describes the cost of switching in one sentence. The conversation must
+/// be read again without its cache.
 pub fn switch_cost_text(cost: Option<&arko::details::SwitchCost>) -> String {
     match cost {
         Some(cost) => match (cost.dollars, cost.plan) {
@@ -575,12 +582,13 @@ pub fn switch_cost_text(cost: Option<&arko::details::SwitchCost>) -> String {
     }
 }
 
-/// Asks before switching an open session between Chat and Agent: what
-/// changes, what it costs, and for Agent the folder it works in (`folders`:
-/// the choices, the first chosen). `answer` hears the folder (none for
-/// Chat) on Switch. "Don't ask again" counts only on Switch. With
-/// `folder_only` (the user said not to ask again), it asks only for the
-/// folder: without the cost, and without "Don't ask again".
+/// Asks before switching an open session between Chat and Agent. Explains
+/// what changes and what it costs. For Agent, offers `folders` with the
+/// first folder selected. Only Switch calls `answer` with the chosen
+/// folder (`None` for Chat) and applies "Don't ask again".
+///
+/// If the user previously chose "Don't ask again", `folder_only` asks
+/// only for the folder. It omits the cost and the checkbox.
 #[allow(clippy::too_many_arguments)]
 pub fn confirm_switch(
     to: crate::backend::Mode,
@@ -715,20 +723,21 @@ pub fn confirm_switch(
     });
 }
 
-/// A switch of the main agent's model once the conversation has started.
+/// A change to the main agent's model after the conversation starts.
 pub struct ModelSwitch {
-    /// The model, as the model list names it.
+    /// The model name shown in the model list.
     pub label: String,
-    /// The effort it starts at, one of `efforts` when there are any.
+    /// The starting effort level. If `efforts` has entries, this is one
+    /// of them.
     pub effort: Option<String>,
-    /// The efforts to choose from in the dialog. None when the effort was
-    /// chosen already, or the model takes none.
+    /// The effort levels offered in the dialog. Empty if the effort is
+    /// already set or the model doesn't support it.
     pub efforts: Vec<String>,
-    /// The model stays, and only the effort changes.
+    /// Whether only the effort changes and the model stays the same.
     pub keeps_model: bool,
 }
 
-/// The dialog's title and description for `switch`.
+/// Returns the title and description for `switch`.
 pub fn model_switch_text(switch: &ModelSwitch) -> (String, String) {
     let label = &switch.label;
     match (&switch.effort, switch.keeps_model) {
@@ -747,9 +756,9 @@ pub fn model_switch_text(switch: &ModelSwitch) -> (String, String) {
     }
 }
 
-/// Asks before the main agent moves to another model (or effort) in a new
-/// conversation that carries the current one over. `answer` hears the
-/// effort on Switch. "Don't ask again" counts only on Switch.
+/// Asks before changing the main agent's model or effort in a new
+/// conversation that carries over the current one. Only Switch passes the
+/// effort to `answer` and applies "Don't ask again".
 pub fn confirm_model_switch(
     switch: ModelSwitch,
     window: &mut Window,
@@ -839,15 +848,15 @@ pub fn confirm_model_switch(
     });
 }
 
-/// The dialog's title and description before a message continues
-/// `worker`, with Arko's `warning` of what that costs.
+/// Returns the title and description for the dialog that confirms
+/// continuing `worker` with a message. Includes Arko's cost `warning`.
 pub fn continue_text(worker: &str, warning: &str) -> (String, String) {
     (format!("Continue {worker}?"), workers::curly(warning))
 }
 
-/// Asks before a message continues `worker`, a finished worker whose prompt
-/// cache expired or isn't known, with Arko's `warning` of what that costs.
-/// `answer` hears Continue.
+/// Asks before a message continues a finished `worker` if its prompt
+/// cache expired or its status is unknown. Shows Arko's cost `warning`
+/// and calls `answer` on Continue.
 pub fn confirm_continue(
     worker: &str,
     warning: &str,
@@ -871,7 +880,7 @@ pub fn confirm_continue(
     });
 }
 
-/// Asks for a folder, and puts it in `chosen`.
+/// Asks for a folder and stores it in `chosen`.
 fn browse_into(
     chosen: std::rc::Rc<std::cell::RefCell<Option<std::path::PathBuf>>>,
     window: &mut Window,
@@ -895,13 +904,13 @@ fn browse_into(
         .detach();
 }
 
-/// What closing some sessions would stop: each session's title, and its
-/// jobs and workers.
+/// Session titles and the jobs and workers that would stop if those
+/// sessions closed.
 pub type Work = Vec<(SharedString, arko::QuitAsk)>;
 
-/// Asks before stopping running jobs and workers: `quitting` the app, or
-/// closing a session. `answer` hears Quit (`true`) or Cancel. "Don't ask
-/// again" is remembered only when the user quits.
+/// Asks before stopping jobs and workers when closing a session or
+/// quitting the app (`quitting`). Calls `answer` on Quit (`true`) or
+/// Cancel. Remembers "Don't ask again" only if the user quits.
 pub fn confirm_stop(
     work: Work,
     quitting: bool,
@@ -1003,8 +1012,9 @@ mod tests {
         switch_cost_text,
     };
 
-    /// Without a keyring, a key's dialog says where to set it and that
-    /// Arko Studio reads it as it starts, since checking again can't.
+    /// Without a keyring, explain where to set the key and why Arko
+    /// Studio must restart. Checking again can't pick up an environment
+    /// change.
     #[test]
     fn without_a_keyring_a_key_is_set_in_the_environment() {
         let need = arko::Need::AnthropicKey {
@@ -1024,8 +1034,9 @@ mod tests {
         );
     }
 
-    /// The keyring changes only the words of a need a key meets: a sign-in
-    /// or an install reads as ever, whatever the dialog is given.
+    /// Keyring availability affects only requests that a key can satisfy.
+    /// Sign-in and installation instructions stay the same regardless of
+    /// the dialog's input.
     #[test]
     fn a_sign_in_reads_as_ever_without_a_keyring() {
         let signed_out = arko::Need::ClaudeCode {
@@ -1052,9 +1063,9 @@ mod tests {
         );
     }
 
-    /// The question names the worker, and says in Arko's words, with the
-    /// app's apostrophes, how long ago its cache expired and what
-    /// continuing re-reads.
+    /// Name the worker and explain when its cache expired and what
+    /// continuing will reread. Keep Arko's wording with Studio's
+    /// apostrophes.
     #[test]
     fn continuing_a_worker_says_what_it_re_reads() {
         let worker = crate::workers::ended_with_cache("r3", 2 * 3_600_000 + 60_000, 340_000);

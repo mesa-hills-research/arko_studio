@@ -1,10 +1,11 @@
-//! Settings › Sessions › Names: whether a new session is named by the
-//! first words of its first message or by a model, and for a model, the
-//! ways to ask one, each on or off, in the order they are tried. It is
-//! arko's setting in Arko's folder, which the terminal app reads too, so it
-//! is read and written through the backend, off the UI thread. Its saves are
-//! the app's, so the page shows the choice being saved, also when Settings
-//! opens again while it is, and hears how the saves end.
+//! Settings › Sessions › Names lets you name a session with the first words
+//! of its first message or have a model name it. For a model, choose which
+//! methods to enable and the order to try them.
+//!
+//! Studio and the terminal share this setting in Arko's folder. The backend
+//! reads and writes it off the UI thread. The app manages saves, so even if
+//! Settings reopens during a save, the page shows the pending choice and
+//! receives the result.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -22,20 +23,21 @@ use crate::workers::curly;
 const WORDS: &str = "words";
 const MODEL: &str = "model";
 
-/// What the group shows and the writes it waits for.
+/// The session naming settings and pending writes.
 pub(super) struct Names {
-    /// What the backend said last, `None` until it did.
+    /// The latest response from the backend or `None` before the first
+    /// response.
     read: Option<SessionNames>,
-    /// The four ways as the list shows them, in order, each on or off.
+    /// The four naming methods in display order and whether each is enabled.
     list: Vec<(Way, bool)>,
     /// Whether a model names sessions.
     by_model: bool,
     /// Why the last save failed.
     error: Option<SharedString>,
-    /// A save of the setting hasn't ended. The backend's queue
-    /// (`write_names`) runs them, also after this page is gone.
+    /// Whether a save is pending. The backend queue (`write_names`) runs
+    /// even after the page closes.
     saving: bool,
-    /// The reading of the setting under way. A newer one replaces it.
+    /// The current read. Starting a new read replaces it.
     reading: Option<Task<()>>,
 }
 
@@ -53,13 +55,13 @@ impl Names {
 }
 
 impl SessionsPage {
-    /// Follows the app's saves of the setting.
+    /// Subscribes to saves of the session naming settings.
     pub(super) fn observe_names(cx: &mut Context<Self>) -> Subscription {
         observe_saves::<Vec<Way>, _>(cx, |page, cx| page.follow_names_saves(cx))
     }
 
-    /// Takes the saves as they are when the page opens. A choice being saved
-    /// shows, and so does why the last save failed.
+    /// Shows any pending choice and any error from the last save when the
+    /// page opens.
     pub(super) fn open_names(&mut self, cx: &mut Context<Self>) {
         let state = save_state::<Vec<Way>>(cx);
         self.names.error = state.error.as_deref().map(|why| curly(why).into());
@@ -70,9 +72,9 @@ impl SessionsPage {
         self.refresh_names(cx);
     }
 
-    /// Follows the app's saves of the setting, whichever page asked. A
-    /// choice being saved shows. Once the saves end, what the file holds
-    /// shows, with why the last save failed if it did.
+    /// Tracks saves from all pages. Shows the pending choice until all saves
+    /// finish, then displays the value on disk and any error from the last
+    /// save.
     fn follow_names_saves(&mut self, cx: &mut Context<Self>) {
         let state = save_state::<Vec<Way>>(cx);
         if let Some(ways) = state.pending {
@@ -91,8 +93,8 @@ impl SessionsPage {
         cx.notify();
     }
 
-    /// Shows `ways` turned on, in their order. A list that turns on the same
-    /// ways keeps its order.
+    /// Shows `ways` as enabled in the given order. Preserves the list order
+    /// if the same methods are already enabled in that order.
     fn show_ways(&mut self, ways: &[Way]) {
         if self.names_ways() == ways {
             return;
@@ -104,7 +106,8 @@ impl SessionsPage {
         }
     }
 
-    /// Reads the setting and what each way lacks, in the background.
+    /// Loads the setting and any unmet requirements for each method in the
+    /// background.
     pub(super) fn refresh_names(&mut self, cx: &mut Context<Self>) {
         let began = begin_read::<Vec<Way>>(cx);
         let backend = cx.global::<SharedBackend>().clone();
@@ -119,11 +122,11 @@ impl SessionsPage {
         }));
     }
 
-    /// Shows what the backend read in the reading `began`. What each way
-    /// lacks always shows. The ways are taken only if no save of them was
-    /// asked for or ended since, here or in another window, and none waits,
-    /// since the reading may be of the list before the change, and showing
-    /// it would undo the change on screen.
+    /// Applies the backend result for the read `began`. The page always
+    /// shows unmet requirements for each method. It updates the methods only
+    /// if no save is pending and no window requested or completed a save
+    /// during the read. Otherwise a stale result could undo the latest
+    /// change on screen.
     fn adopt_names(&mut self, read: SessionNames, began: Read<Vec<Way>>, cx: &App) {
         if began.is_current(cx) {
             self.show_ways(&read.ways);
@@ -131,7 +134,7 @@ impl SessionsPage {
         self.names.read = Some(read);
     }
 
-    /// What the reading `began` read, arriving now (tests).
+    /// Applies the result of the read `began` now (tests).
     #[cfg(test)]
     pub fn adopt_names_read(
         &mut self,
@@ -143,7 +146,7 @@ impl SessionsPage {
         cx.notify();
     }
 
-    /// The ways turned on, in order, as the setting holds them.
+    /// Returns the enabled methods in the order stored in the setting.
     fn names_ways(&self) -> Vec<Way> {
         let names = &self.names;
         if !names.by_model {
@@ -157,8 +160,9 @@ impl SessionsPage {
             .collect()
     }
 
-    /// Chooses the first words or a model. A model starts with the two
-    /// ways that use a plan on, unless some are on already.
+    /// Switches between the first words and model naming. Selecting a model
+    /// enables the two methods that use a plan unless at least one method is
+    /// already enabled.
     pub fn set_by_model(&mut self, by_model: bool, cx: &mut Context<Self>) {
         let names = &mut self.names;
         if names.by_model == by_model {
@@ -171,7 +175,7 @@ impl SessionsPage {
         self.save_names(cx);
     }
 
-    /// Turns the way at `at` in the list on or off.
+    /// Enables or disables the method at index `at`.
     pub fn set_way(&mut self, at: usize, on: bool, cx: &mut Context<Self>) {
         if let Some(row) = self.names.list.get_mut(at) {
             row.1 = on;
@@ -179,7 +183,7 @@ impl SessionsPage {
         }
     }
 
-    /// Moves the way at `at` up or down the list, past its neighbour.
+    /// Moves the method at index `at` up or down one position.
     pub fn move_way(&mut self, at: usize, up: bool, cx: &mut Context<Self>) {
         let to = if up { at.checked_sub(1) } else { Some(at + 1) };
         if let Some(to) = to.filter(|to| *to < self.names.list.len() && at < self.names.list.len())
@@ -189,9 +193,9 @@ impl SessionsPage {
         }
     }
 
-    /// Asks the backend's queue to write the setting. It writes the latest
-    /// list asked for, also when this page is gone by then (Settings was
-    /// closed), and every page showing it hears how the saves end.
+    /// Queues a save through the backend. It writes the latest requested
+    /// list even after Settings closes and reports the result to every page
+    /// showing the setting.
     fn save_names(&mut self, cx: &mut Context<Self>) {
         let names = &mut self.names;
         names.saving = true;
@@ -200,7 +204,6 @@ impl SessionsPage {
         cx.notify();
     }
 
-    /// The setting's group.
     pub(super) fn names_group(&self, this: &Entity<Self>) -> SettingGroup {
         let names = &self.names;
         let shown = (
@@ -215,9 +218,10 @@ impl SessionsPage {
             .items(self.names_items(this))
     }
 
-    /// The group's rows. The first chooses the first words or a model. With
-    /// a model, the ways follow, then a line that says the first words come
-    /// last, and a failed write is said at the end.
+    /// Builds the Names rows. The first selects the first words or a model.
+    /// For a model, the next rows list the methods and explain that the
+    /// first words are the final fallback. Any save error appears at the
+    /// end.
     pub fn names_items(&self, this: &Entity<Self>) -> Vec<SettingItem> {
         let names = &self.names;
         let mut items = vec![self.names_choice(this)];
@@ -261,9 +265,8 @@ impl SessionsPage {
         items
     }
 
-    /// How the setting shows (tests): whether a model names sessions, the
-    /// ways in order with whether each is on, and why the last write
-    /// failed.
+    /// Returns whether a model names sessions, the ordered methods with
+    /// their enabled states, and any error from the last write (tests).
     #[cfg(test)]
     pub fn naming(&self) -> (bool, Vec<(Way, bool)>, Option<String>) {
         let names = &self.names;
@@ -274,7 +277,7 @@ impl SessionsPage {
         )
     }
 
-    /// The row that chooses the first words or a model.
+    /// Builds the row for choosing the first words or a model.
     fn names_choice(&self, this: &Entity<Self>) -> SettingItem {
         let (shown, chosen) = (this.clone(), this.clone());
         SettingItem::new(
@@ -304,8 +307,8 @@ impl SessionsPage {
     }
 }
 
-/// The row of the way at `at` of `count`, with its checkbox and buttons
-/// that move it, and what it lacks now under it.
+/// Builds the row at index `at` among `count` methods. It has a checkbox and
+/// buttons to reorder the method. Any unmet requirements appear below it.
 fn way_item(
     this: &Entity<SessionsPage>,
     at: usize,

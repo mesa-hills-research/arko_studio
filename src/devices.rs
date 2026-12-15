@@ -1,15 +1,16 @@
-//! A device that opened a link to the session's web page and waits for the
-//! user to let it in, in a card above the message box, apart from the
-//! approval tray, and in the Web page panel in place of the QR code.
+//! A device opening a session link waits for the user's approval. Its
+//! request appears in a card above the message box separate from the
+//! approval tray. In the Web page panel the card replaces the QR code.
 //!
-//! Allow and Deny take a click only once the request could be read: its
-//! line, which names the device and where it asked from, and the buttons
-//! have been whole in sight together for half a second, within everything
-//! that clips the card and clear of what covers its edges ([`Sight`]). A
-//! request that leaves sight before then waits again. Where the window
-//! is too short for the card, it drops the sentence of what allowing
-//! means, then the rest of the request's line but the device and its
-//! address, so the line and the buttons can always be in sight together.
+//! Allow and Deny accept clicks only after the request line and buttons
+//! have been fully visible together for half a second. The line
+//! identifies the device and the origin of the request. [`Sight`]
+//! accounts for clipping and anything covering the edges of the card. The
+//! wait restarts if the request leaves view too early.
+//!
+//! In short windows, the card first omits the explanation of what
+//! approval means. If necessary it shortens the request line to just the
+//! device and address so the line and buttons can stay visible together.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,18 +28,19 @@ use gpui_kit::*;
 
 use crate::live::LiveSession;
 
-/// How long a request's line and buttons show together before they take a
-/// click, so a click meant for something else can't answer it.
+/// How long the request line and buttons must be visible together before
+/// a click counts. This prevents clicks meant for something else from
+/// answering a new request.
 const READ: Duration = Duration::from_millis(ShownApprovals::READ_MS);
 
-/// How much of the card shows, all of it where there is room.
+/// How much of the card to show. Show the full card when it fits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Layout {
     #[default]
     Full,
-    /// The request's line and the buttons, closer together.
+    /// Less space between the request line and the buttons.
     Compact,
-    /// The device and its address, and the buttons.
+    /// Only the device, address, and buttons.
     Tight,
 }
 
@@ -52,24 +54,21 @@ impl Layout {
     }
 }
 
-/// Where a part of the card was placed in the last frame, with what of
-/// the window it could be seen in (everything that clips it).
+/// The bounds and clipping area of a card element in the last frame.
 type Placed = Option<(Bounds<Pixels>, Bounds<Pixels>)>;
 
-/// What a card keeps between frames: the request it shows, since when its
-/// line and buttons have been in sight together, and the layout that lets
-/// them be.
+/// The request and layout retained between frames and the time when the
+/// request line and buttons became visible together.
 pub struct Sight {
-    /// The request shown, by its engine and its number.
+    /// The engine and request number on the card.
     request: Option<(u64, u64)>,
-    /// Since when the line and the buttons have been whole in sight
-    /// together.
+    /// When the line and buttons first became fully visible together.
     since: Option<Instant>,
     layout: Layout,
-    /// The window's size and rem the layout was chosen for. Another size
-    /// tries all of the card again.
+    /// The window and rem sizes used for this layout. A change in either
+    /// size gives the full card another chance to fit.
     chosen_for: Option<(Size<Pixels>, Pixels)>,
-    /// The line and the buttons, as their frame placed them.
+    /// The positions of the line and buttons in the current frame.
     line: Rc<RefCell<Placed>>,
     buttons: Rc<RefCell<Placed>>,
     /// Draws again once the request can be answered.
@@ -89,8 +88,8 @@ impl Sight {
         }
     }
 
-    /// The layout for this frame. A window of another size than the one
-    /// it was chosen for tries all of the card again.
+    /// Returns the layout for this frame. Tries the full card again if
+    /// the window or rem size changed.
     fn layout(&mut self, window: &Window) -> Layout {
         let here = (window.viewport_size(), window.rem_size());
         if self.chosen_for.is_some_and(|chosen| chosen != here) {
@@ -100,12 +99,13 @@ impl Sight {
         self.layout
     }
 
-    /// Takes where the frame placed the line and the buttons of `request`.
-    /// `exposed` says the card can be seen at all (its view shows in the
-    /// active window), and `inset` how far the edges of what clips it are
-    /// covered (the composer and the transcript over the scroll's shadow
-    /// room). Where the two can't be in sight together, the next frame
-    /// shows less of the card.
+    /// Checks whether the line and buttons for `request` fit together in
+    /// this frame. If not, tries a tighter layout in the next frame.
+    ///
+    /// `exposed` indicates that the card's view is visible in the active
+    /// window. `inset` accounts for space at the top and bottom of the
+    /// clip area where the composer and transcript cover the scroll
+    /// area's shadows.
     fn placed(
         &mut self,
         request: (u64, u64),
@@ -166,28 +166,28 @@ impl Sight {
         }
     }
 
-    /// Whether `request` has been in sight long enough to answer.
+    /// Checks whether `request` has been visible long enough to answer.
     fn ready(&self, request: (u64, u64), now: Instant) -> bool {
         self.request == Some(request) && self.since.is_some_and(|since| now >= since + READ)
     }
 }
 
-/// The first device that waits, with Deny and Allow.
+/// The first pending device request with Deny and Allow buttons.
 #[derive(IntoElement)]
 pub struct DeviceCard {
     session: Entity<LiveSession>,
-    /// Drawn inside another surface (the Web page panel), without a card's
-    /// own border and shadow.
+    /// Whether to omit the card's border and shadow inside the Web page
+    /// panel.
     bare: bool,
-    /// The card can be seen at all, as its view shows in the window.
+    /// Whether the card's view is visible in the window.
     exposed: bool,
-    /// How far the edges of what clips the card are covered.
+    /// How much of the clipping area is covered at each edge.
     inset: Pixels,
 }
 
 impl DeviceCard {
-    /// The card of `session`'s first device that waits, or nothing while
-    /// none does.
+    /// Creates a card for the first device waiting on `session`. It
+    /// displays nothing if there are no pending requests.
     pub fn new(session: &Entity<LiveSession>) -> Self {
         Self {
             session: session.clone(),
@@ -197,34 +197,34 @@ impl DeviceCard {
         }
     }
 
-    /// Without a card's own border and shadow, inside another surface.
+    /// Removes the border and shadow for use inside another surface.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
     }
 
-    /// Whether the card can be seen at all, as its view shows in the
-    /// window (`false` while Settings shows in its place).
+    /// Sets whether the window shows the card's view. Use `false` while
+    /// Settings covers it.
     pub fn exposed(mut self, exposed: bool) -> Self {
         self.exposed = exposed;
         self
     }
 
-    /// How far what covers the edges of the scroll the card is in reaches
-    /// into it, which doesn't count as in sight.
+    /// Excludes the covered edges of the scroll area from the visible
+    /// bounds by the given inset.
     pub fn inset(mut self, inset: Pixels) -> Self {
         self.inset = inset;
         self
     }
 
-    /// Whether `session` has a device that waits.
+    /// Returns whether a device is waiting for access to `session`.
     pub fn shows(session: &Entity<LiveSession>, cx: &App) -> bool {
         !session.read(cx).devices().is_empty()
     }
 
-    /// The names of the card, its line and its buttons, of their own in a
-    /// panel, where several sessions' cards may show at once (Settings ›
-    /// Web page).
+    /// Returns IDs for the card, request line, and buttons. Settings ›
+    /// Web page can show several cards at once, so each session gets
+    /// distinct IDs in that panel.
     fn ids(&self) -> [ElementId; 5] {
         if !self.bare {
             return [
@@ -310,7 +310,7 @@ impl RenderOnce for DeviceCard {
                 .rounded(theme.radius_lg)
                 .shadow_md()
             })
-            // Where the line is placed, which says whether it's in sight.
+            // Record the line's position to check whether it's visible.
             .child(
                 div()
                     .on_children_prepainted(move |bounds, window, _| {

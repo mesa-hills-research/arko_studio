@@ -1,5 +1,5 @@
-//! Text holding the current match, which the find scrolls to by the line
-//! the match is laid out on.
+//! Find scrolls to the line containing the current match once the text has
+//! been laid out.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -8,8 +8,8 @@ use gpui_kit::*;
 
 use super::Key;
 
-/// The match the find lands on next, until the text holding it is laid out
-/// and scrolls the transcript to its line.
+/// The next match to reveal. The request lasts until layout locates the line
+/// and the text scrolls the transcript to it.
 #[derive(Default)]
 pub(super) struct Reveal {
     requested: Cell<Option<Key>>,
@@ -24,14 +24,15 @@ impl Reveal {
     }
 }
 
-/// A text element that says where it laid out the line holding a byte.
+/// A text element that locates the line containing a given byte after
+/// layout.
 pub(super) trait Lines: Element {
-    /// The bounds of the line holding byte `offset` of the text, as wide as
-    /// a caret, once the text is laid out.
+    /// Returns caret-width bounds for the line containing byte `offset`
+    /// after layout.
     fn line(&self, offset: usize) -> Option<Bounds<Pixels>>;
 }
 
-/// The bounds of the line of `layout` holding byte `offset`.
+/// Returns the bounds of the line in `layout` containing byte `offset`.
 fn line_in(layout: &TextLayout, offset: usize) -> Option<Bounds<Pixels>> {
     let position = layout.position_for_index(offset)?;
     Some(Bounds::new(position, size(px(1.), layout.line_height())))
@@ -49,15 +50,15 @@ impl Lines for SelectableText {
     }
 }
 
-/// (Its offsets are in the text as drawn, with its breaks.)
+/// Offsets include line breaks in the displayed text.
 impl Lines for super::super::wrap::SoftText {
     fn line(&self, offset: usize) -> Option<Bounds<Pixels>> {
         super::super::wrap::SoftText::line(self, offset)
     }
 }
 
-/// `text`, holding the current match `key` at byte `offset`, in the
-/// transcript's `list`.
+/// The `text` containing match `key` at byte `offset` in the transcript's
+/// `list`.
 pub(super) struct FoundText<T> {
     text: T,
     key: Key,
@@ -139,11 +140,11 @@ impl<T: Lines> Element for FoundText<T> {
         let line = self.text.line(self.offset);
         #[cfg(test)]
         self.reveal.line.set(line);
-        // The line's place counts what is above it in the row (tags,
-        // images, padding), wrapping and zoom. The list scrolls once it has
-        // finished this frame and let go of its state. Scrolling also stops
-        // it following the latest row, which a reveal asked of the list in
-        // layout wouldn't. Only this landing scrolls, never a later frame.
+        // The line position accounts for tags, images, and padding above it
+        // in the row as well as wrapping and zoom. Scroll once after the
+        // list finishes this frame and releases its state. Unlike a reveal
+        // during layout, scrolling stops the list from following the latest
+        // row. Later frames must not scroll to this match again.
         if landing && let Some(line) = line {
             let (reveal, key, list) = (self.reveal.clone(), self.key, self.list.clone());
             window.defer(cx, move |window, _| {

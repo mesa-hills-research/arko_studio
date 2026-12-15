@@ -1,6 +1,6 @@
-//! Settings › Sessions › Names in the app's real window, driven by clicks on
-//! GPUI's test platform, on the fake backend (the setting in memory) and on
-//! the real one over a temporary folder.
+//! Tests Settings › Sessions › Names by clicking in the app window on GPUI's
+//! test platform. The fake backend stores the setting in memory and the real
+//! backend uses a temporary folder.
 
 use std::time::SystemTime;
 
@@ -16,7 +16,7 @@ use crate::backend::{Backend as _, FakeBackend, Way, begin_read};
 use crate::prefs;
 use crate::tests::act;
 
-/// The app with `backend`, on Settings › Sessions.
+/// Opens Settings › Sessions with `backend`.
 fn sessions_page(
     cx: &mut TestAppContext,
     backend: FakeBackend,
@@ -35,8 +35,7 @@ fn sample() -> FakeBackend {
     FakeBackend::sample("/arko", SystemTime::now())
 }
 
-/// Each row as (title, description), the rows that aren't plain items
-/// as `None`.
+/// Returns each plain row's title and description or `None` for other rows.
 fn rows(
     cx: &mut TestAppContext,
     page: &Entity<SessionsPage>,
@@ -79,8 +78,8 @@ fn choose(
     });
 }
 
-/// Sessions are named by the first words until a model is chosen, and
-/// then the four ways show in their order.
+/// Checks that sessions use the first words until a model is selected. The
+/// four methods then appear in order.
 #[gpui_kit::test]
 fn the_first_words_name_sessions_until_a_model_is_chosen(cx: &mut TestAppContext) {
     let (backend, window, page) = sessions_page(cx, sample());
@@ -103,9 +102,9 @@ fn the_first_words_name_sessions_until_a_model_is_chosen(cx: &mut TestAppContext
     assert!(!by_model);
 }
 
-/// Choosing a model turns on the two plans and writes them through the
-/// backend. The four ways then show with what the others lack, and the
-/// first words come last.
+/// Checks that selecting a model enables the two plans and saves them
+/// through the backend. All four methods appear with any missing
+/// requirements. The first words are the final fallback.
 #[gpui_kit::test]
 fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAppContext) {
     let (backend, window, page) = sessions_page(cx, sample());
@@ -160,7 +159,8 @@ fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAp
     );
 }
 
-/// A way that can't run says what it lacks, in the app's typography.
+/// Checks that unavailable methods state their missing requirements in the
+/// app's typography.
 #[gpui_kit::test]
 fn a_way_that_cant_run_says_why(cx: &mut TestAppContext) {
     let backend = sample().with_session_names(
@@ -183,8 +183,8 @@ fn a_way_that_cant_run_says_why(cx: &mut TestAppContext) {
     assert_eq!(rows_now[3].clone().unwrap().1, None);
 }
 
-/// A way is turned on and off with its checkbox, and moved with its
-/// arrows. Each change writes the ways that are on, in order.
+/// Checks that the checkbox toggles a method and the arrows move it. Each
+/// change saves the enabled methods in order.
 #[gpui_kit::test]
 fn the_ways_are_turned_on_and_moved_and_each_change_is_written(cx: &mut TestAppContext) {
     let backend = sample().with_session_names(&[Way::ClaudePlan, Way::ChatGptPlan], &[]);
@@ -253,10 +253,10 @@ fn the_ways_are_turned_on_and_moved_and_each_change_is_written(cx: &mut TestAppC
     );
 }
 
-/// A way's checkbox and the two buttons that move it are named for the way
-/// to a screen reader, and the checkbox says whether the way is on. (A
-/// button's disabled state isn't in what the test window reads. The clicks
-/// at the ends in the test of moving ways show they do nothing.)
+/// Checks that screen readers identify the method for its checkbox and both
+/// move buttons and announce the checked state. The test window doesn't
+/// report disabled buttons. The reordering test clicks the end buttons to
+/// check that they have no effect.
 #[gpui_kit::test]
 fn the_controls_of_a_way_are_named_for_it(cx: &mut TestAppContext) {
     let backend = sample().with_session_names(&[Way::ClaudePlan, Way::ChatGptPlan], &[]);
@@ -288,14 +288,14 @@ fn the_controls_of_a_way_are_named_for_it(cx: &mut TestAppContext) {
     });
 }
 
-/// A reading of the setting that started before a change and comes back
-/// after it ended doesn't undo the change on screen, and a page that asks
-/// for no change shows what is read.
+/// Checks that a read started before a change and completed afterward can't
+/// undo the change on screen. A page without edits displays the result of
+/// the read.
 #[gpui_kit::test]
 fn a_late_reading_does_not_undo_a_change(cx: &mut TestAppContext) {
     let (backend, window, page) = sessions_page(cx, sample());
-    // A reading starts (the first one, say, of a slow Claude Code check) and
-    // is of the first words.
+    // Start a read while session names still use the first words. A slow
+    // Claude Code check could delay the result.
     let (stale, started) = cx.read(|cx| (page.read(cx).naming(), begin_read::<Vec<Way>>(cx)));
     assert!(!stale.0);
     let before = backend.session_names();
@@ -328,9 +328,9 @@ fn a_late_reading_does_not_undo_a_change(cx: &mut TestAppContext) {
     assert!(naming(cx, &page).0);
 }
 
-/// Changes made before a write ends, and Settings closed before it ends,
-/// still end with the last choice saved: the queue that writes belongs to
-/// the app, not to the page.
+/// Checks that the app's write queue saves the last choice even if more
+/// changes arrive or Settings closes during a write. The app owns the queue
+/// independently of the page.
 #[gpui_kit::test]
 fn the_last_change_is_written_after_settings_closes(cx: &mut TestAppContext) {
     let backend = start_on(
@@ -340,8 +340,8 @@ fn the_last_change_is_written_after_settings_closes(cx: &mut TestAppContext) {
     );
     let (window, workspace, settings) = settings_window(cx, SESSIONS_PAGE, 4000.);
     let page = cx.read(|cx| settings.read(cx).sessions().clone());
-    // The Claude plan way goes off, and then the ChatGPT plan way, while
-    // the first write is still to run. Settings closes before either does.
+    // Turn off the Claude plan and then the ChatGPT plan before the first
+    // write runs. Close Settings before either write.
     act(cx, window, |_, cx| {
         page.update(cx, |page, cx| page.set_way(0, false, cx));
         page.update(cx, |page, cx| page.set_way(1, false, cx));
@@ -366,8 +366,8 @@ fn the_last_change_is_written_after_settings_closes(cx: &mut TestAppContext) {
     assert_eq!(list[0], (Way::ClaudeKey, true));
 }
 
-/// A write the backend refuses is said under the ways, and the list goes
-/// back to what is saved.
+/// Checks that a rejected write shows an error below the methods and
+/// restores the saved list.
 #[gpui_kit::test]
 fn a_refused_write_is_said_and_the_list_shows_what_is_saved(cx: &mut TestAppContext) {
     let backend =
@@ -386,8 +386,8 @@ fn a_refused_write_is_said_and_the_list_shows_what_is_saved(cx: &mut TestAppCont
     });
 }
 
-/// Settings open in two windows shows the same setting. A choice made in
-/// one shows in the other while it's saved, and after.
+/// Checks that a change in one Settings window appears in the other during
+/// and after the save.
 #[gpui_kit::test]
 fn a_choice_made_in_one_window_shows_in_the_other(cx: &mut TestAppContext) {
     let backend = start_on(cx, sample(), prefs::Prefs::default());
@@ -412,8 +412,8 @@ fn a_choice_made_in_one_window_shows_in_the_other(cx: &mut TestAppContext) {
     assert_eq!(error, None);
 }
 
-/// A save that failed is said in every window, and a later choice made in
-/// another window that saves takes its place, error and all.
+/// Checks that all windows show a failed save. A successful save from
+/// another window replaces the choice and clears the error.
 #[gpui_kit::test]
 fn a_later_save_from_another_window_clears_an_earlier_failure(cx: &mut TestAppContext) {
     let backend = start_on(cx, sample(), prefs::Prefs::default());
@@ -449,9 +449,9 @@ fn a_later_save_from_another_window_clears_an_earlier_failure(cx: &mut TestAppCo
     assert_eq!(error, None);
 }
 
-/// Settings opened again while a save is on its way shows the choice being
-/// saved, and hears how the save ended. A refused one is said, and the list
-/// goes back to what is saved.
+/// Checks that reopening Settings during a save shows the pending choice and
+/// receives the result. A rejected save shows an error and restores the
+/// saved list.
 #[gpui_kit::test]
 fn settings_opened_during_a_refused_save_hears_it(cx: &mut TestAppContext) {
     let backend = start_on(
@@ -482,8 +482,8 @@ fn settings_opened_during_a_refused_save_hears_it(cx: &mut TestAppContext) {
     assert!(backend.saved_session_names().is_empty());
 }
 
-/// The setting is arko's file in Arko's folder, which the terminal app
-/// reads: the real backend writes it and arko reads it back.
+/// Checks that Arko reads back the setting the real backend writes to Arko's
+/// folder. The terminal uses the same file.
 #[test]
 fn the_real_backend_writes_the_file_the_terminal_reads() {
     use crate::backend::ArkoBackend;

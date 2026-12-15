@@ -1,4 +1,4 @@
-//! Find's highlights take the theme's search colors.
+//! Find highlights use the theme's search colors.
 
 use std::rc::Rc;
 
@@ -29,17 +29,20 @@ fn find_highlights_use_the_themes_search_colors(cx: &mut TestAppContext) {
     });
 }
 
-/// The text of every match reads on its highlight in every bundled theme,
-/// the current match's and the others': plain and muted text, a warning's
-/// and a failure's, on the transcript (the window's background or the
-/// sidebar's over it in the workers panel), in the user's bubble, in a
-/// call's details, whose fill may be translucent, and in a call's line and
-/// on a worker's card, normally and hovered. In Markdown too, a reply's and
-/// a thinking's, in their text, quotes and links, in inline code and code
-/// blocks on their own backgrounds, and in a table's body and head, which
-/// GPUI Kit paints on the theme's surface. Hovered, it reads as
-/// well as any one color can where none reads at once on both fills. A color
-/// that reads there already stays as it is.
+/// Checks text contrast on the current match and all other highlights in
+/// every bundled theme. A color that already meets the contrast requirement
+/// stays unchanged.
+///
+/// The cases cover plain and muted text, warnings, and failures. Backgrounds
+/// include the session window, the sidebar over that window in the workers
+/// panel, a user bubble, and the possibly translucent fill behind call
+/// details. Call lines and worker cards are checked both normally and on
+/// hover. If no single color works on both fills, hover contrast must be as
+/// high as possible.
+///
+/// For Markdown replies and thoughts, the cases cover text, quotes, links,
+/// inline code, and code blocks on their own backgrounds. GPUI Kit paints
+/// table headers and bodies on the theme's surface. Both are checked here.
 #[gpui_kit::test]
 fn matched_text_reads_in_every_bundled_theme(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -287,8 +290,8 @@ fn matched_text_reads_in_every_bundled_theme(cx: &mut TestAppContext) {
     });
 }
 
-/// A match's shade is worked out once for its colors, its highlight and
-/// the theme, and again when the theme changes.
+/// Checks that a match's shade is computed once per combination of colors,
+/// highlight, and theme. A theme change triggers a new calculation.
 #[gpui_kit::test]
 fn shades_are_worked_out_once_a_theme(cx: &mut TestAppContext) {
     cx.update(|cx| {
