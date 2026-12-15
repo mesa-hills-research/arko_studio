@@ -23,7 +23,7 @@ Color themes (themes/*.json)
   with changed colors
   Copyright 2024 - 2026 Longbridge
   Apache License 2.0, in themes/LICENSE-APACHE
-  Each file names the author of its color scheme and links to the source.
+  All 41 files name the color scheme's author, and 21 link to the source.
 
 Icons
   Lucide icons (https://lucide.dev) from GPUI Kit's asset crate, built into

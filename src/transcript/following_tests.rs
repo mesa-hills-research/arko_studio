@@ -1,4 +1,4 @@
-//! Tests the input and reader states in the table in DESIGN.md section 9.
+//! Tests how the transcript follows new output or stays put while reading.
 //! Studio runs each case at pixel ratios 1, 1.25, 1.5, and 2 and measures
 //! movement in device pixels.
 //!
@@ -379,10 +379,9 @@ fn a_followers_end_stays_on_the_bottom_edge_as_it_gets_shorter() {
     });
 }
 
-/// Checks that scrolling up one device pixel stops following (rule 5, row
-/// 1). New output appears below the existing lines. The marker counts new
-/// lines below the bottom edge and rounds up (rule 8, PX9). End and the
-/// marker resume following at the bottom edge (rows 4 and 6).
+/// Scrolling up one device pixel stops following. New output appears below
+/// the existing lines. The marker counts new lines below the bottom edge
+/// and rounds up. End and the marker resume following at the bottom edge.
 #[test]
 fn a_scroll_up_reads_and_the_marker_counts_only_lines_below() {
     each_scale(|scale| {
@@ -448,8 +447,7 @@ fn a_fold_a_reader_closes_leaves_no_blank_below_the_end() {
     });
 }
 
-/// Checks that Esc resumes following and closes the blank space below the
-/// end by bringing it down to the bottom edge (rows 4 and 5).
+/// Esc resumes following and brings the end back to the bottom edge.
 #[test]
 fn esc_follows_from_where_the_end_shows() {
     each_scale(|scale| {
@@ -483,11 +481,11 @@ enum Pressed {
     Long,
 }
 
-/// Checks that a press holds the view as output arrives below it. A plain
-/// click while following returns to the end on release (rows 10 and 13). A
-/// press that selects text stops following so the selection stays in place
-/// as output arrives (row 14). This includes drags of even a few pixels over
-/// one glyph, double and triple clicks, Shift-clicks, and long presses.
+/// A press holds the view as output arrives below it. A plain click while
+/// following returns to the end on release. Selecting text stops following
+/// so the selection stays in place as output arrives. This includes drags
+/// of a few pixels over one glyph, double and triple clicks, Shift-clicks,
+/// and long presses.
 #[test]
 fn a_press_holds_the_view_and_a_plain_click_catches_up() {
     each_scale(|scale| {
@@ -1113,8 +1111,7 @@ fn closing_the_workers_sheet_with_its_x_keeps_following() {
     assert_eq!(run.marker(), None);
 }
 
-/// Checks that sending a message returns to the end even when reading in
-/// place (row 7).
+/// Sending a message returns to the end even when reading in place.
 #[test]
 fn sending_a_message_goes_to_the_end() {
     each_scale(|scale| {
@@ -1145,9 +1142,9 @@ fn sending_a_message_goes_to_the_end() {
     });
 }
 
-/// Checks that opening or closing a fold while reading keeps the clicked
-/// line and every line above it on the same device pixel rows (row 12,
-/// PX10). This applies both with blank space below the end and farther up.
+/// Opening or closing a fold while reading keeps the clicked line and
+/// every line above it on the same device pixel rows. This applies both
+/// with blank space below the end and farther up.
 /// While following, the lines move up to keep the end visible or until the
 /// fold reaches the top edge.
 #[test]
@@ -1217,10 +1214,9 @@ fn a_fold_keeps_its_clicked_line_on_its_row() {
     });
 }
 
-/// Checks that all lines return to their original positions when the
-/// composer grows by three lines and shrinks again or the approval tray
-/// opens and closes (rows 16 and 17, rule 7). Covers following and reading
-/// with blank space below the end.
+/// All lines return to their original positions when the composer grows
+/// by three lines and shrinks again or the approval tray opens and closes.
+/// This holds while following and while reading with space below the end.
 #[test]
 fn what_opens_and_closes_puts_every_line_back() {
     each_scale(|scale| {
@@ -1244,9 +1240,8 @@ fn what_opens_and_closes_puts_every_line_back() {
     });
 }
 
-/// Checks that switching views and back preserves the block at the top when
-/// reading in place. While following, the new view follows its own end (row
-/// 19, rule 9).
+/// Switching views and back preserves the block at the top when reading
+/// in place. While following, the new view follows its own end.
 #[test]
 fn another_view_keeps_the_readers_block_and_a_follower_follows() {
     each_scale(|scale| {
@@ -1273,8 +1268,8 @@ fn another_view_keeps_the_readers_block_and_a_follower_follows() {
     });
 }
 
-/// Checks that following continues with the end at the bottom edge when a
-/// scroll down and new output arrive in the same frame (rule 6).
+/// Following keeps the end at the bottom edge when a scroll down and new
+/// output arrive in the same frame.
 #[test]
 fn a_followers_scroll_down_as_output_comes_keeps_following() {
     each_scale(|scale| {
@@ -1302,8 +1297,8 @@ fn a_followers_scroll_down_as_output_comes_keeps_following() {
     });
 }
 
-/// Checks that changing text size wraps the rows again and keeps the end at
-/// the bottom edge while following (row 18).
+/// Changing text size wraps the rows again and keeps the end at the bottom
+/// edge while following.
 #[test]
 fn another_text_size_brings_a_followers_end_to_the_bottom_edge() {
     each_scale(|scale| {
@@ -1322,9 +1317,9 @@ fn another_text_size_brings_a_followers_end_to_the_bottom_edge() {
     });
 }
 
-/// Checks that a view switch preserves the block the reader left at the top
-/// (rule 9). Scrolling replaces the block kept by an earlier switch even if
-/// the scroll draws only one frame before the next switch.
+/// A view switch preserves the block the reader left at the top. Scrolling
+/// replaces the block kept by an earlier switch even if the scroll draws
+/// only one frame before the next switch.
 #[test]
 fn another_view_keeps_the_block_on_the_top_row_now() {
     each_scale(|scale| {
