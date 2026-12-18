@@ -12,7 +12,9 @@ use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, WindowExt as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _,
+};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -329,7 +331,13 @@ impl Render for CredentialsForm {
                             Button::new(SharedString::from(format!("provider-{id}")))
                                 .xsmall()
                                 .label(*name)
-                                .when(self.provider == id, |this| this.primary())
+                                .when(self.provider == id, |this| {
+                                    if theme.relief().is_some() {
+                                        this.selected(true)
+                                    } else {
+                                        this.primary()
+                                    }
+                                })
                                 .when(self.provider != id, |this| this.ghost())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.provider = id;

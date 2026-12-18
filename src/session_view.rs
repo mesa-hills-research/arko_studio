@@ -16,8 +16,8 @@ use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, ThemeStyled as _,
-    WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
+    ThemeStyled as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     concentric_radius, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -2237,7 +2237,13 @@ impl SessionView {
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.background)
-                        .shadow_sm()
+                        .map(|this| match theme.relief() {
+                            Some(relief) => relief.well(this).when(
+                                find.input.read(cx).focus_handle(cx).is_focused(window),
+                                |this| this.focus_ring_style(window, cx),
+                            ),
+                            None => this.shadow_sm(),
+                        })
                         .child(
                             div().flex_1().min_w_0().child(
                                 Input::new(&find.input).small().appearance(false).prefix(
@@ -3521,6 +3527,7 @@ impl SessionView {
                 let link = |id: SharedString, text: String, spoken: String| {
                     Button::new(id)
                         .ghost()
+                        .shadow_none()
                         .small()
                         .w_full()
                         .justify_start()
@@ -3583,6 +3590,7 @@ impl SessionView {
                             let popover = popover.clone();
                             Button::new(SharedString::from(format!("model-{group_ix}-{ix}")))
                                 .ghost()
+                                .shadow_none()
                                 .small()
                                 .w_full()
                                 .justify_start()
@@ -3656,6 +3664,7 @@ impl SessionView {
                             let (view, popover) = (view.clone(), popover.clone());
                             Button::new(SharedString::from(format!("model-found-{ix}")))
                                 .ghost()
+                                .shadow_none()
                                 .small()
                                 .w_full()
                                 .justify_start()
@@ -3841,6 +3850,9 @@ impl SessionView {
                                 })
                                 .toggled(from.is_some())
                                 .map(|this| match from {
+                                    Some(EffortFrom::Chosen) if theme.relief().is_some() => {
+                                        this.selected(true)
+                                    }
                                     Some(EffortFrom::Chosen) => this.primary(),
                                     Some(EffortFrom::LastUsed) => {
                                         this.outline().tooltip(format!("{effort} - Last used"))
@@ -4623,7 +4635,14 @@ impl SessionView {
             .border_color(theme.input)
             .rounded(theme.radius_lg)
             .bg(theme.background)
-            .shadow_sm()
+            .map(|this| match theme.relief() {
+                Some(relief) => relief
+                    .well(this)
+                    .when(self.composer.read(cx).is_focused(window, cx), |this| {
+                        this.border_color(theme.border).focus_ring_style(window, cx)
+                    }),
+                None => this.shadow_sm(),
+            })
             .child(
                 h_flex()
                     .items_start()

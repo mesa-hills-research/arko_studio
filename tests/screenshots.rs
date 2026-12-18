@@ -3847,6 +3847,11 @@ fn worker_view_narrowest_dark() {
 /// The dialog that asks before an edit in an agent session removes the
 /// messages after the message, over a new window.
 fn edit_dialog_window(mode: ThemeMode) -> Screenshot {
+    let (mut app, window) = edit_dialog(mode, None);
+    app.capture(window).unwrap()
+}
+
+fn edit_dialog(mode: ThemeMode, theme: Option<&str>) -> (ScreenshotApp, gpui_kit::AnyWindowHandle) {
     use arko_studio::editing::{self, Change};
 
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
@@ -3864,10 +3869,102 @@ fn edit_dialog_window(mode: ThemeMode) -> Screenshot {
         })
         .unwrap();
     app.update_window(window, |_, window, cx| {
+        if let Some(name) = theme {
+            arko_studio::appearance::preview(Some(name), cx);
+        }
         editing::confirm(Change::Edit, 3, true, window, cx, |_, _, _| {})
     })
     .unwrap();
-    app.capture(window).unwrap()
+    (app, window)
+}
+
+#[test]
+fn relief_controls() {
+    use gpui_kit::test::TestWindowExt as _;
+    for (mode, name, suffix) in [
+        (ThemeMode::Light, "Relief Light", "light"),
+        (ThemeMode::Dark, "Relief Dark", "dark"),
+    ] {
+        goldens().assert(
+            &format!("relief-window-{suffix}"),
+            &new_window_themed(mode, 900., Some(name)),
+        );
+        let (mut app, window) = edit_dialog(mode, Some(name));
+        goldens().assert(
+            &format!("relief-dialog-{suffix}"),
+            &app.capture(window).unwrap(),
+        );
+        let settings = settings_window_with(
+            FakeBackend::sample("/arko", SystemTime::now()),
+            mode,
+            1300.,
+            INPUT_PAGE,
+            |app, window| {
+                app.update(|cx| arko_studio::appearance::preview(Some(name), cx));
+                app.run_until_parked();
+                app.update_window(window, |_, window, cx| {
+                    window.within("group-0").within("item-0").click("btn", cx);
+                })
+                .unwrap();
+                app.run_until_parked();
+                app.update_window(window, |_, window, cx| {
+                    window.within("popup-menu").hover(1usize, cx);
+                })
+                .unwrap();
+            },
+        );
+        goldens().assert(&format!("relief-input-{suffix}"), &settings);
+        goldens().assert(
+            &format!("relief-models-{suffix}"),
+            &model_popover_themed(mode, None, Some(name)),
+        );
+    }
+}
+
+#[test]
+fn relief_press_changes_the_face_without_moving_the_button() {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent};
+
+    for (mode, name) in [
+        (ThemeMode::Light, "Relief Light"),
+        (ThemeMode::Dark, "Relief Dark"),
+    ] {
+        for id in ["edit-confirm", "edit-branch", "edit-cancel"] {
+            let (mut app, window) = edit_dialog(mode, Some(name));
+            let bounds = app
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let bounds = window.find(id).bounds();
+                    window.hover(id, cx);
+                    assert_eq!(window.find(id).bounds(), bounds);
+                    bounds
+                })
+                .unwrap();
+            let hover = app.capture(window).unwrap().image;
+            app.update_window(window, |_, window, cx| {
+                let down = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: bounds.center(),
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                };
+                window.dispatch_event(down.to_platform_input(), cx);
+                window.render_frame(cx);
+                assert_eq!(window.find(id).bounds(), bounds);
+            })
+            .unwrap();
+            let pressed = app.capture(window).unwrap().image;
+            let strip = |image: &image::RgbaImage| {
+                let x = u32::from(bounds.center().x);
+                (u32::from(bounds.top())..u32::from(bounds.bottom()))
+                    .map(|y| *image.get_pixel(x, y))
+                    .collect::<Vec<_>>()
+            };
+            assert_ne!(strip(&pressed), strip(&hover), "{name} {id}");
+        }
+    }
 }
 
 #[test]
@@ -5461,6 +5558,14 @@ fn model_popover_dark() {
 /// One click switches to the list for new workers. With `pick`, shows the
 /// confirmation dialog for that row.
 fn model_popover_started(mode: ThemeMode, pick: Option<&'static str>) -> Screenshot {
+    model_popover_themed(mode, pick, None)
+}
+
+fn model_popover_themed(
+    mode: ThemeMode,
+    pick: Option<&'static str>,
+    theme: Option<&str>,
+) -> Screenshot {
     use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
     use gpui_kit::test::TestWindowExt as _;
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
@@ -5546,6 +5651,12 @@ fn model_popover_started(mode: ThemeMode, pick: Option<&'static str>) -> Screens
     app.update_window(window, |_, window, cx| window.click("mode-model", cx))
         .unwrap();
     app.run_until_parked();
+    if let Some(name) = theme {
+        app.update(|cx| arko_studio::appearance::preview(Some(name), cx));
+        app.run_until_parked();
+        app.update_window(window, |_, window, cx| window.hover("model-0-1", cx))
+            .unwrap();
+    }
     if let Some(pick) = pick {
         app.update_window(window, |_, window, cx| window.click(pick, cx))
             .unwrap();

@@ -116,7 +116,7 @@ pub(crate) const SEGMENT_INSET: Pixels = px(4.);
 
 /// Styles the outlined track around the segments. It is 32 px tall like
 /// the kit's default segmented tabs.
-pub(crate) fn track_style<E: Styled>(track: E, cx: &App) -> E {
+pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
     let theme = cx.theme();
     // The padding and the 1 px border make up the inset.
     track
@@ -126,12 +126,13 @@ pub(crate) fn track_style<E: Styled>(track: E, cx: &App) -> E {
         .border_1()
         .border_color(track_outline(theme))
         .bg(theme.tokens.tab_bar_segmented)
+        .when_some(theme.relief(), |track, relief| relief.well(track))
 }
 
 /// Fills and outlines a `chosen` segment. A disabled selection keeps the
 /// fill and has a fainter outline. Other segments use muted text that
 /// brightens on hover unless `disabled`.
-pub(crate) fn segment_style<E: Styled + InteractiveElement + FluentBuilder>(
+pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuilder>(
     segment: E,
     chosen: bool,
     disabled: bool,
@@ -161,6 +162,10 @@ pub(crate) fn segment_style<E: Styled + InteractiveElement + FluentBuilder>(
             } else {
                 outline
             })
+        })
+        .when_some(theme.relief().filter(|_| !disabled), |this, relief| {
+            this.when(chosen, |this| relief.raised(this.bg(theme.tokens.button)))
+                .active(|style| relief.pressed(style.bg(theme.tokens.button_active)))
         })
         // Every segment keeps a hover style, an empty one when chosen or
         // disabled, because GPUI keeps an element's hover state current only
