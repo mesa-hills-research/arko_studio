@@ -31,7 +31,7 @@ code-mode = ["arko/code-mode"]
 # Mesa Hills Research publishes its GPUI Kit fork as the `mhr-gpui-kit` crates. GPUI Kit
 # pins and re-exports the matching mhr-gpui release through `gpui_kit::*`, so the app
 # needs no separate GPUI dependency.
-gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.5", features = ["fonts", "tree-sitter-languages", "writing"] }
+gpui-kit = { package = "mhr-gpui-kit", version = "=0.9.0", features = ["fonts", "tree-sitter-languages", "writing"] }
 # Use Arko as a library with its web server but without the terminal crates.
 arko = { package = "arko-tui", version = "=0.27.0", default-features = false, features = ["remote"] }
 anyhow = "1.0"
@@ -66,7 +66,7 @@ uuid = "1"
 
 [dev-dependencies]
 # GPUI's test harness lets tests click and type in real windows with a simulated clock.
-gpui-kit = { package = "mhr-gpui-kit", version = "=0.8.5", features = ["test-support"] }
+gpui-kit = { package = "mhr-gpui-kit", version = "=0.9.0", features = ["test-support"] }
 arko = { package = "arko-tui", version = "=0.27.0", default-features = false, features = ["remote", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 # Send the same framework events through the feed that Arko receives in a session.
