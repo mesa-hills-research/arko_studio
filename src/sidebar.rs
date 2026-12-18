@@ -873,12 +873,21 @@ impl Sidebar {
             .border_1()
             .border_color(theme.transparent)
             .text_sm()
-            .when(is_cursor, |this| this.border_color(theme.ring))
             .when(is_active, |this| {
                 this.font_medium()
                     .bg(theme.tokens.sidebar_accent)
                     .text_color(theme.sidebar_accent_foreground)
+                    .when(theme.is_connected(), |this| {
+                        this.border_r_0().border_color(theme.sidebar_border).when(
+                            theme.sidebar != theme.background,
+                            |this| {
+                                this.bg(theme.tokens.background)
+                                    .text_color(theme.foreground)
+                            },
+                        )
+                    })
             })
+            .when(is_cursor, |this| this.border_color(theme.ring))
             .when(!is_active && renaming.is_none(), |this| {
                 this.hover(|this| {
                     this.bg(theme.sidebar_accent.opacity(0.8))
@@ -1327,6 +1336,18 @@ impl Render for Sidebar {
             .size_full()
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
+            // Paint the pane divider behind the rows so the active row joins the pane.
+            .when(theme.is_connected(), |this| {
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .w_px()
+                        .bg(theme.sidebar_border),
+                )
+            })
             .child(
                 v_flex()
                     .flex_none()

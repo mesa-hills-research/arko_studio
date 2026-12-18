@@ -306,6 +306,11 @@ mod tests {
             ] {
                 assert_eq!(neutral.s, 0.);
             }
+            for link in [theme.link, theme.link_hover, theme.link_active] {
+                assert_eq!(link, theme.foreground);
+            }
+            assert_eq!(theme.switch_thumb, gpui_kit::white());
+            assert!(gpui_kit::component::contrast_ratio(theme.primary, theme.switch_thumb) >= 3.);
             assert_eq!(theme.button_primary_foreground, gpui_kit::white());
             for blue in [
                 theme.button_primary,

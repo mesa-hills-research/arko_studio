@@ -3898,6 +3898,7 @@ fn relief_controls() {
             &format!("{prefix}-dialog-{suffix}"),
             &app.capture(window).unwrap(),
         );
+        let mut join = None;
         let settings = settings_window_with(
             FakeBackend::sample("/arko", SystemTime::now()),
             mode,
@@ -3922,11 +3923,25 @@ fn relief_controls() {
                         let menu = window.find("popup-menu").bounds();
                         assert_eq!(menu.top_right(), trigger.bottom_right());
                         assert!(menu.size.width >= trigger.size.width);
+                        join = Some(trigger);
                     }
                 })
                 .unwrap();
             },
         );
+        if let Some(trigger) = join {
+            let image = &settings.image;
+            let x = u32::from(trigger.center().x);
+            let y = u32::from(trigger.bottom());
+            let fill = image.get_pixel(x, y - 3);
+            for row in y - 2..=y + 2 {
+                assert_eq!(image.get_pixel(x, row), fill, "{name} dropdown join");
+            }
+            let left = u32::from(trigger.left());
+            let outline = image.get_pixel(left, y - 4);
+            assert_ne!(outline, fill);
+            assert_eq!(image.get_pixel(left, y + 4), outline);
+        }
         goldens().assert(&format!("{prefix}-input-{suffix}"), &settings);
         goldens().assert(
             &format!("{prefix}-models-{suffix}"),
@@ -5662,18 +5677,40 @@ fn model_popover_themed(
     app.update_window(window, |_, window, cx| window.click("mode-model", cx))
         .unwrap();
     app.run_until_parked();
+    let mut join = None;
     if let Some(name) = theme {
+        use arko_studio::sidebar::Row;
+        use gpui_kit::component::ActiveTheme as _;
         app.update(|cx| arko_studio::appearance::preview(Some(name), cx));
         app.run_until_parked();
-        app.update_window(window, |_, window, cx| window.hover("model-0-1", cx))
-            .unwrap();
+        app.update_window(window, |_, window, cx| {
+            window.hover("model-0-1", cx);
+            if cx.theme().is_connected() {
+                let ix = workspace.read(cx).sidebar().read(cx).rows().iter()
+                    .position(|row| matches!(row, Row::Session { id, .. } if id.0 == "20261016-091200-a1b2"))
+                    .unwrap();
+                let row = window.find(("row", ix)).bounds();
+                join = Some((window.find("main").bounds().left(), row));
+            }
+        })
+        .unwrap();
     }
     if let Some(pick) = pick {
         app.update_window(window, |_, window, cx| window.click(pick, cx))
             .unwrap();
         app.run_until_parked();
     }
-    app.capture(window).unwrap()
+    let shot = app.capture(window).unwrap();
+    if let Some((edge, row)) = join {
+        let x = u32::from(edge);
+        let y = u32::from(row.center().y);
+        let pane = shot.image.get_pixel(x + 1, y);
+        for column in x - 3..=x {
+            assert_eq!(shot.image.get_pixel(column, y), pane, "sidebar join");
+        }
+        assert_ne!(shot.image.get_pixel(x - 1, u32::from(row.top()) - 2), pane);
+    }
+    shot
 }
 
 #[test]

@@ -1360,6 +1360,7 @@ impl Render for Workspace {
             theme.font_family.clone(),
             theme.sidebar_border,
         );
+        let connected = theme.is_connected();
         let sidebar_docked = self.is_sidebar_docked(cx);
         let panel_docked = self.width.docks_panel() && self.right.is_some();
         // A pane never takes more than its share of a small window.
@@ -1547,8 +1548,7 @@ impl Render for Workspace {
                                 .flex_none()
                                 .h_full()
                                 .w(rems(sidebar_width))
-                                .border_r_1()
-                                .border_color(border)
+                                .when(!connected, |this| this.border_r_1().border_color(border))
                                 .child(pane(&self.sidebar))
                                 .child(resize_handle(Edge::Sidebar, cx)),
                         )
