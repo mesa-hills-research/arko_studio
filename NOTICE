@@ -23,7 +23,8 @@ Color themes (themes/*.json)
   with changed colors
   Copyright 2024 - 2026 Longbridge
   Apache License 2.0, in themes/LICENSE-APACHE
-  All 41 files name the color scheme's author, and 21 link to the source.
+  Each file names the color scheme's author. Some link to the source.
+  Relief uses the macOS Classic palette with neutral selections and gradients.
 
 Icons
   Lucide icons (https://lucide.dev) from GPUI Kit's asset crate, built into

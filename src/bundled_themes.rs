@@ -1,5 +1,4 @@
-//! Studio and the terminal app bundle the same color themes from GPUI
-//! Kit.
+//! Studio's bundled GPUI Kit themes.
 
 /// Bundled theme files indexed by file name.
 pub const BUNDLED: &[(&str, &str)] = &[
@@ -44,6 +43,7 @@ pub const BUNDLED: &[(&str, &str)] = &[
     ("prism.json", include_str!("../themes/prism.json")),
     ("radar.json", include_str!("../themes/radar.json")),
     ("reef.json", include_str!("../themes/reef.json")),
+    ("relief.json", include_str!("../themes/relief.json")),
     ("solarized.json", include_str!("../themes/solarized.json")),
     ("sorbet.json", include_str!("../themes/sorbet.json")),
     ("spaceduck.json", include_str!("../themes/spaceduck.json")),

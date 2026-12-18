@@ -2,7 +2,7 @@
 //! fonts, zoom, and motion. Users can follow the system appearance or
 //! always use light or dark mode. Each mode has its own theme.
 //!
-//! GPUI Kit's theme registry holds the 41 bundled themes and the themes
+//! GPUI Kit's theme registry holds the bundled themes and the themes
 //! in `<arko folder>/themes`. Changes to this folder take effect
 //! immediately. The terminal app reads the same folder. Both apps prefer
 //! a user theme over a bundled theme with the same name.
@@ -279,6 +279,46 @@ mod tests {
         };
         assert_eq!(mode(prefs::DEFAULT_LIGHT_THEME), Some(false));
         assert_eq!(mode(prefs::DEFAULT_DARK_THEME), Some(true));
+    }
+
+    #[test]
+    fn only_relief_raises_buttons_and_reserves_blue_for_primary_actions() {
+        let mut theme = Theme::default();
+        let mut raised = Vec::new();
+        for config in parse_bundled() {
+            theme.apply_config(&Rc::new(config));
+            if theme.relief().is_none() {
+                continue;
+            }
+            raised.push((theme.theme_name().clone(), theme.is_dark()));
+            for neutral in [
+                theme.primary,
+                theme.list_active,
+                theme.list_hover,
+                theme.sidebar_accent,
+                theme.accent,
+                theme.selection,
+                theme.ring,
+            ] {
+                assert_eq!(neutral.s, 0.);
+            }
+            assert_eq!(theme.button_primary_foreground, gpui_kit::white());
+            for blue in [
+                theme.button_primary,
+                theme.button_primary_hover,
+                theme.button_primary_active,
+            ] {
+                assert!(blue.to_rgb().b > blue.to_rgb().r);
+                assert!(
+                    gpui_kit::component::contrast_ratio(blue, theme.button_primary_foreground)
+                        >= 4.5
+                );
+            }
+        }
+        assert_eq!(
+            raised,
+            [("Relief Light".into(), false), ("Relief Dark".into(), true)]
+        );
     }
 
     /// Check that every bundled theme defines `input.border` for text
