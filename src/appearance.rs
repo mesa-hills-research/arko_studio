@@ -283,17 +283,18 @@ mod tests {
 
     #[test]
     fn relief_and_connected_reserve_blue_for_primary_actions() {
+        use gpui_kit::component::ControlStyle;
         let mut theme = Theme::default();
         let mut styles = Vec::new();
         for config in parse_bundled() {
             theme.apply_config(&Rc::new(config));
-            if theme.relief().is_none() {
+            if theme.control_style() == ControlStyle::Standard {
                 continue;
             }
             styles.push((
                 theme.theme_name().clone(),
                 theme.is_dark(),
-                theme.is_connected(),
+                theme.control_style(),
             ));
             for neutral in [
                 theme.primary,
@@ -327,10 +328,10 @@ mod tests {
         assert_eq!(
             styles,
             [
-                ("Connected Light".into(), false, true),
-                ("Connected Dark".into(), true, true),
-                ("Relief Light".into(), false, false),
-                ("Relief Dark".into(), true, false),
+                ("Connected Light".into(), false, ControlStyle::Connected),
+                ("Connected Dark".into(), true, ControlStyle::Connected),
+                ("Relief Light".into(), false, ControlStyle::Relief),
+                ("Relief Dark".into(), true, ControlStyle::Relief),
             ]
         );
     }

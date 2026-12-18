@@ -4,7 +4,8 @@
 //! public.
 
 use gpui_kit::component::{
-    ActiveTheme as _, StyledExt as _, Theme, concentric_radius, contrast_ratio, v_flex,
+    ActiveTheme as _, ControlStyle, StyledExt as _, Theme, concentric_radius, contrast_ratio,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -118,7 +119,7 @@ pub(crate) const SEGMENT_INSET: Pixels = px(4.);
 /// the kit's default segmented tabs.
 pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
     let theme = cx.theme();
-    if theme.is_connected() {
+    if theme.control_style() == ControlStyle::Connected {
         return track.gap(px(1.)).rounded(theme.radius_lg);
     }
     // The padding and the 1 px border make up the inset.
@@ -129,7 +130,7 @@ pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
         .border_1()
         .border_color(track_outline(theme))
         .bg(theme.tokens.tab_bar_segmented)
-        .when_some(theme.relief(), |track, relief| relief.well(track))
+        .when_some(theme.control_depth(), |track, relief| relief.well(track))
 }
 
 /// Fills and outlines a `chosen` segment. A disabled selection keeps the
@@ -167,7 +168,7 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
                 outline
             })
         })
-        .when(theme.is_connected(), |this| {
+        .when(theme.control_style() == ControlStyle::Connected, |this| {
             this.h(px(24.) + SEGMENT_INSET * 2.)
                 .px_4()
                 .rounded_none()
@@ -180,12 +181,16 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
                     theme.tokens.button
                 })
         })
-        .when_some(theme.relief().filter(|_| !disabled), |this, relief| {
-            this.when(chosen && !theme.is_connected(), |this| {
-                relief.raised(this.bg(theme.tokens.button))
-            })
-            .active(|style| relief.pressed(style.bg(theme.tokens.button_active)))
-        })
+        .when_some(
+            theme.control_depth().filter(|_| !disabled),
+            |this, relief| {
+                this.when(
+                    chosen && theme.control_style() != ControlStyle::Connected,
+                    |this| relief.raised(this.bg(theme.tokens.button)),
+                )
+                .active(|style| relief.pressed(style.bg(theme.tokens.button_active)))
+            },
+        )
         // Every segment keeps a hover style, an empty one when chosen or
         // disabled, because GPUI keeps an element's hover state current only
         // while it has one. A segment chosen under the pointer would otherwise
@@ -193,7 +198,7 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
         .hover(move |style| {
             if chosen || disabled {
                 style
-            } else if theme.is_connected() {
+            } else if theme.control_style() == ControlStyle::Connected {
                 style.bg(theme.tokens.button_hover).text_color(foreground)
             } else {
                 style.text_color(foreground)

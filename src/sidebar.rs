@@ -12,7 +12,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _,
+    ActiveTheme as _, ControlStyle, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -867,7 +867,7 @@ impl Sidebar {
             .px_2()
             .gap_1p5()
             .rounded(theme.radius)
-            .when(theme.is_connected(), |this| {
+            .when(theme.control_style() == ControlStyle::Connected, |this| {
                 this.pr_4().when(is_active, |this| this.rounded_r_none())
             })
             .border_1()
@@ -877,7 +877,7 @@ impl Sidebar {
                 this.font_medium()
                     .bg(theme.tokens.sidebar_accent)
                     .text_color(theme.sidebar_accent_foreground)
-                    .when(theme.is_connected(), |this| {
+                    .when(theme.control_style() == ControlStyle::Connected, |this| {
                         this.border_r_0().border_color(theme.sidebar_border).when(
                             theme.sidebar != theme.background,
                             |this| {
@@ -1337,7 +1337,7 @@ impl Render for Sidebar {
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
             // Paint the pane divider behind the rows so the active row joins the pane.
-            .when(theme.is_connected(), |this| {
+            .when(theme.control_style() == ControlStyle::Connected, |this| {
                 this.relative().child(
                     div()
                         .absolute()
@@ -1414,7 +1414,10 @@ impl Render for Sidebar {
                     .flex_1()
                     .min_h_0()
                     .px_2()
-                    .when(cx.theme().is_connected(), |this| this.pr_0())
+                    .when(
+                        cx.theme().control_style() == ControlStyle::Connected,
+                        |this| this.pr_0(),
+                    )
                     .pb_2()
                     .map(|this| {
                         if rows == 0 {

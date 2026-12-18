@@ -8,7 +8,8 @@
       "name": "Connected Light",
       "mode": "light",
       "colors": {
-        "connected.shadow": "#000000",
+        "control.style": "connected",
+        "control.shadow": "#000000",
         "accent.background": "#E0E0E0",
         "accent.foreground": "#000000",
         "background": "#F9F9F9",
@@ -166,7 +167,8 @@
       "name": "Connected Dark",
       "mode": "dark",
       "colors": {
-        "connected.shadow": "#000000",
+        "control.style": "connected",
+        "control.shadow": "#000000",
         "accent.background": "#303030",
         "accent.foreground": "#CACCCA",
         "background": "#131313",

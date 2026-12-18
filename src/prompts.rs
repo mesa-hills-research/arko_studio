@@ -13,7 +13,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _,
+    ActiveTheme as _, ControlStyle, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -332,7 +332,7 @@ impl Render for CredentialsForm {
                                 .xsmall()
                                 .label(*name)
                                 .when(self.provider == id, |this| {
-                                    if theme.relief().is_some() {
+                                    if theme.control_style() != ControlStyle::Standard {
                                         this.selected(true)
                                     } else {
                                         this.primary()

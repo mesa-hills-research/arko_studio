@@ -5680,12 +5680,12 @@ fn model_popover_themed(
     let mut join = None;
     if let Some(name) = theme {
         use arko_studio::sidebar::Row;
-        use gpui_kit::component::ActiveTheme as _;
+        use gpui_kit::component::{ActiveTheme as _, ControlStyle};
         app.update(|cx| arko_studio::appearance::preview(Some(name), cx));
         app.run_until_parked();
         app.update_window(window, |_, window, cx| {
             window.hover("model-0-1", cx);
-            if cx.theme().is_connected() {
+            if cx.theme().control_style() == ControlStyle::Connected {
                 let ix = workspace.read(cx).sidebar().read(cx).rows().iter()
                     .position(|row| matches!(row, Row::Session { id, .. } if id.0 == "20261016-091200-a1b2"))
                     .unwrap();

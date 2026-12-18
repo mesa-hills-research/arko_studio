@@ -3,7 +3,8 @@
 //! a session or Settings.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Placement, WindowExt as _, h_flex, notification::Notification, v_flex,
+    ActiveTheme as _, ControlStyle, Placement, WindowExt as _, h_flex, notification::Notification,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1360,7 +1361,7 @@ impl Render for Workspace {
             theme.font_family.clone(),
             theme.sidebar_border,
         );
-        let connected = theme.is_connected();
+        let connected = theme.control_style() == ControlStyle::Connected;
         let sidebar_docked = self.is_sidebar_docked(cx);
         let panel_docked = self.width.docks_panel() && self.right.is_some();
         // A pane never takes more than its share of a small window.

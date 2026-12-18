@@ -16,8 +16,8 @@ use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    ThemeStyled as _, WindowExt as _,
+    ActiveTheme as _, ControlStyle, Disableable as _, Icon, IconName, Selectable as _,
+    Sizable as _, ThemeStyled as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     concentric_radius, h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -2237,7 +2237,7 @@ impl SessionView {
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.background)
-                        .map(|this| match theme.relief() {
+                        .map(|this| match theme.control_depth() {
                             Some(relief) => relief.field(this, theme).when(
                                 find.input.read(cx).focus_handle(cx).is_focused(window),
                                 |this| this.focus_ring_style(window, cx),
@@ -3850,7 +3850,9 @@ impl SessionView {
                                 })
                                 .toggled(from.is_some())
                                 .map(|this| match from {
-                                    Some(EffortFrom::Chosen) if theme.relief().is_some() => {
+                                    Some(EffortFrom::Chosen)
+                                        if theme.control_style() != ControlStyle::Standard =>
+                                    {
                                         this.selected(true)
                                     }
                                     Some(EffortFrom::Chosen) => this.primary(),
@@ -4637,11 +4639,11 @@ impl SessionView {
             .border_color(theme.input)
             .rounded(theme.radius_lg)
             .bg(theme.background)
-            .map(|this| match theme.relief() {
+            .map(|this| match theme.control_depth() {
                 Some(relief) => relief.field(this, theme).when(
                     self.composer.read(cx).is_focused(window, cx),
                     |this| {
-                        this.when(!theme.is_connected(), |this| {
+                        this.when(theme.control_style() != ControlStyle::Connected, |this| {
                             this.border_color(theme.border)
                         })
                         .focus_ring_style(window, cx)
