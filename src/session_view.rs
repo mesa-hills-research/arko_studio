@@ -2238,7 +2238,7 @@ impl SessionView {
                         .border_color(theme.border)
                         .bg(theme.background)
                         .map(|this| match theme.control_depth() {
-                            Some(relief) => relief.field(this, theme).when(
+                            Some(depth) => depth.field(this, theme).when(
                                 find.input.read(cx).focus_handle(cx).is_focused(window),
                                 |this| this.focus_ring_style(window, cx),
                             ),
@@ -4640,7 +4640,7 @@ impl SessionView {
             .rounded(theme.radius_lg)
             .bg(theme.background)
             .map(|this| match theme.control_depth() {
-                Some(relief) => relief.field(this, theme).when(
+                Some(depth) => depth.field(this, theme).when(
                     self.composer.read(cx).is_focused(window, cx),
                     |this| {
                         this.when(theme.control_style() != ControlStyle::Connected, |this| {

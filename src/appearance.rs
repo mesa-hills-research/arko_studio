@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn relief_and_connected_reserve_blue_for_primary_actions() {
+    fn relief_and_connected_use_blue_for_primary_actions_and_switches() {
         use gpui_kit::component::ControlStyle;
         let mut theme = Theme::default();
         let mut styles = Vec::new();
@@ -298,6 +298,7 @@ mod tests {
             ));
             for neutral in [
                 theme.primary,
+                theme.switch,
                 theme.list_active,
                 theme.list_hover,
                 theme.sidebar_accent,
@@ -311,7 +312,24 @@ mod tests {
                 assert_eq!(link, theme.foreground);
             }
             assert_eq!(theme.switch_thumb, gpui_kit::white());
-            assert!(gpui_kit::component::contrast_ratio(theme.primary, theme.switch_thumb) >= 3.);
+            assert!(
+                gpui_kit::component::contrast_ratio(theme.button_primary, theme.switch_thumb) >= 3.
+            );
+            if theme.control_style() == ControlStyle::Connected {
+                for surface in [
+                    theme.background,
+                    theme.popover,
+                    theme.sidebar,
+                    theme.button,
+                    theme.muted,
+                ] {
+                    assert!(
+                        gpui_kit::component::contrast_ratio(theme.input, surface) >= 3.,
+                        "{} edge on {surface:?}",
+                        theme.theme_name()
+                    );
+                }
+            }
             assert_eq!(theme.button_primary_foreground, gpui_kit::white());
             for blue in [
                 theme.button_primary,

@@ -120,7 +120,7 @@ pub(crate) const SEGMENT_INSET: Pixels = px(4.);
 pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
     let theme = cx.theme();
     if theme.control_style() == ControlStyle::Connected {
-        return track.gap(px(1.)).rounded(theme.radius_lg);
+        return track.gap_0().rounded(theme.radius_lg);
     }
     // The padding and the 1 px border make up the inset.
     track
@@ -130,7 +130,7 @@ pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
         .border_1()
         .border_color(track_outline(theme))
         .bg(theme.tokens.tab_bar_segmented)
-        .when_some(theme.control_depth(), |track, relief| relief.well(track))
+        .when_some(theme.control_depth(), |track, depth| depth.well(track))
 }
 
 /// Fills and outlines a `chosen` segment. A disabled selection keeps the
@@ -172,9 +172,9 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
             this.h(px(24.) + SEGMENT_INSET * 2.)
                 .px_4()
                 .rounded_none()
-                .when(end, |this| this.rounded_r(theme.radius_lg))
+                .when(end, |this| this.rounded_r(theme.radius_lg).border_l(px(0.)))
                 .when(!end, |this| this.rounded_l(theme.radius_lg))
-                .border_color(theme.transparent)
+                .border_color(theme.input)
                 .bg(if chosen {
                     theme.tokens.button_active
                 } else {
@@ -183,12 +183,12 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
         })
         .when_some(
             theme.control_depth().filter(|_| !disabled),
-            |this, relief| {
+            |this, depth| {
                 this.when(
                     chosen && theme.control_style() != ControlStyle::Connected,
-                    |this| relief.raised(this.bg(theme.tokens.button)),
+                    |this| depth.raised(this.bg(theme.tokens.button)),
                 )
-                .active(|style| relief.pressed(style.bg(theme.tokens.button_active)))
+                .active(|style| depth.pressed(style.bg(theme.tokens.button_active)))
             },
         )
         // Every segment keeps a hover style, an empty one when chosen or

@@ -3885,6 +3885,14 @@ const DEPTH_THEMES: [(ThemeMode, &str, &str, &str); 4] = [
     (ThemeMode::Dark, "Connected Dark", "connected", "dark"),
 ];
 
+fn assert_connected_edge(image: &image::RgbaImage, left: u32, y: u32, name: &str) {
+    let pixel = |x| gpui_kit::rgba(u32::from_be_bytes(image.get_pixel(x, y).0)).into();
+    let edge = pixel(left);
+    let contrast = gpui_kit::component::contrast_ratio(edge, pixel(left - 1));
+    assert!(contrast >= 3., "{name} edge contrast {contrast}");
+    assert_ne!(edge, pixel(left + 1), "{name} edge wider than one pixel");
+}
+
 #[test]
 fn relief_controls() {
     use gpui_kit::test::TestWindowExt as _;
@@ -3939,6 +3947,7 @@ fn relief_controls() {
             }
             let left = u32::from(trigger.left());
             let outline = image.get_pixel(left, y - 4);
+            assert_connected_edge(image, left, y - 4, name);
             assert_ne!(outline, fill);
             assert_eq!(image.get_pixel(left, y + 4), outline);
         }
@@ -3955,7 +3964,7 @@ fn relief_press_changes_the_face_without_moving_the_button() {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent};
 
-    for (mode, name, _, _) in DEPTH_THEMES {
+    for (mode, name, prefix, _) in DEPTH_THEMES {
         for id in ["edit-confirm", "edit-branch", "edit-cancel"] {
             let (mut app, window) = edit_dialog(mode, Some(name));
             let bounds = app
@@ -3982,6 +3991,16 @@ fn relief_press_changes_the_face_without_moving_the_button() {
             })
             .unwrap();
             let pressed = app.capture(window).unwrap().image;
+            if prefix == "connected" && id == "edit-branch" {
+                for image in [&hover, &pressed] {
+                    assert_connected_edge(
+                        image,
+                        bounds.left().into(),
+                        bounds.center().y.into(),
+                        name,
+                    );
+                }
+            }
             let strip = |image: &image::RgbaImage| {
                 let x = u32::from(bounds.center().x);
                 (u32::from(bounds.top())..u32::from(bounds.bottom()))
