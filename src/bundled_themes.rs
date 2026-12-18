@@ -10,6 +10,7 @@ pub const BUNDLED: &[(&str, &str)] = &[
     ("ayu.json", include_str!("../themes/ayu.json")),
     ("beacon.json", include_str!("../themes/beacon.json")),
     ("catppuccin.json", include_str!("../themes/catppuccin.json")),
+    ("connected.json", include_str!("../themes/connected.json")),
     ("ember.json", include_str!("../themes/ember.json")),
     ("everforest.json", include_str!("../themes/everforest.json")),
     ("fahrenheit.json", include_str!("../themes/fahrenheit.json")),

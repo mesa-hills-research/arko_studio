@@ -282,15 +282,19 @@ mod tests {
     }
 
     #[test]
-    fn only_relief_raises_buttons_and_reserves_blue_for_primary_actions() {
+    fn relief_and_connected_reserve_blue_for_primary_actions() {
         let mut theme = Theme::default();
-        let mut raised = Vec::new();
+        let mut styles = Vec::new();
         for config in parse_bundled() {
             theme.apply_config(&Rc::new(config));
             if theme.relief().is_none() {
                 continue;
             }
-            raised.push((theme.theme_name().clone(), theme.is_dark()));
+            styles.push((
+                theme.theme_name().clone(),
+                theme.is_dark(),
+                theme.is_connected(),
+            ));
             for neutral in [
                 theme.primary,
                 theme.list_active,
@@ -316,8 +320,13 @@ mod tests {
             }
         }
         assert_eq!(
-            raised,
-            [("Relief Light".into(), false), ("Relief Dark".into(), true)]
+            styles,
+            [
+                ("Connected Light".into(), false, true),
+                ("Connected Dark".into(), true, true),
+                ("Relief Light".into(), false, false),
+                ("Relief Dark".into(), true, false),
+            ]
         );
     }
 
