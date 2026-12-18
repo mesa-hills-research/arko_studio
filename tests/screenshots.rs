@@ -3878,20 +3878,24 @@ fn edit_dialog(mode: ThemeMode, theme: Option<&str>) -> (ScreenshotApp, gpui_kit
     (app, window)
 }
 
+const DEPTH_THEMES: [(ThemeMode, &str, &str, &str); 4] = [
+    (ThemeMode::Light, "Relief Light", "relief", "light"),
+    (ThemeMode::Dark, "Relief Dark", "relief", "dark"),
+    (ThemeMode::Light, "Connected Light", "connected", "light"),
+    (ThemeMode::Dark, "Connected Dark", "connected", "dark"),
+];
+
 #[test]
 fn relief_controls() {
     use gpui_kit::test::TestWindowExt as _;
-    for (mode, name, suffix) in [
-        (ThemeMode::Light, "Relief Light", "light"),
-        (ThemeMode::Dark, "Relief Dark", "dark"),
-    ] {
+    for (mode, name, prefix, suffix) in DEPTH_THEMES {
         goldens().assert(
-            &format!("relief-window-{suffix}"),
+            &format!("{prefix}-window-{suffix}"),
             &new_window_themed(mode, 900., Some(name)),
         );
         let (mut app, window) = edit_dialog(mode, Some(name));
         goldens().assert(
-            &format!("relief-dialog-{suffix}"),
+            &format!("{prefix}-dialog-{suffix}"),
             &app.capture(window).unwrap(),
         );
         let settings = settings_window_with(
@@ -3909,13 +3913,23 @@ fn relief_controls() {
                 app.run_until_parked();
                 app.update_window(window, |_, window, cx| {
                     window.within("popup-menu").hover(1usize, cx);
+                    if prefix == "connected" {
+                        let trigger = window
+                            .within("group-0")
+                            .within("item-0")
+                            .find("btn")
+                            .bounds();
+                        let menu = window.find("popup-menu").bounds();
+                        assert_eq!(menu.top_right(), trigger.bottom_right());
+                        assert!(menu.size.width >= trigger.size.width);
+                    }
                 })
                 .unwrap();
             },
         );
-        goldens().assert(&format!("relief-input-{suffix}"), &settings);
+        goldens().assert(&format!("{prefix}-input-{suffix}"), &settings);
         goldens().assert(
-            &format!("relief-models-{suffix}"),
+            &format!("{prefix}-models-{suffix}"),
             &model_popover_themed(mode, None, Some(name)),
         );
     }
@@ -3926,10 +3940,7 @@ fn relief_press_changes_the_face_without_moving_the_button() {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent};
 
-    for (mode, name) in [
-        (ThemeMode::Light, "Relief Light"),
-        (ThemeMode::Dark, "Relief Dark"),
-    ] {
+    for (mode, name, _, _) in DEPTH_THEMES {
         for id in ["edit-confirm", "edit-branch", "edit-cancel"] {
             let (mut app, window) = edit_dialog(mode, Some(name));
             let bounds = app

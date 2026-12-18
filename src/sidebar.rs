@@ -867,6 +867,9 @@ impl Sidebar {
             .px_2()
             .gap_1p5()
             .rounded(theme.radius)
+            .when(theme.is_connected(), |this| {
+                this.pr_4().when(is_active, |this| this.rounded_r_none())
+            })
             .border_1()
             .border_color(theme.transparent)
             .text_sm()
@@ -1390,6 +1393,7 @@ impl Render for Sidebar {
                     .flex_1()
                     .min_h_0()
                     .px_2()
+                    .when(cx.theme().is_connected(), |this| this.pr_0())
                     .pb_2()
                     .map(|this| {
                         if rows == 0 {

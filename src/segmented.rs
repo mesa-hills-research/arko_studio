@@ -118,6 +118,9 @@ pub(crate) const SEGMENT_INSET: Pixels = px(4.);
 /// the kit's default segmented tabs.
 pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
     let theme = cx.theme();
+    if theme.is_connected() {
+        return track.gap(px(1.)).rounded(theme.radius_lg);
+    }
     // The padding and the 1 px border make up the inset.
     track
         .p(SEGMENT_INSET - px(1.))
@@ -134,6 +137,7 @@ pub(crate) fn track_style<E: Styled + FluentBuilder>(track: E, cx: &App) -> E {
 /// brightens on hover unless `disabled`.
 pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuilder>(
     segment: E,
+    end: bool,
     chosen: bool,
     disabled: bool,
     cx: &App,
@@ -163,9 +167,24 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
                 outline
             })
         })
+        .when(theme.is_connected(), |this| {
+            this.h(px(24.) + SEGMENT_INSET * 2.)
+                .px_4()
+                .rounded_none()
+                .when(end, |this| this.rounded_r(theme.radius_lg))
+                .when(!end, |this| this.rounded_l(theme.radius_lg))
+                .border_color(theme.transparent)
+                .bg(if chosen {
+                    theme.tokens.button_active
+                } else {
+                    theme.tokens.button
+                })
+        })
         .when_some(theme.relief().filter(|_| !disabled), |this, relief| {
-            this.when(chosen, |this| relief.raised(this.bg(theme.tokens.button)))
-                .active(|style| relief.pressed(style.bg(theme.tokens.button_active)))
+            this.when(chosen && !theme.is_connected(), |this| {
+                relief.raised(this.bg(theme.tokens.button))
+            })
+            .active(|style| relief.pressed(style.bg(theme.tokens.button_active)))
         })
         // Every segment keeps a hover style, an empty one when chosen or
         // disabled, because GPUI keeps an element's hover state current only
@@ -174,6 +193,8 @@ pub(crate) fn segment_style<E: Styled + StatefulInteractiveElement + FluentBuild
         .hover(move |style| {
             if chosen || disabled {
                 style
+            } else if theme.is_connected() {
+                style.bg(theme.tokens.button_hover).text_color(foreground)
             } else {
                 style.text_color(foreground)
             }

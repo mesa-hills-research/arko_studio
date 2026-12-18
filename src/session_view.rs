@@ -2238,7 +2238,7 @@ impl SessionView {
                         .border_color(theme.border)
                         .bg(theme.background)
                         .map(|this| match theme.relief() {
-                            Some(relief) => relief.well(this).when(
+                            Some(relief) => relief.field(this, theme).when(
                                 find.input.read(cx).focus_handle(cx).is_focused(window),
                                 |this| this.focus_ring_style(window, cx),
                             ),
@@ -3909,7 +3909,7 @@ impl SessionView {
                 .when(checked, |this| this.aria_active_descendant())
                 .items_center()
                 .justify_center()
-                .map(|this| segmented::segment_style(this, checked, false, cx))
+                .map(|this| segmented::segment_style(this, value, checked, false, cx))
                 .child(segmented::segment_label(label))
                 .when(!checked, |this| {
                     this.cursor_pointer()
@@ -4196,7 +4196,9 @@ impl SessionView {
                 .gap_1p5()
                 .items_center()
                 .justify_center()
-                .map(|this| segmented::segment_style(this, checked, !can_switch, cx))
+                .map(|this| {
+                    segmented::segment_style(this, value == Mode::Agent, checked, !can_switch, cx)
+                })
                 .child(Icon::new(icon).small())
                 .child(segmented::segment_label(label))
                 .when(can_switch && !checked, |this| {
@@ -4636,11 +4638,15 @@ impl SessionView {
             .rounded(theme.radius_lg)
             .bg(theme.background)
             .map(|this| match theme.relief() {
-                Some(relief) => relief
-                    .well(this)
-                    .when(self.composer.read(cx).is_focused(window, cx), |this| {
-                        this.border_color(theme.border).focus_ring_style(window, cx)
-                    }),
+                Some(relief) => relief.field(this, theme).when(
+                    self.composer.read(cx).is_focused(window, cx),
+                    |this| {
+                        this.when(!theme.is_connected(), |this| {
+                            this.border_color(theme.border)
+                        })
+                        .focus_ring_style(window, cx)
+                    },
+                ),
                 None => this.shadow_sm(),
             })
             .child(
