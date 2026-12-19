@@ -598,8 +598,7 @@ impl SettingsPage {
                             },
                         )
                         .default_value("system"),
-                    )
-                    .description("System follows the light or dark appearance of your computer."),
+                    ),
                     SettingItem::new(
                         "Light theme",
                         SettingField::render(move |_, _, _| light.clone()).on_reset(
@@ -637,7 +636,7 @@ impl SettingsPage {
                         )
                         .default_value(defaults.theme_previews),
                     )
-                    .description("Resting on a theme in a theme list shows it. Moving between light and dark themes makes the window flash."),
+                    .description("Resting on a theme in a list previews it. Switching between light and dark flashes the window."),
                 ]),
                 SettingGroup::new()
                     .key(keys[1])
@@ -650,7 +649,7 @@ impl SettingsPage {
                     .item(
                         switch(
                             "Code ligatures",
-                            "Draws pairs such as -> and != as one symbol in code.",
+                            "Draws -> and != as one symbol.",
                             |prefs| prefs.appearance.code_ligatures,
                             |prefs, on| prefs.appearance.code_ligatures = on,
                             defaults.code_ligatures,
@@ -659,7 +658,7 @@ impl SettingsPage {
                     ),
                 SettingGroup::new().key(group_key("Font files", &())).title("Font files").item(
                     SettingItem::new(
-                        "Add font file…",
+                        "Add font",
                         SettingField::render(move |_, _, _| {
                             let view = view.clone();
                             Button::new("add-font")
@@ -671,7 +670,7 @@ impl SettingsPage {
                                 })
                         }),
                     )
-                    .description("Copies a .ttf or .otf file into Arko’s folder and lists it under both fonts."),
+                    .description("Copies a .ttf or .otf file into Arko’s folder."),
                 ),
                 SettingGroup::new().key(keys[3]).item(
                     SettingItem::new(
@@ -686,13 +685,12 @@ impl SettingsPage {
                             },
                         )
                         .default_value(zoom_label(1.0)),
-                    )
-                    .description("Scales the whole window, as View › Zoom in and Zoom out do."),
+                    ),
                 ),
                 SettingGroup::new().key(keys[4]).title("Transcript").items([
                     switch(
                         "Render Markdown",
-                        "Show replies formatted. View › Show Markdown source, or a reply’s menu, shows the source instead.",
+                        "View › Show Markdown source, or a reply’s menu, shows the source.",
                         |prefs| prefs.appearance.render_markdown,
                         |prefs, on| prefs.appearance.render_markdown = on,
                         defaults.render_markdown,
@@ -706,7 +704,7 @@ impl SettingsPage {
                     ),
                     switch(
                         "Expand thinking",
-                        "Show the model’s reasoning open instead of folded.",
+                        "",
                         |prefs| prefs.appearance.expand_thinking,
                         |prefs, on| prefs.appearance.expand_thinking = on,
                         defaults.expand_thinking,
@@ -737,12 +735,12 @@ impl SettingsPage {
                         )
                         .default_value("system"),
                     )
-                    .description("System follows your computer’s reduce-motion setting. Off stops animations, smooth typing included."),
+                    .description("System follows your computer’s reduce-motion setting."),
                 ),
                 SettingGroup::new().key(keys[6]).item(
                     switch(
                         "24-hour clock",
-                        "Shows times as 20:00 instead of 8:00PM.",
+                        "",
                         |prefs| prefs.appearance.hour_cycle == HourCycle::TwentyFour,
                         |prefs, on| {
                             prefs.appearance.hour_cycle =
@@ -905,33 +903,40 @@ fn send_key_options() -> &'static [(SendKey, &'static str)] {
     }
 }
 
-fn input_page(cx: &App) -> SettingPage {
-    let defaults = prefs::Input::default();
-    let shown = &prefs::get(cx).input;
+/// Says that Ctrl+Enter (⌘Enter on macOS) also sends, unless it's the
+/// send key `key` and its option says so.
+fn send_key_about(key: SendKey) -> Option<String> {
     let modifier = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl+"
     };
+    (key != SendKey::ModEnter).then(|| format!("{modifier}Enter always sends too."))
+}
+
+fn input_page(cx: &App) -> SettingPage {
+    let defaults = prefs::Input::default();
+    let shown = &prefs::get(cx).input;
     SettingPage::new(PAGES[INPUT_PAGE])
         .icon(IconName::ALargeSmall)
         .groups([
             SettingGroup::new()
                 .key(group_key("Sending", &shown.send_key))
                 .title("Sending")
-                .item(
-                choice(
-                    "Send key",
-                    send_key_options(),
-                    |prefs| prefs.input.send_key,
-                    |prefs, key| prefs.input.send_key = key,
-                    defaults.send_key,
-                )
-                .description(format!(
-                    "The key that sends a message, while the other one adds a line. {modifier}Enter always sends too."
-                ))
-                .keywords(["enter", "shift", "newline", "submit"]),
-            ),
+                .item({
+                    let send_key = choice(
+                        "Send key",
+                        send_key_options(),
+                        |prefs| prefs.input.send_key,
+                        |prefs, key| prefs.input.send_key = key,
+                        defaults.send_key,
+                    )
+                    .keywords(["enter", "shift", "newline", "submit"]);
+                    match send_key_about(shown.send_key) {
+                        Some(about) => send_key.description(about),
+                        None => send_key,
+                    }
+                }),
             SettingGroup::new()
                 .key(group_key(
                     "Typing",
@@ -944,80 +949,76 @@ fn input_page(cx: &App) -> SettingPage {
                 ))
                 .title("Typing")
                 .items([
-                switch(
-                    "Smooth typing",
-                    "The caret glides to each new letter. Follows Motion.",
-                    |prefs| prefs.input.smooth_typing,
-                    |prefs, on| prefs.input.smooth_typing = on,
-                    defaults.smooth_typing,
-                )
-                .keywords(["caret", "cursor", "animation"]),
-                switch(
-                    "Spell check",
-                    "Underlines misspelled words (English).",
-                    |prefs| prefs.input.spell_check,
-                    |prefs, on| prefs.input.spell_check = on,
-                    defaults.spell_check,
-                )
-                .keywords(["spelling", "dictionary", "typos"]),
-                choice(
-                    "Word suggestions",
-                    &[
-                        (Suggestions::Off, "Off"),
-                        (Suggestions::Quiet, "Quiet"),
-                        (Suggestions::Eager, "Eager"),
-                    ],
-                    |prefs| prefs.input.suggestions,
-                    |prefs, value| prefs.input.suggestions = value,
-                    defaults.suggestions,
-                )
-                .description(
-                    "Completes words from what you’ve typed in Arko Studio. Excludes pasted text and replies. Tab accepts.",
-                )
-                .keywords(["autocomplete", "completion", "predictions"]),
-                choice(
-                    "Keybindings",
-                    &[
-                        (Keymap::Standard, "Standard"),
-                        (Keymap::Emacs, "Emacs"),
-                        (Keymap::Vim, "Vim"),
-                    ],
-                    |prefs| prefs.input.keymap,
-                    |prefs, value| prefs.input.keymap = value,
-                    defaults.keymap,
-                )
-                .description(
-                    "Move and edit in the message box with your platform’s keys, Emacs’s or Vim’s.",
-                )
-                .keywords(["keymap", "vim", "emacs", "shortcuts"]),
-            ]),
+                    switch(
+                        "Smooth typing",
+                        "The caret glides to each new letter. Follows Motion.",
+                        |prefs| prefs.input.smooth_typing,
+                        |prefs, on| prefs.input.smooth_typing = on,
+                        defaults.smooth_typing,
+                    )
+                    .keywords(["caret", "cursor", "animation"]),
+                    switch(
+                        "Spell check",
+                        "English only.",
+                        |prefs| prefs.input.spell_check,
+                        |prefs, on| prefs.input.spell_check = on,
+                        defaults.spell_check,
+                    )
+                    .keywords(["spelling", "dictionary", "typos"]),
+                    choice(
+                        "Word suggestions",
+                        &[
+                            (Suggestions::Off, "Off"),
+                            (Suggestions::Quiet, "Quiet"),
+                            (Suggestions::Eager, "Eager"),
+                        ],
+                        |prefs| prefs.input.suggestions,
+                        |prefs, value| prefs.input.suggestions = value,
+                        defaults.suggestions,
+                    )
+                    .description("From your own typing, not pasted text or replies. Tab accepts.")
+                    .keywords(["autocomplete", "completion", "predictions"]),
+                    choice(
+                        "Keybindings",
+                        &[
+                            (Keymap::Standard, "Standard"),
+                            (Keymap::Emacs, "Emacs"),
+                            (Keymap::Vim, "Vim"),
+                        ],
+                        |prefs| prefs.input.keymap,
+                        |prefs, value| prefs.input.keymap = value,
+                        defaults.keymap,
+                    )
+                    .description("For the message box.")
+                    .keywords(["keymap", "vim", "emacs", "shortcuts"]),
+                ]),
             SettingGroup::new()
                 .key(group_key("Pasting", &shown.paste_token_lines))
                 .title("Pasting")
                 .item(
-                SettingItem::new(
-                    "Paste as a token",
-                    SettingField::number_input(
-                        NumberFieldOptions {
-                            min: 2.0,
-                            max: 1000.0,
-                            step: 1.0,
-                        },
-                        |cx: &App| prefs::get(cx).input.paste_token_lines as f64,
-                        |lines: f64, cx: &mut App| {
-                            prefs::update(cx, |prefs| {
-                                prefs.input.paste_token_lines =
-                                    lines.round().clamp(2., 1000.) as u32
-                            })
-                        },
+                    SettingItem::new(
+                        "Paste as a token",
+                        SettingField::number_input(
+                            NumberFieldOptions {
+                                min: 2.0,
+                                max: 1000.0,
+                                step: 1.0,
+                            },
+                            |cx: &App| prefs::get(cx).input.paste_token_lines as f64,
+                            |lines: f64, cx: &mut App| {
+                                prefs::update(cx, |prefs| {
+                                    prefs.input.paste_token_lines =
+                                        lines.round().clamp(2., 1000.) as u32
+                                })
+                            },
+                        )
+                        .default_value(defaults.paste_token_lines as f64),
                     )
-                    .default_value(defaults.paste_token_lines as f64),
-                )
-                .description(
-                    "Pastes longer than this many lines (or 2 KB) become one token. Click it to open it into the text.",
-                )
-                .keywords(["paste", "clipboard", "long text"]),
-            ),
+                    .description(
+                        "Pastes over this many lines or 2 KB become a token. Click it to expand.",
+                    )
+                    .keywords(["paste", "clipboard", "long text"]),
+                ),
         ])
 }
 
@@ -1026,10 +1027,11 @@ fn notifications_page(cx: &App) -> SettingPage {
     let shown = &prefs::get(cx).notifications;
     SettingPage::new(PAGES[NOTIFICATIONS_PAGE])
         .icon(IconName::Bell)
+        .description("System notifications while Arko Studio is in the background.")
         .group(SettingGroup::new().key(group_key("", shown)).items([
             switch(
                 "When a turn ends",
-                "A notification from your system while Arko Studio is in the background.",
+                "",
                 |prefs| prefs.notifications.turn_ended,
                 |prefs, on| prefs.notifications.turn_ended = on,
                 defaults.turn_ended,
@@ -1037,7 +1039,7 @@ fn notifications_page(cx: &App) -> SettingPage {
             .keywords(["finished", "done", "notify", "unfocused"]),
             switch(
                 "When a question arrives",
-                "A notification from your system while Arko Studio is in the background, or in the app while it shows another session.",
+                "Also in the app while it shows another session.",
                 |prefs| prefs.notifications.question,
                 |prefs, on| prefs.notifications.question = on,
                 defaults.question,
@@ -1045,7 +1047,7 @@ fn notifications_page(cx: &App) -> SettingPage {
             .keywords(["ask_user", "answer", "notify", "unfocused"]),
             switch(
                 "When a worker reports, fails or stops",
-                "A notification from your system while Arko Studio is in the background. A worker that another worker started notifies only when it fails or stops.",
+                "A worker started by another worker notifies only when it fails or stops.",
                 |prefs| prefs.notifications.workers,
                 |prefs, on| prefs.notifications.workers = on,
                 defaults.workers,
@@ -1055,7 +1057,7 @@ fn notifications_page(cx: &App) -> SettingPage {
             ]),
             switch(
                 "Cache reminders",
-                "5 minutes before a session’s prompt cache expires (for a cache of 15 minutes or more), and at 1 minute with a countdown and Refresh.",
+                "At 5 minutes and 1 minute before a prompt cache of 15 minutes or more expires.",
                 |prefs| prefs.notifications.cache_reminders,
                 |prefs, on| prefs.notifications.cache_reminders = on,
                 defaults.cache_reminders,
@@ -1111,7 +1113,7 @@ fn advanced_page(
                     None,
                 )
                 .description(
-                    "What new sessions run commands in. PowerShell is PowerShell 7 where it’s installed, else Windows PowerShell. Without ARKO_SHELL, PowerShell.",
+                    "PowerShell is PowerShell 7 where installed, else Windows PowerShell. Without ARKO_SHELL, PowerShell.",
                 )
                 .keywords(["cmd", "powershell", "pwsh", "ARKO_SHELL"]),
             ),
@@ -1131,16 +1133,14 @@ fn advanced_page(
                         .find(|read| !read.arko && read.path == *file)
                 })
                 .map(|read| &read.servers);
+            // Only a file sessions skip says so.
             let description = match state {
-                Some(None) => "It isn’t there, so sessions leave it out.".to_string(),
-                Some(Some(Err(why))) => {
-                    format!("It can’t be read ({why}), so sessions leave it out.")
-                }
-                _ => "Sessions opened from now on start the servers in it. Extensions lists them."
-                    .to_string(),
+                Some(None) => Some("Missing. Sessions skip it.".to_string()),
+                Some(Some(Err(why))) => Some(format!("Can’t be read ({why}). Sessions skip it.")),
+                _ => None,
             };
             let file = file.clone();
-            SettingItem::new(
+            let item = SettingItem::new(
                 crate::backend::account_words::tilde(&file, home.as_deref()),
                 SettingField::render(move |_, _, _| {
                     let file = file.clone();
@@ -1156,8 +1156,11 @@ fn advanced_page(
                         })
                 }),
             )
-            .description(description)
-            .keywords(["mcp", "--mcp-config", "servers"])
+            .keywords(["mcp", "--mcp-config", "servers"]);
+            match description {
+                Some(description) => item.description(description),
+                None => item,
+            }
         })
         .collect();
     let add = this.downgrade();
@@ -1177,17 +1180,21 @@ fn advanced_page(
             }),
         )
         .description(
-            "Servers agent sessions start ahead of a project’s and Arko’s, as arko --mcp-config does. In Claude Code’s format or arko’s.",
+            "Servers that start before a project’s and Arko’s. Claude Code or Arko format.",
         )
         .keywords(["mcp", "--mcp-config", "servers", "json"]),
     );
     let mcp_config = &prefs::get(cx).advanced.mcp_config;
-    groups.push(
-        SettingGroup::new()
-            .key(group_key("MCP config files", &(mcp_config, read_revision)))
-            .title("MCP config files")
-            .items(files),
-    );
+    let group = SettingGroup::new()
+        .key(group_key("MCP config files", &(mcp_config, read_revision)))
+        .title("MCP config files");
+    // Said once for the files, rather than under each.
+    let group = if mcp_config.is_empty() {
+        group
+    } else {
+        group.description("Extensions lists the servers.")
+    };
+    groups.push(group.items(files));
     let folders = group_key("Folders", &(&data, &logs));
     groups.push(
         SettingGroup::new().key(folders).title("Folders").items([
@@ -1203,9 +1210,7 @@ fn advanced_page(
                         })
                 }),
             )
-            .description(format!(
-                "{data}. Sessions, keys, history and themes are shared with Arko in the terminal."
-            ))
+            .description(format!("{data}. Shared with the terminal app."))
             .keywords(["data", "ARKO_HOME", "sessions"]),
             SettingItem::new(
                 "Logs",
@@ -1324,9 +1329,28 @@ mod tests {
     use super::{
         ACCOUNTS_PAGE, ADVANCED_PAGE, APPEARANCE_PAGE, EXTENSIONS_PAGE, INPUT_PAGE,
         NOTIFICATIONS_PAGE, PAGES, PROFILES_PAGE, SESSIONS_PAGE, WEB_PAGE_PAGE, group_key,
-        parse_zoom, zoom_label,
+        parse_zoom, send_key_about, zoom_label,
     };
     use crate::prefs;
+
+    /// The send key says Ctrl+Enter sends too, except when it's the send
+    /// key and its option says so.
+    #[test]
+    fn the_send_key_says_ctrl_enter_sends_unless_it_is_the_one() {
+        use crate::prefs::SendKey;
+        let ctrl = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
+        for key in [SendKey::Enter, SendKey::ShiftEnter] {
+            assert_eq!(
+                send_key_about(key),
+                Some(format!("{ctrl}Enter always sends too."))
+            );
+        }
+        assert_eq!(send_key_about(SendKey::ModEnter), None);
+    }
 
     /// Each page is where its constant says, and the list has no other.
     #[test]

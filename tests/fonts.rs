@@ -1,4 +1,4 @@
-//! Tests Add font file… in Settings › Appearance. The screenshot harness
+//! Tests Add font in Settings › Appearance. The screenshot harness
 //! provides a real text system unlike the standard test platform.
 #![cfg(target_os = "linux")]
 
