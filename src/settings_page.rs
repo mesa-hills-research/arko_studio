@@ -908,15 +908,13 @@ fn send_key_options() -> &'static [(SendKey, &'static str)] {
     }
 }
 
-/// Says that Ctrl+Enter (⌘Enter on macOS) also sends, unless it's the
-/// send key `key` and its option says so.
-fn send_key_about(key: SendKey) -> Option<String> {
-    let modifier = if cfg!(target_os = "macos") {
-        "⌘"
+/// Says that Ctrl+Enter (⌘Enter on macOS) sends whichever key is chosen.
+fn send_key_about() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘Enter always sends."
     } else {
-        "Ctrl+"
-    };
-    (key != SendKey::ModEnter).then(|| format!("{modifier}Enter always sends too."))
+        "Ctrl+Enter always sends."
+    }
 }
 
 fn input_page(cx: &App) -> SettingPage {
@@ -928,20 +926,17 @@ fn input_page(cx: &App) -> SettingPage {
             SettingGroup::new()
                 .key(group_key("Sending", &shown.send_key))
                 .title("Sending")
-                .item({
-                    let send_key = choice(
+                .item(
+                    choice(
                         "Send key",
                         send_key_options(),
                         |prefs| prefs.input.send_key,
                         |prefs, key| prefs.input.send_key = key,
                         defaults.send_key,
                     )
-                    .keywords(["enter", "shift", "newline", "submit"]);
-                    match send_key_about(shown.send_key) {
-                        Some(about) => send_key.description(about),
-                        None => send_key,
-                    }
-                }),
+                    .description(send_key_about())
+                    .keywords(["enter", "shift", "newline", "submit"]),
+                ),
             SettingGroup::new()
                 .key(group_key(
                     "Typing",
@@ -1337,23 +1332,16 @@ mod tests {
     };
     use crate::prefs;
 
-    /// The send key says Ctrl+Enter sends too, except when it's the send
-    /// key and its option says so.
+    /// The send key says once that Ctrl+Enter sends, whichever key is
+    /// chosen, so the row keeps its height.
     #[test]
-    fn the_send_key_says_ctrl_enter_sends_unless_it_is_the_one() {
-        use crate::prefs::SendKey;
+    fn the_send_key_says_ctrl_enter_always_sends() {
         let ctrl = if cfg!(target_os = "macos") {
             "⌘"
         } else {
             "Ctrl+"
         };
-        for key in [SendKey::Enter, SendKey::ShiftEnter] {
-            assert_eq!(
-                send_key_about(key),
-                Some(format!("{ctrl}Enter always sends too."))
-            );
-        }
-        assert_eq!(send_key_about(SendKey::ModEnter), None);
+        assert_eq!(send_key_about(), format!("{ctrl}Enter always sends."));
     }
 
     /// Each page is where its constant says, and the list has no other.
