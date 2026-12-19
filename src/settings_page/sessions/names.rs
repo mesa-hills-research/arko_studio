@@ -11,7 +11,7 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
 use super::SessionsPage;
@@ -218,7 +218,8 @@ impl SessionsPage {
 
     /// Builds the Names rows. The first selects the first words or a model.
     /// The next rows list the methods a model names sessions with, dimmed
-    /// while the first words do. Any save error appears at the end.
+    /// while the first words do. Any save error shows in a bubble under the
+    /// first row.
     pub fn names_items(&self, this: &Entity<Self>) -> Vec<SettingItem> {
         let names = &self.names;
         let mut items = vec![self.names_choice(this)];
@@ -234,16 +235,6 @@ impl SessionsPage {
                 way_item(this, at, names.list.len(), *way, *on, missing(*way))
                     .disabled(!names.by_model),
             );
-        }
-        if let Some(error) = names.error.clone() {
-            items.push(SettingItem::render(move |_, _, cx| {
-                div()
-                    .id("names-error")
-                    .test_support()
-                    .text_sm()
-                    .text_color(cx.theme().danger)
-                    .child(error.clone())
-            }));
         }
         items
     }
@@ -266,11 +257,15 @@ impl SessionsPage {
             (this.clone(), this.clone(), this.clone(), this.clone());
         SettingItem::new(
             "Named by",
-            menu::menu(
+            // Why the last choice wasn't saved shows in a bubble under the
+            // menu, over the rows below.
+            menu::erring_menu(
                 vec![
                     Choice::new(false, "First words"),
                     Choice::new(true, "A model"),
                 ],
+                None,
+                self.names.error.clone().map(|error| ("names-error", error)),
                 move |cx| shown.read(cx).names.by_model,
                 move |by_model, cx| {
                     chosen.update(cx, |page, cx| page.set_by_model(by_model, cx));

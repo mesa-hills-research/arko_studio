@@ -56,7 +56,7 @@ pub fn roomy_menu<T: Clone + PartialEq + 'static>(
     current: impl Fn(&App) -> T + 'static,
     choose: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
-    build(choices, None, room, current, choose)
+    build(choices, None, room, None, current, choose)
 }
 
 /// Builds a [`menu`] that says what the setting does in its tooltip and
@@ -67,13 +67,27 @@ pub fn tipped_menu<T: Clone + PartialEq + 'static>(
     current: impl Fn(&App) -> T + 'static,
     choose: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
-    build(choices, tip, Vec::new(), current, choose)
+    build(choices, tip, Vec::new(), None, current, choose)
+}
+
+/// Builds a [`tipped_menu`] that shows why its last choice wasn't saved,
+/// `error`, in a bubble under it with the test ID `error_id`, over the rows
+/// below.
+pub fn erring_menu<T: Clone + PartialEq + 'static>(
+    choices: Vec<Choice<T>>,
+    tip: Option<&'static str>,
+    error: Option<(&'static str, SharedString)>,
+    current: impl Fn(&App) -> T + 'static,
+    choose: impl Fn(T, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    build(choices, tip, Vec::new(), error, current, choose)
 }
 
 fn build<T: Clone + PartialEq + 'static>(
     choices: Vec<Choice<T>>,
     tip: Option<&'static str>,
     room: Vec<SharedString>,
+    error: Option<(&'static str, SharedString)>,
     current: impl Fn(&App) -> T + 'static,
     choose: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
@@ -88,7 +102,11 @@ fn build<T: Clone + PartialEq + 'static>(
         labels.extend(room.iter().cloned());
         let muted = cx.theme().muted_foreground;
         let (items, choose) = (choices.clone(), choose.clone());
-        button("btn", &labels, shown)
+        let beside = options.layout() == Axis::Horizontal;
+        let bubble = error.clone().map(|(id, error)| {
+            super::fields::error_bubble(id, error, beside, cx).into_any_element()
+        });
+        let button = button("btn", &labels, shown)
             .with_size(options.size())
             .when(options.layout() == Axis::Vertical, |this| this.w_full())
             .disabled(options.is_disabled())
@@ -124,7 +142,13 @@ fn build<T: Clone + PartialEq + 'static>(
                             .on_click(move |_, _, cx| choose(value.clone(), cx)),
                     )
                 })
-            })
+            });
+        div()
+            .relative()
+            .max_w_full()
+            .when(options.layout() == Axis::Vertical, |this| this.w_full())
+            .child(button)
+            .children(bubble)
     })
 }
 

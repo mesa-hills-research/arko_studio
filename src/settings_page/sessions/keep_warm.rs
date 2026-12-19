@@ -12,7 +12,6 @@
 
 use arko::keep_warm::{self, Limits, SETTING_DOLLARS, SETTING_HOURS};
 use gpui_kit::component::setting::{SettingGroup, SettingItem};
-use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 
 use super::SessionsPage;
@@ -191,12 +190,18 @@ impl SessionsPage {
         let (get, set, dirty, reset) = (this.clone(), this.clone(), this.clone(), this.clone());
         let warm = SettingItem::new(
             keep_warm::NAME,
-            menu::tipped_menu(
+            // Why the last choice wasn't saved shows in a bubble under the
+            // menu, over the rows below.
+            menu::erring_menu(
                 steps(&SETTING_HOURS, hours_of(self))
                     .into_iter()
                     .map(|hours| Choice::new(hours, hours_label(hours)))
                     .collect(),
                 Some("Refreshes the prompt cache for up to this long after your last message."),
+                self.keep_warm
+                    .error
+                    .clone()
+                    .map(|error| ("keep-warm-error", error)),
                 move |cx| hours_of(get.read(cx)),
                 move |hours, cx| {
                     set.update(cx, |page, cx| {
@@ -241,17 +246,7 @@ impl SessionsPage {
         )
         .disabled(setting.is_none())
         .keywords(["prompt cache", "keep-warm", "dollars", "budget", "plan"]);
-        let mut items = vec![warm, limit];
-        if let Some(error) = self.keep_warm.error.clone() {
-            items.push(SettingItem::render(move |_, _, cx| {
-                h_flex()
-                    .id("keep-warm-error")
-                    .test_support()
-                    .text_sm()
-                    .text_color(cx.theme().danger)
-                    .child(error.clone())
-            }));
-        }
+        let items = vec![warm, limit];
         SettingGroup::new()
             .title("Prompt cache")
             .key(super::super::group_key("Prompt cache", &shown))
