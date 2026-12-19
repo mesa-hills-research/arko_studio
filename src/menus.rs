@@ -237,7 +237,7 @@ fn view_menu(state: MenuStateKey) -> Menu {
     };
     Menu::new("View").items([
         MenuItem::action(sidebar, ToggleSidebar),
-        MenuItem::action("Workers panel", ToggleWorkersPanel),
+        MenuItem::action("Workers", ToggleWorkersPanel),
         MenuItem::action("Notifications", ToggleNotifications),
         MenuItem::separator(),
         checked(

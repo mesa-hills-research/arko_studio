@@ -241,27 +241,27 @@ pub fn commands() -> Vec<Command> {
             .keys(&["delete", "backspace"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Previous in the list", SelectPrevious)
+        Command::new(Sessions, "Previous session", SelectPrevious)
             .keys(&["up"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Next in the list", SelectNext)
+        Command::new(Sessions, "Next session", SelectNext)
             .keys(&["down"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "First in the list", SelectFirst)
+        Command::new(Sessions, "First session", SelectFirst)
             .keys(&["home"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Last in the list", SelectLast)
+        Command::new(Sessions, "Last session", SelectLast)
             .keys(&["end"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Close group or conversations", Collapse)
+        Command::new(Sessions, "Collapse", Collapse)
             .keys(&["left"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Open group or conversations", Expand)
+        Command::new(Sessions, "Expand", Expand)
             .keys(&["right"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
@@ -269,7 +269,7 @@ pub fn commands() -> Vec<Command> {
             .keys(&["enter"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "From the filter to the list", FocusList)
+        Command::new(Sessions, "Filter to list", FocusList)
             .keys(&["down"])
             .context(FILTER_CONTEXT)
             .not_in_palette(),
@@ -323,11 +323,11 @@ pub fn commands() -> Vec<Command> {
             .keys(&["down"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Select or deselect", approvals::ToggleSelected)
+        Command::new(Approvals, "Toggle selection", approvals::ToggleSelected)
             .keys(&["space"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
-        Command::new(Approvals, "Select all or none", approvals::SelectAll)
+        Command::new(Approvals, "Toggle all", approvals::SelectAll)
             .keys(&["a"])
             .context(approvals::CONTEXT)
             .not_in_palette(),
