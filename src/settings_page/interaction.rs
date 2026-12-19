@@ -666,6 +666,18 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
         });
         checked.unwrap()
     };
+    let budget_name = |cx: &mut TestAppContext| {
+        let mut name = None;
+        act(cx, window, |window, _| {
+            name = window
+                .within("group-0")
+                .within("item-4")
+                .find("check")
+                .label()
+                .map(str::to_string);
+        });
+        name.unwrap()
+    };
     let description = |cx: &mut TestAppContext, item: usize| {
         cx.read(|cx| match page.read(cx).agent_items(cx).swap_remove(item) {
             SettingItem::Item {
@@ -684,11 +696,16 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
         description(cx, 3),
         "Until it’s set here, ARKO_WORKER_BILLING decides, unless a project’s .env sets it."
     );
-    assert!(description(cx, 4).ends_with("Until it’s set here, ARKO_API_BUDGET decides."));
+    // What the budget does, at its amount, is in the switch's tooltip and
+    // accessible name, so the row says only what the variable sets.
+    assert_eq!(
+        description(cx, 4),
+        "Until it’s set here, ARKO_API_BUDGET decides."
+    );
     assert!(
-        description(cx, 4).starts_with("New API workers stop at $20 a day"),
+        budget_name(cx).starts_with("Daily API budget. New API workers stop at $20 a day"),
         "{}",
-        description(cx, 4)
+        budget_name(cx)
     );
     // Arko reads the variables itself, so the app passes nothing on.
     let started_with = || {
@@ -711,9 +728,9 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     assert!(!budget_on(cx));
     // Off, it says what on does now, at Arko's amount.
     assert!(
-        description(cx, 4).starts_with("New API workers stop at $10 a day"),
+        budget_name(cx).starts_with("Daily API budget. New API workers stop at $10 a day"),
         "{}",
-        description(cx, 4)
+        budget_name(cx)
     );
     assert_eq!(started_with(), (Some(WorkerBilling::Ask), Some(None)));
     // Resetting the page restores the environment values.

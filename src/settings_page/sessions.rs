@@ -414,29 +414,24 @@ impl SessionsPage {
         );
         let budget_env = env.clone();
         items.push(
-            SettingItem::new(
+            // What on does, at the amount it has or would have, is in the
+            // switch's tooltip, so the row says nothing that changes with it.
+            super::tipped_switch(
                 workers::BUDGET_NAME,
-                SettingField::switch(
-                    move |cx: &App| {
-                        let chosen = prefs::get(cx).new_sessions.api_budget;
-                        budget_env.api_budget(chosen).is_some()
-                    },
-                    |on: bool, cx: &mut App| {
-                        prefs::update(cx, |prefs| prefs.new_sessions.api_budget = Some(on))
-                    },
-                )
-                .on_reset(
-                    |cx| prefs::get(cx).new_sessions.api_budget.is_some(),
-                    |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.api_budget = None),
-                ),
-            )
-            // What on does, at the amount it has or would have, whether it's
-            // on or off.
-            .described(with_variable(
                 budget_about(Some(
                     env.api_budget(new.api_budget)
                         .unwrap_or(workers::DEFAULT_BUDGET),
                 )),
+                move |cx| {
+                    let chosen = prefs::get(cx).new_sessions.api_budget;
+                    budget_env.api_budget(chosen).is_some()
+                },
+                |on, cx| prefs::update(cx, |prefs| prefs.new_sessions.api_budget = Some(on)),
+                |cx| prefs::get(cx).new_sessions.api_budget.is_some(),
+                |cx| prefs::update(cx, |prefs| prefs.new_sessions.api_budget = None),
+            )
+            .described(with_variable(
+                String::new(),
                 env.budget_set_in.filter(|_| env.api_budget.is_some()),
                 API_BUDGET_VARIABLE,
             ))
@@ -474,24 +469,21 @@ impl SessionsPage {
             )
             .described(depth_about())
             .keywords(["workers", "nested", "levels", "worker-depth"]),
-            super::switch(
+            super::tipped_pref_switch(
                 workers::RETRY_CAP_NAME,
-                "",
+                retry_cap_about(true),
                 |prefs| prefs.new_sessions.worker_retry_cap,
                 |prefs, on| prefs.new_sessions.worker_retry_cap = on,
                 defaults.worker_retry_cap,
             )
-            // What on does, whether it's on or off.
-            .described(retry_cap_about(true))
             .keywords(["workers", "retry", "failed requests", "worker-retry-cap"]),
-            super::switch(
+            super::tipped_pref_switch(
                 workers::COPIES_NAME,
-                "",
+                copies_about(true),
                 |prefs| prefs.new_sessions.message_copies,
                 |prefs, on| prefs.new_sessions.message_copies = on,
                 defaults.message_copies,
             )
-            .described(copies_about(true))
             .keywords(["workers", "messages", "copy", "message-copies"]),
             self.background_after
                 .item("Background after", "background-after")

@@ -1151,8 +1151,10 @@ impl Render for SessionInfo {
                 .segmented()
                 .small()
                 .children(depths.map(|depth| {
+                    // The tooltip is the toggle's accessible name too.
                     Toggle::new(SharedString::from(format!("worker-depth-{depth}")))
                         .label(depth.to_string())
+                        .tooltip(labelled_note(&depth.to_string(), Some(depth_about())))
                         .checked(depth == current)
                 }))
                 .on_click(move |checks, window, cx| {
@@ -1406,12 +1408,18 @@ impl Render for SessionInfo {
                     cx,
                 ));
             if reading.models.has_workers {
-                // Each line says the same whichever value is chosen, so the
-                // rows keep their height. A choice's note is in its tooltip.
+                // A row says the same whichever value is chosen, or nothing,
+                // so it keeps its height. What a choice means is in its
+                // tooltip and accessible name.
                 let cap = settings
                     .worker_retry_cap
                     .unwrap_or(workers::DEFAULT_RETRY_CAP);
                 let budget = settings.api_budget.unwrap_or(workers::DEFAULT_BUDGET);
+                let tipped = |switch: Switch, label: &str, tip: String| {
+                    switch
+                        .accessibility_label(labelled_note(label, Some(tip.clone())))
+                        .tooltip(tip)
+                };
                 body = body
                     .child(row(
                         narrow,
@@ -1442,80 +1450,50 @@ impl Render for SessionInfo {
                     .child(row(
                         narrow,
                         workers::BUDGET_NAME,
-                        v_flex()
-                            .gap_1()
-                            .child(h_flex().child(switch(
+                        h_flex().child(tipped(
+                            switch(
                                 "api-budget",
                                 workers::BUDGET_NAME,
                                 false,
                                 workers::budget_command(true),
                                 workers::budget_command(false),
-                            )))
-                            .child(
-                                div()
-                                    .id("api-budget-about")
-                                    .test_support()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(budget_about(Some(budget))),
                             ),
+                            workers::BUDGET_NAME,
+                            budget_about(Some(budget)),
+                        )),
                         cx,
                     ))
-                    .child(row(
-                        narrow,
-                        workers::DEPTH_NAME,
-                        v_flex().gap_1().child(worker_depth).child(
-                            div()
-                                .id("worker-depth-about")
-                                .test_support()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(depth_about()),
-                        ),
-                        cx,
-                    ))
+                    .child(row(narrow, workers::DEPTH_NAME, worker_depth, cx))
                     .child(row(
                         narrow,
                         workers::RETRY_CAP_NAME,
-                        v_flex()
-                            .gap_1()
-                            .child(h_flex().child(switch(
+                        h_flex().child(tipped(
+                            switch(
                                 "worker-retry-cap",
                                 workers::RETRY_CAP_NAME,
                                 false,
                                 workers::retry_cap_command(true),
                                 workers::retry_cap_command(false),
-                            )))
-                            .child(
-                                div()
-                                    .id("worker-retry-cap-about")
-                                    .test_support()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(curly(&workers::retry_cap_about(Some(cap)))),
                             ),
+                            workers::RETRY_CAP_NAME,
+                            curly(&workers::retry_cap_about(Some(cap))),
+                        )),
                         cx,
                     ))
                     .child(row(
                         narrow,
                         workers::COPIES_NAME,
-                        v_flex()
-                            .gap_1()
-                            .child(h_flex().child(switch(
+                        h_flex().child(tipped(
+                            switch(
                                 "message-copies",
                                 workers::COPIES_NAME,
                                 false,
                                 workers::copies_command(true),
                                 workers::copies_command(false),
-                            )))
-                            .child(
-                                div()
-                                    .id("message-copies-about")
-                                    .test_support()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(copies_about(true)),
                             ),
+                            workers::COPIES_NAME,
+                            copies_about(true),
+                        )),
                         cx,
                     ));
             }

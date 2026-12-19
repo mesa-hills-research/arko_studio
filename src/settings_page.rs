@@ -10,10 +10,12 @@ use gpui_kit::component::setting::{
     NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     group_box::GroupBoxVariant,
-    h_flex, v_flex,
+    h_flex,
+    switch::Switch,
+    v_flex,
 };
 use gpui_kit::*;
 use serde::Serialize;
@@ -783,6 +785,53 @@ fn switch(
     } else {
         item.description(description)
     }
+}
+
+/// A switch that says what it does in its tooltip and accessible name
+/// instead of under its title, for a setting whose words would otherwise
+/// change with it or take more lines. `is_dirty` and `reset` drive Reset.
+fn tipped_switch(
+    title: &'static str,
+    tip: String,
+    get: impl Fn(&App) -> bool + 'static,
+    set: impl Fn(bool, &mut App) + 'static,
+    is_dirty: impl Fn(&App) -> bool + 'static,
+    reset: impl Fn(&mut App) + 'static,
+) -> SettingItem {
+    let tip = SharedString::from(tip);
+    let set = std::rc::Rc::new(set);
+    SettingItem::new(
+        title,
+        SettingField::render(move |options, _, cx| {
+            let set = set.clone();
+            Switch::new("check")
+                .checked(get(cx))
+                .disabled(options.is_disabled())
+                .with_size(options.size())
+                .tooltip(tip.clone())
+                .accessibility_label(format!("{title}. {tip}"))
+                .on_click(move |on: &bool, _, cx| set(*on, cx))
+        })
+        .on_reset(is_dirty, move |_, cx| reset(cx)),
+    )
+}
+
+/// A [`tipped_switch`] bound to a preference.
+fn tipped_pref_switch(
+    title: &'static str,
+    tip: String,
+    get: fn(&prefs::Prefs) -> bool,
+    set: fn(&mut prefs::Prefs, bool),
+    default: bool,
+) -> SettingItem {
+    tipped_switch(
+        title,
+        tip,
+        move |cx| get(prefs::get(cx)),
+        move |on, cx| prefs::update(cx, |prefs| set(prefs, on)),
+        move |cx| get(prefs::get(cx)) != default,
+        move |cx| prefs::update(cx, |prefs| set(prefs, default)),
+    )
 }
 
 /// A menu bound to a preference with a few named values.
