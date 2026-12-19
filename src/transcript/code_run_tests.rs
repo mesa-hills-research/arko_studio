@@ -305,9 +305,9 @@ fn a_running_code_runs_row_says_how_it_runs_where_there_is_room(cx: &mut TestApp
             view.live_shown(&view.quiet[&id])
         })
     };
-    assert_eq!(live(1300., cx), ["2 tool calls", "running cargo test -p b"]);
-    assert_eq!(live(560., cx), ["2 tool calls"]);
-    assert!(live(380., cx).is_empty());
+    assert_eq!(live(1300., cx), ["2 calls", "running cargo test -p b"]);
+    assert_eq!(live(560., cx), ["2 calls"]);
+    assert!(live(340., cx).is_empty());
 }
 
 /// A file's lines take their colours in their language at their places

@@ -682,7 +682,7 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     ));
     assert!(description(cx, 4).ends_with("Until it’s set here, ARKO_API_BUDGET decides."));
     assert!(
-        description(cx, 4).starts_with("Once $20 is billed per token today"),
+        description(cx, 4).starts_with("New API workers stop at $20 a day"),
         "{}",
         description(cx, 4)
     );
@@ -705,7 +705,11 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     });
     assert_eq!(billing(cx), "Ask before API");
     assert!(!budget_on(cx));
-    assert!(description(cx, 4).starts_with("No daily limit"));
+    assert!(
+        description(cx, 4).starts_with("On stops new API workers at $10 a day."),
+        "{}",
+        description(cx, 4)
+    );
     assert_eq!(started_with(), (Some(WorkerBilling::Ask), Some(None)));
     // Resetting the page restores the environment values.
     cx.update(|cx| {

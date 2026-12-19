@@ -576,7 +576,7 @@ mod tests {
         }
         assert_eq!(
             applies_to_next_worker(),
-            "A change applies to the next worker started."
+            "Applies to the next worker started."
         );
         assert!(
             models_about(ModelChoice::Session)
@@ -591,10 +591,9 @@ mod tests {
     #[test]
     fn the_depth_setting_reads_in_arkos_words() {
         let about = depth_about();
-        assert!(about.starts_with("How many levels of workers there can be, from 1 to 4."));
-        assert!(
-            about.contains("a worker can start workers of its own"),
-            "{about}"
+        assert_eq!(
+            about,
+            "Levels of workers, 1 to 4. At 1 only the main agent starts workers."
         );
         let agent = ModelChoice::Agent;
         assert_eq!(
@@ -658,7 +657,10 @@ mod tests {
         use arko::workers::{COPIES_NAME, copies_command};
         assert_eq!(COPIES_NAME, "Message copies");
         assert!(copies_about(true).starts_with("The agent that started a worker gets a copy"));
-        assert!(copies_about(false).contains("doesn’t see the messages you send"));
+        assert_eq!(
+            copies_about(false),
+            "Only the worker gets your messages to it."
+        );
         for on in [true, false] {
             assert!(!copies_about(on).contains('\''));
             assert!(arko::commands::find(&copies_command(on)).is_some());
@@ -676,8 +678,8 @@ mod tests {
             "A worker on a model billed per token starts only once you allow it."
         );
         assert_eq!(BUDGET_NAME, "Daily API budget");
-        assert!(budget_about(None).starts_with("No daily limit."));
-        assert!(budget_about(Some(20.0)).starts_with("Once $20 is billed per token today"));
+        assert_eq!(budget_about(None), "On stops new API workers at $10 a day.");
+        assert!(budget_about(Some(20.0)).starts_with("New API workers stop at $20 a day"));
         for billing in WorkerBilling::ALL {
             assert!(arko::commands::find(&billing.command()).is_some());
         }
