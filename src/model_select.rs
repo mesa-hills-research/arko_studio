@@ -280,8 +280,8 @@ impl Render for ModelSelect {
             .track_focus(&self.list.read(cx).focus_handle(cx))
             .when(self.full_width, |this| this.w_full())
             .trigger(
-                // As wide as the longest model listed, up to a limit, so
-                // choosing another moves nothing.
+                // A set width, so choosing another model, even one picked
+                // from the OpenRouter catalog, moves nothing.
                 crate::settings_page::menu::button(
                     SharedString::from(format!("{}-button", self.id)),
                     &labels,
@@ -292,7 +292,7 @@ impl Render for ModelSelect {
                     if self.full_width {
                         this.w_full()
                     } else {
-                        this.max_w(rems(16.))
+                        this.w(rems(16.))
                     }
                 })
                 .accessibility_label(spoken)
