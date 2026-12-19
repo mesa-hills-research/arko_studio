@@ -1698,6 +1698,13 @@ fn the_openrouter_settings_are_saved_through_the_backend(cx: &mut TestAppContext
     act(cx, window, |window, cx| window.click("openrouter-zdr", cx));
     assert!(backend.openrouter().zdr());
     assert!(cx.read(|cx| part.read(cx).settings().unwrap().data_collection_implied()));
+    // The dimmed switch says why, to screen readers too.
+    act(cx, window, |window, _| {
+        assert_eq!(
+            window.find("openrouter-data-collection").label(),
+            Some("No data collection. Zero data retention covers it.")
+        );
+    });
     // Region, Providers by, and Precision list choices in Arko's order.
     for (menu, choice) in [
         ("openrouter-region", 3usize),

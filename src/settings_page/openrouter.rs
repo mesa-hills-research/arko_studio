@@ -537,7 +537,11 @@ impl OpenRouterPart {
                 .checked(on)
                 .disabled(disabled.is_some())
                 .when_some(disabled, |this, why| this.tooltip(why))
-                .accessibility_label(title)
+                // Screen readers hear why it's dimmed too.
+                .accessibility_label(match disabled {
+                    Some(why) => format!("{title}. {why}"),
+                    None => title.to_string(),
+                })
                 .on_click(move |on, _, cx| {
                     let on = *on;
                     page.update(cx, |part, cx| {
