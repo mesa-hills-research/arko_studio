@@ -1,12 +1,13 @@
 //! Short text fields in Settings validate and save input after a pause in
 //! typing, on Enter, or when the field loses focus. Invalid input leaves the
-//! setting unchanged and displays an error below the field.
+//! setting unchanged and displays an error in a bubble below the field, over
+//! what's below it, so nothing moves when the error comes or goes.
 
 use std::time::Duration;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::setting::{SettingField, SettingItem};
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -141,26 +142,16 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
         SettingItem::new(
             title,
             SettingField::render(move |options, _, cx| {
-                let danger = cx.theme().danger;
                 // Beside its title, or under it where the page is narrow.
                 let beside = options.layout() == Axis::Horizontal;
-                v_flex()
+                div()
                     .id(id)
                     .test_support()
-                    .when(beside, |this| this.items_end())
-                    .gap_1()
+                    .relative()
                     // The size of the other controls in Settings.
                     .child(Input::new(&input).w(rems(9.)))
                     .when_some(error.clone(), |this, error| {
-                        this.child(
-                            div()
-                                .id(SharedString::from(format!("{id}-error")))
-                                .test_support()
-                                .max_w(rems(16.))
-                                .text_xs()
-                                .text_color(danger)
-                                .child(error),
-                        )
+                        this.child(error_bubble(format!("{id}-error"), error, beside, cx))
                     })
             })
             .on_reset(
@@ -169,6 +160,51 @@ impl<T: Clone + PartialEq + 'static> TextSetting<T> {
             ),
         )
     }
+}
+
+/// Builds a bubble saying `error` below the field it's put in, over what's
+/// below the field, so it comes and goes without moving anything. The field
+/// is `relative`. The bubble lines up with the field's right edge where
+/// `end`, else with its left.
+pub fn error_bubble(
+    id: impl Into<SharedString>,
+    error: impl Into<SharedString>,
+    end: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    // A box as wide as the widest bubble lets the bubble take the width of
+    // its words, past the field's.
+    deferred(
+        h_flex()
+            .absolute()
+            .top_full()
+            .mt_1()
+            .w(rems(16.))
+            .map(|this| {
+                if end {
+                    this.right_0().justify_end()
+                } else {
+                    this.left_0()
+                }
+            })
+            .child(
+                div()
+                    .id(id.into())
+                    .test_support()
+                    .px_2()
+                    .py_1()
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(theme.radius)
+                    .shadow_md()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child(error.into()),
+            ),
+    )
+    .with_priority(1)
 }
 
 /// Subscribes page `P` to input in `field`. The field validates and saves

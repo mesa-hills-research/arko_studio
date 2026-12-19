@@ -469,6 +469,45 @@ fn settings_sessions_models_menu_dark() {
     );
 }
 
+/// Settings › Sessions with "lots" typed as the handover size. The error is
+/// in a bubble over the rows below.
+fn settings_sessions_refused(mode: ThemeMode) -> Screenshot {
+    use gpui_kit::test::TestWindowExt as _;
+
+    settings_window_with(
+        FakeBackend::sample("/arko", SystemTime::now()),
+        mode,
+        1300.,
+        SESSIONS_PAGE,
+        |app, window| {
+            app.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("handover-at", cx);
+                window.input("lots", cx);
+            })
+            .unwrap();
+            app.advance_clock(std::time::Duration::from_millis(700));
+            app.run_until_parked();
+        },
+    )
+}
+
+#[test]
+fn settings_sessions_refused_light() {
+    goldens().assert(
+        "settings-sessions-refused-light",
+        &settings_sessions_refused(ThemeMode::Light),
+    );
+}
+
+#[test]
+fn settings_sessions_refused_dark() {
+    goldens().assert(
+        "settings-sessions-refused-dark",
+        &settings_sessions_refused(ThemeMode::Dark),
+    );
+}
+
 #[test]
 fn settings_notifications_light() {
     goldens().assert(
@@ -8128,6 +8167,65 @@ mod shifts {
     #[test]
     fn extensions_hold_still() {
         settings_page_holds_still(EXTENSIONS_PAGE, &[], None);
+    }
+
+    /// Types `text` into the Settings text field `field`, or empties it for
+    /// "", and waits for the field to check it.
+    fn type_into(app: &mut ScreenshotApp, window: AnyWindowHandle, field: &str, text: &str) {
+        let name = ElementId::Name(field.to_string().into());
+        let input = elements(app, window)
+            .into_iter()
+            .find(|element| {
+                element.path().contains(&name)
+                    && matches!(element.path().last(), Some(ElementId::NamedInteger(id, _)) if id == "input")
+            })
+            .unwrap_or_else(|| panic!("no input in {field}"));
+        click(app, window, input.path());
+        app.update_window(window, |_, window, cx| {
+            if text.is_empty() {
+                window.press("secondary-a", cx);
+                window.press("backspace", cx);
+            } else {
+                window.input(text, cx);
+            }
+        })
+        .unwrap();
+        app.advance_clock(std::time::Duration::from_millis(700));
+        draw(app, window);
+    }
+
+    /// A value a text field refuses shows its error in a bubble over the
+    /// rows below, so typing one, and fixing it, moves nothing.
+    #[test]
+    fn a_refused_value_moves_nothing() {
+        let root = ElementId::Name("settings-page".into());
+        let fields = [
+            "handover-at",
+            "workers-handover-at",
+            "background-after",
+            "monitor-wakes",
+        ];
+        let mut found = Vec::new();
+        for width in PREPARED_WIDTHS {
+            let (mut app, window, _arko) = settings_page_at(SESSIONS_PAGE, width);
+            draw(&mut app, window);
+            for field in fields {
+                let before = places(&mut app, window, &root);
+                type_into(&mut app, window, field, "lots");
+                let error = gpui_kit::SharedString::from(format!("{field}-error"));
+                let shown = app
+                    .update_window(window, |_, window, _| window.try_find(error))
+                    .unwrap();
+                assert!(shown.is_some(), "no error for {field} at {width} px");
+                let after = places(&mut app, window, &root);
+                let change = format!("Typing “lots” in {field}");
+                found.extend(
+                    moved(&before, &after, &change).map(|shift| format!("At {width} px: {shift}")),
+                );
+                type_into(&mut app, window, field, "");
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
     /// Session info, at the widths a window can give it.

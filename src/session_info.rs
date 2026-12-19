@@ -278,6 +278,16 @@ pub enum Field {
 }
 
 impl Field {
+    /// Returns the ID tests find the field's error by.
+    fn error_id(self) -> &'static str {
+        match self {
+            Field::HandoverMain => "handover-main-error",
+            Field::HandoverWorkers => "handover-workers-error",
+            Field::BackgroundAfter => "background-after-error",
+            Field::MonitorWakes => "monitor-wakes-error",
+        }
+    }
+
     /// Returns the setting for this field in `reading` in tokens or
     /// seconds.
     fn current(self, reading: &Reading) -> u64 {
@@ -941,13 +951,20 @@ impl Render for SessionInfo {
                 .find(|(kind, _)| *kind == field)
                 .map(|(_, input)| Input::new(input).small().w(rems(6.)))
                 .map(|input| {
-                    v_flex()
-                        .gap_0p5()
+                    // A field's error is in a bubble over the rows below,
+                    // so it comes and goes without moving them.
+                    div()
+                        .relative()
                         // Enter applies the field, and the info stays open.
                         .on_action(|_: &gpui_kit::base::actions::Confirm, _, _| {})
                         .child(input)
                         .when_some(error, |this, error| {
-                            this.child(div().text_xs().text_color(danger).child(error))
+                            this.child(crate::settings_page::fields::error_bubble(
+                                field.error_id(),
+                                error,
+                                false,
+                                cx,
+                            ))
                         })
                 })
         };

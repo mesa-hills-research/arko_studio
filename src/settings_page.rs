@@ -28,7 +28,7 @@ use menu::Choice;
 mod accounts;
 mod dictation;
 mod extensions;
-mod fields;
+pub(crate) mod fields;
 pub(crate) mod menu;
 mod openrouter;
 mod profiles;
