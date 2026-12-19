@@ -394,7 +394,7 @@ fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
                 .collect(),
         }],
         default: Some("cc:claude-opus-5-5".into()),
-        note: None,
+        ..ModelChoices::default()
     });
     cx.update(|cx| crate::init(Startup::for_tests(Arc::new(backend)), cx));
     let (window, _) = open(cx, 1300.);
@@ -452,7 +452,7 @@ fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
             ),
         ],
         default: Some("cc:claude-opus-5-5".into()),
-        note: None,
+        ..ModelChoices::default()
     };
     let backend = FakeBackend::sample("/arko", SystemTime::now()).with_models(choices);
     cx.update(|cx| crate::init(Startup::for_tests(Arc::new(backend)), cx));
@@ -1292,7 +1292,7 @@ fn start_with_openrouter(
                 },
             ],
             default: Some("claude-opus-5-5".into()),
-            note: None,
+            ..ModelChoices::default()
         })
         .with_catalog(catalog);
     let backend = Arc::new(backend);
@@ -1566,7 +1566,7 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
                 ],
             }],
             default: Some("claude-opus-5-5".into()),
-            note: None,
+            ..ModelChoices::default()
         })
         .with_last_effort("claude-opus-5-5", "high");
     let backend = Arc::new(backend);
@@ -1620,8 +1620,7 @@ fn a_listed_openrouter_model_is_found_by_its_shown_name(cx: &mut TestAppContext)
                     billing: None,
                 }],
             }],
-            default: None,
-            note: None,
+            ..ModelChoices::default()
         })
         .with_catalog(catalog);
     cx.update(|cx| crate::init(Startup::for_tests(Arc::new(backend)), cx));
@@ -2037,8 +2036,7 @@ fn two_models() -> FakeBackend {
                 choice("claude-sonnet-5-5", "sonnet"),
             ],
         }],
-        default: None,
-        note: None,
+        ..ModelChoices::default()
     })
 }
 

@@ -926,7 +926,11 @@ mod tests {
             Some("The Claude and ChatGPT plans cover it")
         );
         assert_eq!(
-            plans_cover(&[claude.clone(), api.clone()], std::slice::from_ref(&chatgpt)).as_deref(),
+            plans_cover(
+                &[claude.clone(), api.clone()],
+                std::slice::from_ref(&chatgpt)
+            )
+            .as_deref(),
             Some("The Claude and ChatGPT plans cover part of it")
         );
         assert_eq!(

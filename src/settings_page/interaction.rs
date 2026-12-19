@@ -192,7 +192,7 @@ fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
                 ),
             ],
             default: Some("claude-opus-5-5".into()),
-            note: None,
+            ..ModelChoices::default()
         })
         .with_groups_following_keys();
     start_on(cx, backend, prefs::Prefs::default());
@@ -1575,7 +1575,7 @@ pub(super) fn openrouter_models() -> ModelChoices {
             },
         ],
         default: Some("claude-opus-5-5".into()),
-        note: None,
+        ..ModelChoices::default()
     }
 }
 

@@ -291,10 +291,12 @@ pub struct ModelChoice {
     pub billing: Option<String>,
 }
 
-/// The models a new session can start on.
+/// The model picker for a new or open session.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModelChoices {
     pub groups: Vec<ModelGroup>,
+    /// Arko's default for plain OpenAI names, including models outside the menu.
+    pub openai_auth: Option<String>,
     /// The starting model if the user doesn't choose one.
     pub default: Option<String>,
     /// Why Arko didn't default to the last session's model when a required
@@ -303,10 +305,14 @@ pub struct ModelChoices {
 }
 
 impl ModelChoices {
-    /// Builds choices from Arko's model menu and adds Arko's billing label
-    /// to each model.
-    pub fn from_arko(groups: Vec<arko::models::ModelGroup>, default: Option<String>) -> Self {
-        let models = arko_models(groups.iter().map(|group| group.name.as_str()));
+    /// Uses the session default and the routes Arko can reach right now.
+    fn for_session(models: &arko::remote::Models) -> Self {
+        let groups = arko::models::menu(models, |name| arko::models::needs(models, name));
+        Self::from_arko(groups, models)
+    }
+
+    /// Adds Arko's billing labels to a menu without changing model names or requirements.
+    pub fn from_arko(groups: Vec<arko::models::ModelGroup>, models: &arko::remote::Models) -> Self {
         Self {
             groups: groups
                 .into_iter()
@@ -317,15 +323,15 @@ impl ModelChoices {
                         .models
                         .into_iter()
                         .map(|(name, alias)| ModelChoice {
-                            billing: arko::models::billing(&models, &name),
+                            billing: arko::models::billing(models, &name),
                             name,
                             alias: alias.to_string(),
                         })
                         .collect(),
                 })
                 .collect(),
-            default,
-            note: None,
+            openai_auth: models.openai_auth.clone(),
+            ..Self::default()
         }
     }
 
@@ -344,7 +350,7 @@ impl ModelChoices {
     ///
     /// Uses the model's entry if listed. Otherwise `arko::models::billing`
     /// supplies the label or returns `None` if it can't resolve the model.
-    /// OpenAI models use per-token billing when the list uses an API key.
+    /// Only OpenAI models that use an API key incur per-token charges.
     pub fn billing(&self, name: &str) -> Option<String> {
         let listed = self
             .groups
@@ -354,47 +360,34 @@ impl ModelChoices {
         match listed {
             Some(model) => model.billing.clone(),
             None => {
-                let groups = self.groups.iter().map(|group| group.name.as_str());
-                arko::models::billing(&arko_models(groups), name)
+                let models = arko::remote::Models {
+                    openai_auth: self.openai_auth.clone(),
+                    ..Default::default()
+                };
+                arko::models::billing(&models, name)
             }
         }
     }
 }
 
-/// Builds the model settings Arko uses for billing. The menu `groups`
-/// indicate whether OpenAI models use an API key or the ChatGPT plan. Arko
-/// assumes per-token billing unless it knows the model is on the plan.
-fn arko_models<'a>(groups: impl Iterator<Item = &'a str>) -> arko::remote::Models {
-    let mut openai_auth = None;
-    for group in groups {
-        match group {
-            OPENAI_BY_KEY => openai_auth = Some(OPENAI_KEY_AUTH),
-            OPENAI_ON_PLAN => openai_auth = Some(CHATGPT_AUTH),
-            _ => {}
+impl From<arko::models::NewSessionModels> for ModelChoices {
+    fn from(models: arko::models::NewSessionModels) -> Self {
+        let status = arko::remote::Models {
+            openai_auth: models.openai_auth.map(|auth| auth.describe().into()),
+            ..Default::default()
+        };
+        Self {
+            default: models.main,
+            note: models.note,
+            ..Self::from_arko(models.groups, &status)
         }
     }
-    arko::remote::Models {
-        openai_auth: openai_auth.map(str::to_string),
-        ..Default::default()
-    }
 }
-
-/// Arko's group name for OpenAI models that use an API key.
-const OPENAI_BY_KEY: &str = "OpenAI, with your API key";
-
-/// Arko's name for the group of OpenAI models on the ChatGPT plan.
-const OPENAI_ON_PLAN: &str = "OpenAI, on your ChatGPT plan";
 
 /// Whether Studio can run `agy:` models through the Antigravity CLI. They
 /// require a helper supplied through `Options::antigravity_helper`. Studio
 /// doesn't supply one, so Arko omits these models from its menus.
 const RUNS_AGY_MODELS: bool = false;
-
-/// The session status label for access to OpenAI by API key.
-const OPENAI_KEY_AUTH: &str = "OpenAI API key";
-
-/// The session status label for access to OpenAI on the ChatGPT plan.
-const CHATGPT_AUTH: &str = "ChatGPT login";
 
 pub use arko::openrouter::{Catalog, Listed, Settings as OpenRouterSettings};
 
@@ -496,8 +489,7 @@ pub trait Backend: Send + Sync + 'static {
     /// for each group. Pass `models` from the session status. This may run
     /// `claude`.
     fn session_models(&self, models: &arko::remote::Models) -> ModelChoices {
-        let groups = arko::models::menu(models, |name| arko::models::needs(models, name));
-        ModelChoices::from_arko(groups, None)
+        ModelChoices::for_session(models)
     }
 
     /// Returns the OpenRouter catalog. Fetches it again if the in-memory
@@ -861,10 +853,7 @@ impl Backend for ArkoBackend {
     }
 
     fn models(&self, folder: Option<&Path>) -> ModelChoices {
-        let models = arko::models::for_new_session(&self.root, folder, RUNS_AGY_MODELS);
-        let mut choices = ModelChoices::from_arko(models.groups, models.main);
-        choices.note = models.note;
-        choices
+        arko::models::for_new_session(&self.root, folder, RUNS_AGY_MODELS).into()
     }
 
     fn openrouter_models(&self, refresh: bool) -> Catalog {
@@ -1306,7 +1295,7 @@ impl FakeBackend {
                 .collect(),
             }],
             default: model,
-            note: None,
+            ..ModelChoices::default()
         };
         self
     }
@@ -1592,8 +1581,7 @@ impl Backend for FakeBackend {
         if let Some(models) = &self.session_models {
             return models.clone();
         }
-        let groups = arko::models::menu(models, |name| arko::models::needs(models, name));
-        ModelChoices::from_arko(groups, None)
+        ModelChoices::for_session(models)
     }
 
     fn last_effort(&self, model: &str) -> Option<String> {
@@ -2060,47 +2048,77 @@ impl FakeBackend {
 
 #[cfg(test)]
 mod tests {
-    /// New and open sessions show the same billing information. Models
-    /// billed per token show a price. Models covered by a plan have no
-    /// label. OpenAI models show per-token prices when Arko's menu uses an
-    /// API key.
+    /// Check the listed Sol and an older version outside the menu.
     #[test]
     fn a_new_sessions_models_are_billed_as_an_open_sessions() {
-        use arko::remote::Models;
+        use arko::OpenAiAuth::{ApiKey, ChatGpt};
 
-        let menu = |auth: &str| {
-            let models = Models {
-                openai_auth: Some(auth.to_string()),
-                ..Models::default()
+        for auth in [ChatGpt, ApiKey] {
+            let status = arko::remote::Models {
+                openai_auth: Some(auth.describe().into()),
+                reachable: vec!["chatgpt".into(), "openai".into()],
+                ..Default::default()
             };
-            let choices = ModelChoices::from_arko(arko::models::menu(&models, |_| None), None);
-            (models, choices)
-        };
-        for auth in [super::OPENAI_KEY_AUTH, "ChatGPT login"] {
-            let (models, choices) = menu(auth);
-            // The menu includes gpt-6.2-sol but not gpt-6.1-sol.
-            for name in [
-                "claude-opus-5-5",
-                "cc:claude-opus-5-5",
-                "gpt-6.2-sol",
-                "gpt-6.1-sol",
-            ] {
-                assert_eq!(
-                    choices.billing(name),
-                    arko::models::billing(&models, name),
-                    "{auth} {name}"
-                );
+            let new = ModelChoices::from(arko::models::NewSessionModels {
+                groups: arko::models::menu(&status, |_| None),
+                openai_auth: Some(auth),
+                main: Some("gpt-6.2-sol".into()),
+                worker: None,
+                note: None,
+            });
+            assert_eq!(new.default.as_deref(), Some("gpt-6.2-sol"));
+            for menu in [new, ModelChoices::for_session(&status)] {
+                let other = match auth {
+                    ChatGpt => "openai:gpt-6.2-sol",
+                    ApiKey => "chatgpt:gpt-6.2-sol",
+                };
+                assert!(menu.usable("gpt-6.2-sol") && menu.usable(other));
+                for name in [
+                    "claude-opus-5-5",
+                    "cc:claude-opus-5-5",
+                    "gpt-6.2-sol",
+                    "gpt-6.1-sol",
+                    "openai:gpt-6.2-sol",
+                    "chatgpt:gpt-6.2-sol",
+                ] {
+                    assert_eq!(
+                        menu.billing(name),
+                        arko::models::billing(&status, name),
+                        "{auth:?} {name}"
+                    );
+                }
+                assert_eq!(menu.billing("chatgpt:sol"), None);
+                assert!(menu.billing("openai:sol").unwrap().starts_with("API, $"));
             }
         }
-        let (_, by_key) = menu(super::OPENAI_KEY_AUTH);
-        assert!(
-            by_key
-                .billing("gpt-6.1-sol")
-                .is_some_and(|label| label.starts_with("API, $"))
-        );
-        assert_eq!(by_key.billing("cc:claude-opus-5-5"), None);
-        let (_, by_login) = menu("ChatGPT login");
-        assert_eq!(by_login.billing("gpt-6.1-sol"), None);
+    }
+
+    #[test]
+    fn a_missing_openai_credential_disables_only_its_own_group() {
+        use arko::OpenAiAuth::{ApiKey, ChatGpt};
+
+        for (auth, available, missing, needs) in [
+            (ChatGpt, "openai", "gpt-6.2-sol", "a ChatGPT login"),
+            (ApiKey, "chatgpt", "gpt-6.2-sol", "OPENAI_API_KEY"),
+            (ChatGpt, "chatgpt", "openai:gpt-6.2-sol", "OPENAI_API_KEY"),
+            (ApiKey, "openai", "chatgpt:gpt-6.2-sol", "a ChatGPT login"),
+        ] {
+            let menu = ModelChoices::for_session(&arko::remote::Models {
+                openai_auth: Some(auth.describe().into()),
+                reachable: vec![available.into()],
+                ..Default::default()
+            });
+            let groups = menu
+                .groups
+                .iter()
+                .filter(|g| g.name.starts_with("OpenAI"))
+                .collect::<Vec<_>>();
+            assert_eq!(groups.len(), 2);
+            assert!(groups[0].needs.is_none());
+            assert_eq!(groups[1].needs.as_deref(), Some(needs));
+            assert!(groups[1].models.iter().any(|m| m.name == missing));
+            assert!(!menu.usable(missing));
+        }
     }
 
     /// A model's entry can supply its own price, as in a test menu. Studio
@@ -2118,8 +2136,7 @@ mod tests {
                     billing: Some("API, $1/$2".into()),
                 }],
             }],
-            default: None,
-            note: None,
+            ..ModelChoices::default()
         };
         assert_eq!(
             choices.billing("claude-opus-5-5").as_deref(),

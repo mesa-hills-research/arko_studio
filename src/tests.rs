@@ -2920,7 +2920,7 @@ fn a_folder_left_before_its_models_came_leaves_the_chosen_folders_models(cx: &mu
     let defaulting_to = |model: &str| ModelChoices {
         groups: Vec::new(),
         default: Some(model.into()),
-        note: None,
+        ..ModelChoices::default()
     };
     let backend = FakeBackend::sample("/arko", SystemTime::now())
         .with_models_for("/home/ada/a", defaulting_to("a-model"))

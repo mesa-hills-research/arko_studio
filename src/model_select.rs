@@ -309,7 +309,7 @@ fn sections(
             Some(_) => format!("{} (can’t be used yet)", group.name),
             None => group.name.clone(),
         };
-        let way = way(&group.name);
+        let way = &group.name;
         let spoken = |label: &str, billing: Option<&String>| {
             spoken_row(
                 label,
@@ -368,17 +368,21 @@ fn sections(
     sections
 }
 
-/// Extracts the access method from a group label ("Anthropic API" from
-/// "Anthropic API, billed per token").
-fn way(group: &str) -> &str {
-    group.split(',').next().unwrap_or(group).trim()
+/// Shortens the heading for buttons and screen readers. Both OpenAI groups
+/// have the same provider, so distinguish them by how the model is billed.
+fn way(group: &str, billed: bool) -> &str {
+    match group.split(',').next().unwrap_or(group).trim() {
+        "OpenAI" if billed => "OpenAI API",
+        "OpenAI" => "ChatGPT plan",
+        name => name,
+    }
 }
 
 /// Formats a screen reader label from the model `label`, `group`, and
 /// `billing` ("Opus 5.5, Anthropic API, $4/$20"). Appends "can’t be used
 /// yet" if `usable` is false.
 pub(crate) fn spoken_row(label: &str, group: &str, billing: Option<&str>, usable: bool) -> String {
-    let way = way(group);
+    let way = way(group, billing.is_some());
     let label = match billing.and_then(|billing| spoken_billing(way, billing)) {
         Some(billing) => format!("{label}, {way}, {billing}"),
         None => format!("{label}, {way}"),
@@ -409,18 +413,21 @@ fn spoken_billing<'a>(way: &str, billing: &'a str) -> Option<&'a str> {
 /// unlisted models, recognizes OpenRouter by slug and otherwise shows
 /// `name` as written.
 pub fn label_of(name: &str, models: Option<&ModelChoices>, known: &[Listed]) -> String {
-    let group = models.and_then(|models| {
-        models
-            .groups
-            .iter()
-            .find(|group| group.models.iter().any(|model| model.name == name))
+    let listed = models.and_then(|models| {
+        models.groups.iter().find_map(|group| {
+            group
+                .models
+                .iter()
+                .find(|model| model.name == name)
+                .map(|model| (group, model))
+        })
     });
-    match group {
-        Some(group) => {
+    match listed {
+        Some((group, model)) => {
             let mut label = format!(
                 "{} · {}",
                 arko::models::display_name(name),
-                way(&group.name)
+                way(&group.name, model.billing.is_some())
             );
             if group.needs.is_some() {
                 label.push_str(" (can’t be used yet)");
@@ -654,8 +661,7 @@ mod tests {
                     &[("openrouter:moonshotai/kimi-k3", "")],
                 ),
             ],
-            default: None,
-            note: None,
+            ..ModelChoices::default()
         }
     }
 
@@ -681,6 +687,38 @@ mod tests {
             "Glm 5 · OpenRouter"
         );
         assert_eq!(label_of("gpt-9", Some(&models), &known), "gpt-9");
+    }
+
+    #[test]
+    fn openai_routes_have_distinct_labels() {
+        let status = arko::remote::Models {
+            openai_auth: Some(arko::OpenAiAuth::ChatGpt.describe().into()),
+            ..Default::default()
+        };
+        let groups = arko::models::menu(&status, |_| None);
+        let models = ModelChoices::from_arko(groups, &status);
+        for (name, way) in [
+            ("gpt-6.2-sol", "ChatGPT plan"),
+            ("openai:gpt-6.2-sol", "OpenAI API"),
+        ] {
+            assert_eq!(
+                label_of(name, Some(&models), &[]),
+                format!("GPT-6.2 Sol · {way}")
+            );
+        }
+        assert_eq!(
+            spoken_row("GPT-6.2 Sol", "OpenAI, on your ChatGPT plan", None, true),
+            "GPT-6.2 Sol, ChatGPT plan"
+        );
+        assert_eq!(
+            spoken_row(
+                "GPT-6.2 Sol",
+                "OpenAI, with your API key",
+                Some("API, $5/$25"),
+                true
+            ),
+            "GPT-6.2 Sol, OpenAI API, $5/$25"
+        );
     }
 
     /// A screen reader hears the billing without the "API" the way already

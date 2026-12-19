@@ -852,8 +852,7 @@ fn profile_models() -> arko_studio::backend::ModelChoices {
             ),
             group("OpenAI, with your API key", None, &[("gpt-6.1-sol", "sol")]),
         ],
-        default: None,
-        note: None,
+        ..ModelChoices::default()
     }
 }
 
@@ -5576,7 +5575,7 @@ fn model_popover(mode: ThemeMode) -> Screenshot {
             },
         ],
         default: Some("claude-opus-5-5".into()),
-        note: None,
+        ..ModelChoices::default()
     });
     let startup = Startup::for_tests(Arc::new(backend))
         .with_prefs(settings)
@@ -5655,8 +5654,7 @@ fn model_popover_themed(
                     models: vec![choice("claude-opus-5-5", "opus", Some("API, $4/$20"))],
                 },
             ],
-            default: None,
-            note: None,
+            ..ModelChoices::default()
         });
     let startup = Startup::for_tests(Arc::new(backend))
         .with_prefs(settings)

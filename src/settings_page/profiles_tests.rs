@@ -474,8 +474,7 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
                 }],
             },
         ],
-        default: None,
-        note: None,
+        ..ModelChoices::default()
     };
     let backend = FakeBackend::sample("/arko", SystemTime::now())
         .with_profiles(profiles)
