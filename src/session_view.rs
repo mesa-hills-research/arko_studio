@@ -3769,11 +3769,13 @@ impl SessionView {
             })
             .filter(|(_, efforts, _)| !efforts.is_empty());
 
+        // A set height, so the controls above the list stay put when the
+        // effort row comes or goes, or a filter shortens the list.
         v_flex()
             .id("mode-choice")
             .key_context(MODE_CHOICE_CONTEXT)
             .w(rems(18.))
-            .max_h(rems(28.))
+            .h(rems(28.))
             .gap_2()
             .child(self.render_mode_switch(
                 "mode",

@@ -657,16 +657,33 @@ pub fn confirm_switch(
                                     crate::session_view::shown_folder(folder, home.as_deref())
                                 })
                                 .unwrap_or_else(|| "Choose a folder".to_string());
+                            // As wide as the longest folder, so choosing one
+                            // moves nothing.
+                            let mut labels: Vec<SharedString> = choices
+                                .iter()
+                                .map(|path| {
+                                    crate::session_view::shown_folder(path, home.as_deref()).into()
+                                })
+                                .collect();
+                            labels.push("Choose a folder".into());
+                            let shown = labels
+                                .iter()
+                                .position(|shown| shown.as_ref() == label)
+                                .unwrap_or_else(|| {
+                                    labels.push(label.clone().into());
+                                    labels.len() - 1
+                                });
                             this.child(
                                 h_flex()
                                     .gap_2()
                                     .child(div().text_color(muted).child("Folder"))
                                     .child(
-                                        Button::new("switch-folder")
-                                            .outline()
-                                            .small()
-                                            .label(label)
-                                            .dropdown_caret(true)
+                                        crate::settings_page::menu::button(
+                                            "switch-folder",
+                                            &labels,
+                                            Some(shown),
+                                        )
+                                        .small()
                                             .dropdown_menu(move |menu, _, _| {
                                                 let menu = choices.iter().fold(menu, |menu, path| {
                                                     let chosen = chosen.clone();
@@ -803,14 +820,20 @@ pub fn confirm_model_switch(
                                 h_flex()
                                     .gap_2()
                                     .child(div().text_color(muted).child("Effort"))
-                                    .child(
-                                        Button::new("switch-effort")
-                                            .outline()
+                                    .child({
+                                        // As wide as the longest effort, so
+                                        // choosing one moves nothing.
+                                        let labels: Vec<SharedString> =
+                                            efforts.iter().map(|effort| effort.clone().into()).collect();
+                                        let shown = efforts.iter().position(|effort| *effort == current);
+                                        crate::settings_page::menu::button(
+                                            "switch-effort",
+                                            &labels,
+                                            shown,
+                                        )
                                             .small()
                                             // Named with its label, as heard.
                                             .accessibility_label(format!("Effort, {current}"))
-                                            .label(current)
-                                            .dropdown_caret(true)
                                             .dropdown_menu(move |menu, _, _| {
                                                 efforts.iter().fold(menu, |menu, effort| {
                                                     let chosen = chosen.clone();
@@ -826,8 +849,8 @@ pub fn confirm_model_switch(
                                                         }),
                                                     )
                                                 })
-                                            }),
-                                    ),
+                                            })
+                                    }),
                             )
                         })
                         .child(
