@@ -78,13 +78,26 @@ fn choose(
     });
 }
 
+/// Returns whether each of the four ways is dimmed.
+fn dimmed(cx: &mut TestAppContext, page: &Entity<SessionsPage>) -> Vec<bool> {
+    cx.read(|cx| {
+        page.read(cx)
+            .names_items(page)
+            .into_iter()
+            .skip(1)
+            .map(|item| matches!(item, SettingItem::Item { disabled: true, .. }))
+            .collect()
+    })
+}
+
 /// Checks that sessions use the first words until a model is selected. The
-/// four methods then appear in order.
+/// four methods are listed in order all the while, dimmed until then, so
+/// the page keeps its layout.
 #[gpui_kit::test]
 fn the_first_words_name_sessions_until_a_model_is_chosen(cx: &mut TestAppContext) {
     let (backend, window, page) = sessions_page(cx, sample());
     let rows_now = rows(cx, &page);
-    assert_eq!(rows_now.len(), 1, "only the choice: {rows_now:?}");
+    assert_eq!(rows_now.len(), 5, "the choice and four ways: {rows_now:?}");
     let (title, description) = rows_now[0].clone().unwrap();
     assert_eq!(title, "Named by");
     assert!(
@@ -92,8 +105,10 @@ fn the_first_words_name_sessions_until_a_model_is_chosen(cx: &mut TestAppContext
             .unwrap()
             .starts_with("A model names the session from its first message.")
     );
-    act(cx, window, |window, _| {
-        assert!(window.try_find(("name-way", 0usize)).is_none());
+    assert_eq!(dimmed(cx, &page), [true; 4]);
+    // A dimmed way can't be turned on.
+    act(cx, window, |window, cx| {
+        window.click(("name-way", 3usize), cx)
     });
     assert!(
         backend.saved_session_names().is_empty(),
@@ -136,17 +151,11 @@ fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAp
             Some("No key".to_string())
         )
     );
-    act(cx, window, |window, _| {
-        for at in 0..4usize {
-            assert!(window.try_find(("name-way", at)).is_some());
-        }
-    });
-    // Back to the first words writes none, and the list goes.
+    assert_eq!(dimmed(cx, &page), [false; 4]);
+    // Back to the first words writes none, and the list dims.
     choose(cx, window, &page, false);
     assert_eq!(backend.saved_session_names().last(), Some(&Vec::new()));
-    act(cx, window, |window, _| {
-        assert!(window.try_find(("name-way", 0usize)).is_none());
-    });
+    assert_eq!(dimmed(cx, &page), [true; 4]);
     // A model again keeps the ways that were on.
     choose(cx, window, &page, true);
     assert_eq!(

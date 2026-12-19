@@ -23,6 +23,7 @@ use gpui_kit::*;
 use arko::openrouter::{Control, Precision, Region, Sort, slugs};
 
 use super::fields::TYPING_REST;
+use super::menu;
 use crate::backend::{
     Catalog, OpenRouterSaved, OpenRouterSettings, SharedBackend, begin_openrouter_read,
     change_openrouter, observe_openrouter_changes, openrouter_change_error, openrouter_changing,
@@ -410,15 +411,12 @@ impl OpenRouterPart {
                         },
                         OpenRouterSettings::deny_data_collection,
                         |settings, on| settings.set_deny_data_collection(on),
-                        implied,
+                        // Said on the switch, so the row keeps its height.
+                        implied.then_some("Zero data retention covers it."),
                     ),
                 )
                 .disabled(implied)
-                .description(if implied {
-                    "Zero data retention covers it.".to_string()
-                } else {
-                    curly(Control::DataCollection.about())
-                })
+                .description(curly(Control::DataCollection.about()))
                 .keywords(["openrouter", "privacy", "training", "data collection"]),
                 SettingItem::new(
                     Control::Region.label(),
@@ -518,7 +516,8 @@ impl OpenRouterPart {
     }
 
     /// Builds a switch named `title` for screen readers. `get` returns the
-    /// displayed value and `set_now` returns the saved value for Reset.
+    /// displayed value and `set_now` returns the saved value for Reset. A
+    /// `disabled` switch shows why in its tooltip.
     #[allow(clippy::too_many_arguments)]
     fn switch(
         &self,
@@ -528,7 +527,7 @@ impl OpenRouterPart {
         get: fn(&OpenRouterSettings) -> bool,
         set_now: fn(&OpenRouterSettings) -> bool,
         set: fn(&mut OpenRouterSettings, bool),
-        disabled: bool,
+        disabled: Option<&'static str>,
     ) -> SettingField<SharedString> {
         let (page, dirty, reset) = (this.clone(), this.clone(), this.clone());
         SettingField::render(move |_, _, cx| {
@@ -536,7 +535,8 @@ impl OpenRouterPart {
             let page = page.clone();
             Switch::new(id)
                 .checked(on)
-                .disabled(disabled)
+                .disabled(disabled.is_some())
+                .when_some(disabled, |this, why| this.tooltip(why))
                 .accessibility_label(title)
                 .on_click(move |on, _, cx| {
                     let on = *on;
@@ -575,18 +575,21 @@ impl OpenRouterPart {
             .collect();
         SettingField::render(move |_, _, cx| {
             let current = page.read(cx).settings.as_ref().map(get).unwrap_or(default);
-            let label = options
+            // As wide as the longest label, so a choice moves nothing.
+            let mut labels: Vec<SharedString> =
+                options.iter().map(|(_, label)| label.clone()).collect();
+            let shown = options
                 .iter()
-                .find(|(word, _)| word == current)
-                .map(|(_, label)| label.clone())
-                .unwrap_or_else(|| current.into());
+                .position(|(word, _)| word == current)
+                .unwrap_or_else(|| {
+                    labels.push(current.into());
+                    labels.len() - 1
+                });
+            let label = labels[shown].clone();
             let (options, page) = (options.clone(), page.clone());
-            Button::new(id)
-                .outline()
+            menu::button(id, &labels, Some(shown))
                 .small()
-                .label(label.clone())
                 .accessibility_label(format!("{title}, {label}"))
-                .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
                     options.iter().fold(menu, |menu, (word, label)| {
                         let (word, page) = (word.clone(), page.clone());

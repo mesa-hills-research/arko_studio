@@ -1,6 +1,7 @@
 //! Settings › Sessions › Names lets you name a session with the first words
 //! of its first message or have a model name it. For a model, choose which
-//! methods to enable and the order to try them.
+//! methods to enable and the order to try them. The methods stay listed, dimmed
+//! while the first words name sessions, so the page keeps its layout.
 //!
 //! Studio and the terminal share this setting in Arko's folder. The backend
 //! reads and writes it off the UI thread. The app manages saves, so even if
@@ -17,11 +18,8 @@ use super::SessionsPage;
 use crate::backend::{
     Read, SessionNames, SharedBackend, Way, begin_read, observe_saves, save_state, write_names,
 };
+use crate::settings_page::menu::{self, Choice};
 use crate::workers::curly;
-
-/// The dropdown's two values.
-const WORDS: &str = "words";
-const MODEL: &str = "model";
 
 /// The session naming settings and pending writes.
 pub(super) struct Names {
@@ -219,30 +217,23 @@ impl SessionsPage {
     }
 
     /// Builds the Names rows. The first selects the first words or a model.
-    /// For a model, the next rows list the methods and explain that the
-    /// first words are the final fallback. Any save error appears at the
-    /// end.
+    /// The next rows list the methods a model names sessions with, dimmed
+    /// while the first words do. Any save error appears at the end.
     pub fn names_items(&self, this: &Entity<Self>) -> Vec<SettingItem> {
         let names = &self.names;
         let mut items = vec![self.names_choice(this)];
-        if names.by_model {
-            let missing = |way| {
-                names
-                    .read
-                    .as_ref()
-                    .and_then(|read| read.lacks(way))
-                    .map(curly)
-            };
-            for (at, (way, on)) in names.list.iter().enumerate() {
-                items.push(way_item(
-                    this,
-                    at,
-                    names.list.len(),
-                    *way,
-                    *on,
-                    missing(*way),
-                ));
-            }
+        let missing = |way| {
+            names
+                .read
+                .as_ref()
+                .and_then(|read| read.lacks(way))
+                .map(curly)
+        };
+        for (at, (way, on)) in names.list.iter().enumerate() {
+            items.push(
+                way_item(this, at, names.list.len(), *way, *on, missing(*way))
+                    .disabled(!names.by_model),
+            );
         }
         if let Some(error) = names.error.clone() {
             items.push(SettingItem::render(move |_, _, cx| {
@@ -271,26 +262,24 @@ impl SessionsPage {
 
     /// Builds the row for choosing the first words or a model.
     fn names_choice(&self, this: &Entity<Self>) -> SettingItem {
-        let (shown, chosen) = (this.clone(), this.clone());
+        let (shown, dirty, chosen, reset) =
+            (this.clone(), this.clone(), this.clone(), this.clone());
         SettingItem::new(
             "Named by",
-            SettingField::dropdown(
+            menu::menu(
                 vec![
-                    (WORDS.into(), "First words".into()),
-                    (MODEL.into(), "A model".into()),
+                    Choice::new(false, "First words"),
+                    Choice::new(true, "A model"),
                 ],
-                move |cx: &App| {
-                    if shown.read(cx).names.by_model {
-                        MODEL.into()
-                    } else {
-                        WORDS.into()
-                    }
-                },
-                move |value: SharedString, cx: &mut App| {
-                    chosen.update(cx, |page, cx| page.set_by_model(value == MODEL, cx));
+                move |cx| shown.read(cx).names.by_model,
+                move |by_model, cx| {
+                    chosen.update(cx, |page, cx| page.set_by_model(by_model, cx));
                 },
             )
-            .default_value(WORDS),
+            .on_reset(
+                move |cx| dirty.read(cx).names.by_model,
+                move |_, cx| reset.update(cx, |page, cx| page.set_by_model(false, cx)),
+            ),
         )
         .description(
             "A model names the session from its first message. Until it answers, and if no way works, the first words are the name.",
@@ -322,13 +311,15 @@ fn way_item(
     let label = way.label();
     let item = SettingItem::new(
         label,
-        SettingField::render(move |_, _, _| {
+        SettingField::render(move |options, _, _| {
             let (toggle, up, down) = (page.clone(), page.clone(), page.clone());
+            let dimmed = options.is_disabled();
             h_flex()
                 .gap_1()
                 .child(
                     Checkbox::new(("name-way", at))
                         .checked(on)
+                        .disabled(dimmed)
                         .accessibility_label(format!("Name sessions with {label}"))
                         .on_click(move |on, _, cx| {
                             let on = *on;
@@ -340,7 +331,7 @@ fn way_item(
                         .ghost()
                         .small()
                         .icon(IconName::ArrowUp)
-                        .disabled(at == 0)
+                        .disabled(dimmed || at == 0)
                         .accessibility_label(format!("Try {label} earlier"))
                         .on_click(move |_, _, cx| {
                             up.update(cx, |page, cx| page.move_way(at, true, cx));
@@ -351,7 +342,7 @@ fn way_item(
                         .ghost()
                         .small()
                         .icon(IconName::ArrowDown)
-                        .disabled(at + 1 == count)
+                        .disabled(dimmed || at + 1 == count)
                         .accessibility_label(format!("Try {label} later"))
                         .on_click(move |_, _, cx| {
                             down.update(cx, |page, cx| page.move_way(at, false, cx));

@@ -11,13 +11,14 @@
 //! save.
 
 use arko::keep_warm::{self, Limits, SETTING_DOLLARS, SETTING_HOURS};
-use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
+use gpui_kit::component::setting::{SettingGroup, SettingItem};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 
 use super::SessionsPage;
 use crate::backend::{SharedBackend, begin_read, observe_saves, save_state, write_latest};
 use crate::live::LiveSessions;
+use crate::settings_page::menu::{self, Choice};
 use crate::workers::curly;
 
 /// The keep-warm setting and pending writes.
@@ -173,73 +174,74 @@ impl SessionsPage {
             setting.and_then(|setting| setting.dollars),
             self.keep_warm.error.as_deref(),
         );
-        let hours = setting.and_then(|setting| setting.idle_hours).unwrap_or(0);
-        let (get, set) = (this.clone(), this.clone());
+        let hours_of = |page: &Self| {
+            page.keep_warm
+                .setting
+                .and_then(|setting| setting.idle_hours)
+                .unwrap_or(0)
+        };
+        let dollars_of = |page: &Self| {
+            page.keep_warm
+                .setting
+                .and_then(|setting| setting.dollars)
+                .unwrap_or(0.0)
+        };
+        // Both rows say the same whatever is chosen, and the limit stays,
+        // dimmed while keep-warm is off, so the page keeps its layout.
+        let (get, set, dirty, reset) = (this.clone(), this.clone(), this.clone(), this.clone());
         let warm = SettingItem::new(
             keep_warm::NAME,
-            SettingField::dropdown(
-                steps(&SETTING_HOURS, hours)
+            menu::menu(
+                steps(&SETTING_HOURS, hours_of(self))
                     .into_iter()
-                    .map(|hours| (hours.to_string().into(), hours_label(hours)))
+                    .map(|hours| Choice::new(hours, hours_label(hours)))
                     .collect(),
-                move |cx: &App| {
-                    let setting = get.read(cx).keep_warm.setting;
-                    let hours = setting.and_then(|setting| setting.idle_hours);
-                    hours.unwrap_or(0).to_string().into()
-                },
-                move |value: SharedString, cx: &mut App| {
-                    if let Ok(hours) = value.parse() {
-                        set.update(cx, |page, cx| {
-                            page.set_keep_warm(with_hours(page.keep_warm.setting, hours), cx)
-                        });
-                    }
+                move |cx| hours_of(get.read(cx)),
+                move |hours, cx| {
+                    set.update(cx, |page, cx| {
+                        page.set_keep_warm(with_hours(page.keep_warm.setting, hours), cx)
+                    })
                 },
             )
-            .default_value("0"),
+            .on_reset(
+                move |cx| hours_of(dirty.read(cx)) != 0,
+                move |_, cx| {
+                    reset.update(cx, |page, cx| {
+                        page.set_keep_warm(with_hours(page.keep_warm.setting, 0), cx)
+                    })
+                },
+            ),
         )
+        .description("Refreshes the prompt cache for up to this long after your last message.")
         .keywords(["prompt cache", "keep-warm", "refresh", "idle", "hours"]);
-        // The menu says Off, so only keep-warm that's on is described.
-        let mut items = vec![match setting {
-            Some(_) => warm.description(keep_warm::setting_sentence(setting).replace('\'', "’")),
-            None => warm,
-        }];
-        if let Some(limits) = setting {
-            let dollars = limits.dollars.unwrap_or(0.0);
-            let (get, set) = (this.clone(), this.clone());
-            let limit = SettingItem::new(
-                "Keep-warm limit",
-                SettingField::dropdown(
-                    steps(&SETTING_DOLLARS, dollars)
-                        .into_iter()
-                        .map(|dollars| (dollars.to_string().into(), dollars_label(dollars)))
-                        .collect(),
-                    move |cx: &App| {
-                        let setting = get.read(cx).keep_warm.setting;
-                        let dollars = setting.and_then(|setting| setting.dollars);
-                        dollars.unwrap_or(0.0).to_string().into()
-                    },
-                    move |value: SharedString, cx: &mut App| {
-                        if let Ok(dollars) = value.parse() {
-                            set.update(cx, |page, cx| {
-                                page.set_keep_warm(
-                                    with_dollars(page.keep_warm.setting, dollars),
-                                    cx,
-                                )
-                            });
-                        }
-                    },
-                )
-                .default_value("0"),
+        let (get, set, dirty, reset) = (this.clone(), this.clone(), this.clone(), this.clone());
+        let limit = SettingItem::new(
+            "Keep-warm limit",
+            menu::menu(
+                steps(&SETTING_DOLLARS, dollars_of(self))
+                    .into_iter()
+                    .map(|dollars| Choice::new(dollars, dollars_label(dollars)))
+                    .collect(),
+                move |cx| dollars_of(get.read(cx)),
+                move |dollars, cx| {
+                    set.update(cx, |page, cx| {
+                        page.set_keep_warm(with_dollars(page.keep_warm.setting, dollars), cx)
+                    })
+                },
             )
-            .keywords(["prompt cache", "keep-warm", "dollars", "budget", "plan"]);
-            // "None" says that only the hours stop it.
-            items.push(match limits.dollars {
-                Some(_) => limit.description(
-                    "Stops keep-warm before refreshes cost more than this, at API prices.",
-                ),
-                None => limit,
-            });
-        }
+            .on_reset(
+                move |cx| dollars_of(dirty.read(cx)) != 0.0,
+                move |_, cx| {
+                    reset.update(cx, |page, cx| {
+                        page.set_keep_warm(with_dollars(page.keep_warm.setting, 0.0), cx)
+                    })
+                },
+            ),
+        )
+        .disabled(setting.is_none())
+        .description("Stops keep-warm before refreshes cost more than this, at API prices.")
+        .keywords(["prompt cache", "keep-warm", "dollars", "budget", "plan"]);
+        let mut items = vec![warm, limit];
         if let Some(error) = self.keep_warm.error.clone() {
             items.push(SettingItem::render(move |_, _, cx| {
                 h_flex()
