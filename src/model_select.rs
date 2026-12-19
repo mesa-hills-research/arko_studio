@@ -9,9 +9,7 @@ use std::rc::Rc;
 use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, IndexPath, Sizable as _, Theme, button::Button, h_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, IndexPath, Sizable as _, Theme, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -165,6 +163,20 @@ impl ModelSelect {
         label_of(&chosen, self.models.as_ref(), &self.known).into()
     }
 
+    /// Returns every label the button can show for the first choice and
+    /// the models listed.
+    fn labels(&self) -> Vec<SharedString> {
+        let mut labels = vec![self.first.clone()];
+        if let Some(models) = &self.models {
+            for group in &models.groups {
+                for model in &group.models {
+                    labels.push(label_of(&model.name, Some(models), &self.known).into());
+                }
+            }
+        }
+        labels
+    }
+
     /// Opens the list at the chosen model or closes it.
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if open == self.open {
@@ -243,6 +255,14 @@ impl Render for ModelSelect {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let select = cx.entity().downgrade();
         let label = self.label(cx);
+        let mut labels = self.labels();
+        let shown = labels
+            .iter()
+            .position(|listed| *listed == label)
+            .unwrap_or_else(|| {
+                labels.push(label.clone());
+                labels.len() - 1
+            });
         // A model that can't be used is dimmed, and says why.
         let needs = self.needs(cx);
         let spoken = match &needs {
@@ -260,17 +280,26 @@ impl Render for ModelSelect {
             .track_focus(&self.list.read(cx).focus_handle(cx))
             .when(self.full_width, |this| this.w_full())
             .trigger(
-                Button::new(SharedString::from(format!("{}-button", self.id)))
-                    .outline()
-                    .small()
-                    .when(self.full_width, |this| this.w_full())
-                    .label(label.clone())
-                    .accessibility_label(spoken)
-                    .when_some(needs, |this, needs| {
-                        this.text_color(dimmed(cx.theme()))
-                            .tooltip(format!("Needs {needs}"))
-                    })
-                    .dropdown_caret(true),
+                // As wide as the longest model listed, up to a limit, so
+                // choosing another moves nothing.
+                crate::settings_page::menu::button(
+                    SharedString::from(format!("{}-button", self.id)),
+                    &labels,
+                    Some(shown),
+                )
+                .small()
+                .map(|this| {
+                    if self.full_width {
+                        this.w_full()
+                    } else {
+                        this.max_w(rems(16.))
+                    }
+                })
+                .accessibility_label(spoken)
+                .when_some(needs, |this, needs| {
+                    this.text_color(dimmed(cx.theme()))
+                        .tooltip(format!("Needs {needs}"))
+                }),
             )
             .child(
                 div().w(rems(20.)).h(rems(22.)).child(

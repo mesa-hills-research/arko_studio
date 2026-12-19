@@ -47,6 +47,18 @@ pub fn menu<T: Clone + PartialEq + 'static>(
     tipped_menu(choices, None, current, choose)
 }
 
+/// Builds a [`menu`] as wide as the longest of its labels and of `room`,
+/// the labels it can offer at other times (when another setting changes
+/// what it lists).
+pub fn roomy_menu<T: Clone + PartialEq + 'static>(
+    choices: Vec<Choice<T>>,
+    room: Vec<SharedString>,
+    current: impl Fn(&App) -> T + 'static,
+    choose: impl Fn(T, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    build(choices, None, room, current, choose)
+}
+
 /// Builds a [`menu`] that says what the setting does in its tooltip and
 /// accessible name, rather than under its title.
 pub fn tipped_menu<T: Clone + PartialEq + 'static>(
@@ -55,13 +67,25 @@ pub fn tipped_menu<T: Clone + PartialEq + 'static>(
     current: impl Fn(&App) -> T + 'static,
     choose: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
+    build(choices, tip, Vec::new(), current, choose)
+}
+
+fn build<T: Clone + PartialEq + 'static>(
+    choices: Vec<Choice<T>>,
+    tip: Option<&'static str>,
+    room: Vec<SharedString>,
+    current: impl Fn(&App) -> T + 'static,
+    choose: impl Fn(T, &mut App) + 'static,
+) -> SettingField<SharedString> {
     let choices = Rc::new(choices);
     let choose = Rc::new(choose);
     SettingField::render(move |options, _, cx| {
         let now = current(cx);
         let shown = choices.iter().position(|choice| choice.value == now);
-        let labels: Vec<SharedString> = choices.iter().map(|choice| choice.label.clone()).collect();
+        let mut labels: Vec<SharedString> =
+            choices.iter().map(|choice| choice.label.clone()).collect();
         let label = shown.map(|ix| labels[ix].clone()).unwrap_or_default();
+        labels.extend(room.iter().cloned());
         let muted = cx.theme().muted_foreground;
         let (items, choose) = (choices.clone(), choose.clone());
         button("btn", &labels, shown)

@@ -29,7 +29,7 @@ mod accounts;
 mod dictation;
 mod extensions;
 mod fields;
-mod menu;
+pub(crate) mod menu;
 mod openrouter;
 mod profiles;
 mod sessions;

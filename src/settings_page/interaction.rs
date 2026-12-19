@@ -1592,8 +1592,9 @@ pub(super) fn openrouter_models() -> ModelChoices {
     }
 }
 
-/// A model setting whose model can't be used says in a few words what it
-/// lacks, with the full reason in its button's accessible name.
+/// A model setting whose model can't be used is dimmed, and its button's
+/// tooltip and accessible name say what it needs. The row keeps its words,
+/// so choosing such a model moves nothing.
 #[gpui_kit::test]
 fn a_model_setting_that_cant_be_used_says_what_it_lacks(cx: &mut TestAppContext) {
     use gpui_kit::component::setting::SettingItem;
@@ -1623,8 +1624,8 @@ fn a_model_setting_that_cant_be_used_says_what_it_lacks(cx: &mut TestAppContext)
                 .unwrap()
         })
     };
-    assert_eq!(description(cx, "Model"), "No key");
-    assert_eq!(description(cx, "Workers’ model"), "No key");
+    assert!(description(cx, "Model").starts_with("The main agent’s."));
+    assert!(description(cx, "Workers’ model").starts_with("Used when the main agent"));
     act(cx, window, |window, _| {
         assert_eq!(
             window.find("new-sessions-model-button").label(),

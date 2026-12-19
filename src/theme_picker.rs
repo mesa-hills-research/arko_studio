@@ -71,6 +71,32 @@ impl ThemePicker {
         self.open
     }
 
+    /// Builds the button showing the chosen theme. It's as wide as the
+    /// longest theme name, so choosing another theme moves nothing.
+    fn button(&self, id: &str, cx: &App) -> Button {
+        let chosen = SharedString::from(self.chosen(cx));
+        let mut names = appearance::theme_names(self.dark, cx);
+        let shown = match names
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(&chosen))
+        {
+            Some(at) => {
+                names[at] = chosen;
+                at
+            }
+            None => {
+                names.push(chosen);
+                names.len() - 1
+            }
+        };
+        crate::settings_page::menu::button(
+            SharedString::from(format!("{id}-button")),
+            &names,
+            Some(shown),
+        )
+        .small()
+    }
+
     /// Opens the list at the chosen theme or closes it and restores that
     /// theme.
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -206,13 +232,7 @@ impl Render for ThemePicker {
             .when(!notice, |this| {
                 this.track_focus(&self.list.read(cx).focus_handle(cx))
             })
-            .trigger(
-                Button::new(SharedString::from(format!("{id}-button")))
-                    .outline()
-                    .small()
-                    .label(self.chosen(cx))
-                    .dropdown_caret(true),
-            )
+            .trigger(self.button(id, cx))
             .map(|this| {
                 if notice {
                     this.child(self.render_notice(cx))
