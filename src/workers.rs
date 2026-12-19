@@ -21,13 +21,6 @@ pub fn depth_about() -> String {
     curly(arko::workers::depth_about())
 }
 
-/// Describes what `depth` allows for the current model `choice` in Arko's
-/// words. Workers on the session's model can't start workers at any
-/// depth.
-pub fn depth_effect(depth: u32, choice: ModelChoice) -> String {
-    curly(&arko::workers::depth_effect(depth, choice))
-}
-
 /// Returns Arko's description of "Worker retry cap" for the current state
 /// (`on` or off).
 pub fn retry_cap_about(on: bool) -> String {
@@ -42,27 +35,22 @@ pub fn copies_about(on: bool) -> String {
     curly(arko::workers::copies_about(on))
 }
 
-/// Returns Arko's line under "Models for workers" for the selected
-/// `choice`, or an empty string where the choice's label says it all.
-pub fn models_note(choice: ModelChoice) -> String {
-    choice.note().map(curly).unwrap_or_default()
+/// Returns Arko's note on `choice` of "Models for workers", where its label
+/// leaves something out.
+pub fn models_note(choice: ModelChoice) -> Option<String> {
+    choice.note().map(curly)
 }
 
-/// Returns Arko's line under "Worker billing" for the selected `billing`,
-/// or an empty string where the choice's label says it all.
-pub fn billing_note(billing: WorkerBilling) -> String {
-    billing.note().map(curly).unwrap_or_default()
+/// Returns Arko's note on `billing` of "Worker billing", where its label
+/// leaves something out.
+pub fn billing_note(billing: WorkerBilling) -> Option<String> {
+    billing.note().map(curly)
 }
 
-/// Returns `note` followed by Arko's sentence saying a change to a worker
-/// setting applies to the next worker started, for an open session.
-pub fn applies_to_next_worker(note: &str) -> String {
-    let applies = curly(MODELS_APPLIES);
-    if note.is_empty() {
-        applies
-    } else {
-        format!("{note} {applies}")
-    }
+/// Returns Arko's sentence saying a change to a worker setting applies to
+/// the next worker started, for an open session.
+pub fn applies_to_next_worker() -> String {
+    curly(MODELS_APPLIES)
 }
 
 /// Returns Arko's description of "Daily API budget" for `budget` in
@@ -569,68 +557,38 @@ mod tests {
         summary
     }
 
-    /// The models setting says only what the chosen option's label leaves
-    /// out, in Arko's words, and an open session adds when a change applies.
+    /// The models setting notes only what an option's label leaves out, in
+    /// Arko's words, and an open session says when a change applies.
     #[test]
     fn the_models_setting_reads_in_arkos_words() {
-        for choice in ModelChoice::ALL {
-            let note = models_note(choice);
+        for note in ModelChoice::ALL.into_iter().filter_map(models_note) {
             assert!(!note.contains("applies"), "{note}");
             assert!(!note.contains('\''), "{note}");
         }
-        assert_eq!(models_note(ModelChoice::Agent), "");
+        assert_eq!(models_note(ModelChoice::Agent), None);
         assert_eq!(
-            models_note(ModelChoice::Session),
-            "No worker starts workers."
+            models_note(ModelChoice::Session).as_deref(),
+            Some("No worker starts workers.")
         );
         assert_eq!(
-            applies_to_next_worker(""),
+            models_note(ModelChoice::Profiles).as_deref(),
+            Some("Can’t choose a model or effort.")
+        );
+        assert_eq!(
+            applies_to_next_worker(),
             "Applies to the next worker started."
-        );
-        assert_eq!(
-            applies_to_next_worker(&models_note(ModelChoice::Profiles)),
-            "Can’t choose a model or effort. Applies to the next worker started."
         );
         assert_eq!(curly("Session's worker model"), "Session’s worker model");
     }
 
-    /// The depth setting says what it does as soon as it is set, with no
-    /// word about taking effect later, and nothing is left in Arko's straight
-    /// apostrophes.
+    /// The depth setting says what it does in Arko's words, the same at
+    /// every depth.
     #[test]
     fn the_depth_setting_reads_in_arkos_words() {
-        let about = depth_about();
         assert_eq!(
-            about,
+            depth_about(),
             "Levels of workers, 1 to 4. At 1 only the main agent starts workers."
         );
-        let agent = ModelChoice::Agent;
-        assert_eq!(
-            depth_effect(1, agent),
-            "Only the main agent starts workers."
-        );
-        let three = depth_effect(3, agent);
-        assert_eq!(
-            three,
-            "Workers can go 3 levels deep, and a worker can start workers of its own when the agent that starts it says so."
-        );
-        // Every worker on the session's model starts none, so the depth
-        // row can't promise nesting beside a models row that rules it out.
-        let session = depth_effect(3, ModelChoice::Session);
-        assert_eq!(
-            session,
-            "No worker starts workers, because every worker runs the session’s worker model."
-        );
-        for text in [
-            about,
-            depth_effect(2, agent),
-            three,
-            depth_effect(1, agent),
-            session,
-        ] {
-            assert!(!text.contains('\''), "{text}");
-            assert!(!text.contains("takes effect"), "{text}");
-        }
     }
 
     /// The dialog that asks before stopping lists each running worker with
@@ -682,10 +640,10 @@ mod tests {
     #[test]
     fn worker_billing_and_the_budget_read_in_arkos_words() {
         use arko::workers::{BUDGET_NAME, budget_command};
-        assert_eq!(billing_note(WorkerBilling::Ask), "");
+        assert_eq!(billing_note(WorkerBilling::Ask), None);
         assert_eq!(
-            billing_note(WorkerBilling::Plans),
-            "cc:, agy: and ChatGPT login models only."
+            billing_note(WorkerBilling::Plans).as_deref(),
+            Some("cc:, agy: and ChatGPT login models only.")
         );
         assert_eq!(BUDGET_NAME, "Daily API budget");
         assert_eq!(budget_about(None), "On stops new API workers at $10 a day.");

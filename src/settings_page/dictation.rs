@@ -5,11 +5,12 @@
 //! shows the level on disk and any error from the last save.
 
 use arko::dictation::settings::{self, Cleanup, Settings};
-use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem};
+use gpui_kit::component::setting::{SettingGroup, SettingItem};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 
 use super::SettingsPage;
+use super::menu::{self, Choice};
 use crate::backend::{SharedBackend, observe_saves, save_state, write_latest};
 use crate::workers::curly;
 
@@ -128,23 +129,26 @@ impl SettingsPage {
 
     pub(super) fn cleanup_group(&self, this: &Entity<Self>) -> SettingGroup {
         let shown = (self.cleanup.level.name(), self.cleanup.error.as_deref());
-        let (get, set) = (this.clone(), this.clone());
+        let (get, set, dirty, reset) = (this.clone(), this.clone(), this.clone(), this.clone());
         let mut items = vec![
             SettingItem::new(
                 "Cleanup",
-                SettingField::dropdown(
+                menu::menu(
                     Cleanup::ALL
                         .into_iter()
-                        .map(|level| (level.name().into(), label(level).into()))
+                        .map(|level| Choice::new(level.name(), label(level)))
                         .collect(),
-                    move |cx: &App| get.read(cx).cleanup.level.name().into(),
-                    move |value: SharedString, cx: &mut App| {
-                        if let Some(level) = Cleanup::named(&value) {
+                    move |cx| get.read(cx).cleanup.level.name(),
+                    move |name, cx| {
+                        if let Some(level) = Cleanup::named(name) {
                             set.update(cx, |page, cx| page.set_cleanup(level, cx));
                         }
                     },
                 )
-                .default_value(Cleanup::Off.name()),
+                .on_reset(
+                    move |cx| dirty.read(cx).cleanup.level != Cleanup::Off,
+                    move |_, cx| reset.update(cx, |page, cx| page.set_cleanup(Cleanup::Off, cx)),
+                ),
             )
             .description(DESCRIPTION)
             .keywords(["dictation", "speech", "voice", "fillers", "um"]),

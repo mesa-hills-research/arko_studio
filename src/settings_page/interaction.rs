@@ -677,16 +677,13 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     };
     assert_eq!(billing(cx), "Plans only");
     assert!(budget_on(cx));
-    assert!(
-        description(cx, 3).starts_with("cc:, agy: and ChatGPT login models only."),
-        "{}",
-        description(cx, 3)
-    );
+    // The options' notes are in the menu, so only the variable is described.
     // The project's `.env` overrides defaults in Arko's `.env`. The
     // environment takes precedence over both.
-    assert!(description(cx, 3).ends_with(
+    assert_eq!(
+        description(cx, 3),
         "Until it’s set here, ARKO_WORKER_BILLING decides, unless a project’s .env sets it."
-    ));
+    );
     assert!(description(cx, 4).ends_with("Until it’s set here, ARKO_API_BUDGET decides."));
     assert!(
         description(cx, 4).starts_with("New API workers stop at $20 a day"),
@@ -712,8 +709,9 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     });
     assert_eq!(billing(cx), "Ask before API");
     assert!(!budget_on(cx));
+    // Off, it says what on does now, at Arko's amount.
     assert!(
-        description(cx, 4).starts_with("On stops new API workers at $10 a day."),
+        description(cx, 4).starts_with("New API workers stop at $10 a day"),
         "{}",
         description(cx, 4)
     );
@@ -843,12 +841,8 @@ fn the_tools_of_new_sessions_show_the_variable_until_chosen(cx: &mut TestAppCont
         options.tools
     };
     assert_eq!(tools(cx), "Both");
-    assert!(
-        description(cx).starts_with("Adds run_code")
-            && description(cx).ends_with("Until it’s set here, ARKO_TOOLS decides."),
-        "{}",
-        description(cx)
-    );
+    // The options' notes are in the menu, so only the variable is described.
+    assert_eq!(description(cx), "Until it’s set here, ARKO_TOOLS decides.");
     // Arko reads the variable itself, so the app passes nothing on.
     assert_eq!(started_with(), None);
     act(cx, window, |window, cx| {

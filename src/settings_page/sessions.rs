@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
 use gpui_kit::*;
 
 use super::fields::{self, TextKind, TextSetting};
+use super::menu::{self, Choice};
 use crate::backend::{
     API_BUDGET_VARIABLE, SetIn, SharedBackend, TOOLS_VARIABLE, VariablesFromEnv,
     WORKER_BILLING_VARIABLE,
@@ -364,20 +365,21 @@ impl SessionsPage {
                 .item("Workers’ handover size", "workers-handover-at")
             .description("For workers, up to each model’s window.")
             .keywords(["context", "tokens", "handover-at", "workers"]),
+            // Each choice's note is in the menu, so the row keeps its
+            // height whichever is chosen.
             super::choice_of(
                 workers::MODELS_NAME,
                 ModelChoice::ALL
-                    .map(|choice| (choice, SharedString::from(curly(choice.label()))))
+                    .map(|choice| Choice::new(choice, curly(choice.label())).note(models_note(choice)))
                     .to_vec(),
                 |prefs| prefs.new_sessions.worker_models,
                 |prefs, choice| prefs.new_sessions.worker_models = choice,
                 defaults.worker_models,
             )
-            .described(models_note(new.worker_models))
             .keywords(["workers", "profiles", "model", "worker-models", "agent chooses"]),
             worker_billing_item(env.worker_billing)
             .described(with_variable(
-                billing_note(env.worker_billing(new.worker_billing)),
+                String::new(),
                 env.billing_set_in.filter(|_| env.worker_billing.is_some()),
                 WORKER_BILLING_VARIABLE,
             ))
@@ -428,8 +430,13 @@ impl SessionsPage {
                     |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.api_budget = None),
                 ),
             )
+            // What on does, at the amount it has or would have, whether it's
+            // on or off.
             .described(with_variable(
-                budget_about(env.api_budget(new.api_budget)),
+                budget_about(Some(
+                    env.api_budget(new.api_budget)
+                        .unwrap_or(workers::DEFAULT_BUDGET),
+                )),
                 env.budget_set_in.filter(|_| env.api_budget.is_some()),
                 API_BUDGET_VARIABLE,
             ))
@@ -459,7 +466,7 @@ impl SessionsPage {
             super::choice_of(
                 workers::DEPTH_NAME,
                 (1..=workers::MAX_DEPTH)
-                    .map(|depth| (depth, SharedString::from(depth.to_string())))
+                    .map(|depth| Choice::new(depth, depth.to_string()))
                     .collect(),
                 |prefs| prefs.new_sessions.worker_depth,
                 |prefs, depth| prefs.new_sessions.worker_depth = depth,
@@ -474,7 +481,8 @@ impl SessionsPage {
                 |prefs, on| prefs.new_sessions.worker_retry_cap = on,
                 defaults.worker_retry_cap,
             )
-            .described(retry_cap_about(new.worker_retry_cap))
+            // What on does, whether it's on or off.
+            .described(retry_cap_about(true))
             .keywords(["workers", "retry", "failed requests", "worker-retry-cap"]),
             super::switch(
                 workers::COPIES_NAME,
@@ -483,7 +491,7 @@ impl SessionsPage {
                 |prefs, on| prefs.new_sessions.message_copies = on,
                 defaults.message_copies,
             )
-            .described(copies_about(new.message_copies))
+            .described(copies_about(true))
             .keywords(["workers", "messages", "copy", "message-copies"]),
             self.background_after
                 .item("Background after", "background-after")
@@ -518,7 +526,7 @@ impl SessionsPage {
             items.push(
                 tools_item(env.tools)
                     .described(with_variable(
-                        new_tools_about(env.tools(new.tools)).into(),
+                        String::new(),
                         env.tools_set_in.filter(|_| env.tools.is_some()),
                         TOOLS_VARIABLE,
                     ))
@@ -683,13 +691,13 @@ fn bad_tools_words(value: &str, set_in: Option<SetIn>) -> String {
     )
 }
 
-/// Describes how agents in new sessions use `tools`, and nothing for the
-/// classic tools.
-fn new_tools_about(tools: Tools) -> &'static str {
+/// Says how agents in new sessions use `tools`, where its label leaves
+/// something out.
+fn tools_note(tools: Tools) -> Option<&'static str> {
     match tools {
-        Tools::Classic => "",
-        Tools::Both => "Adds run_code, which calls tools from JavaScript, many in one step.",
-        Tools::Code => "Files, shell and search only through run_code.",
+        Tools::Classic => None,
+        Tools::Both => Some("Adds run_code, which calls tools from JavaScript, many in one step."),
+        Tools::Code => Some("Files, shell and search only through run_code."),
     }
 }
 
@@ -701,20 +709,14 @@ fn tools_item(from_env: Option<Tools>) -> SettingItem {
         tools: from_env,
         ..VariablesFromEnv::default()
     };
-    let label = |tools: Tools| SharedString::from(tools_label(tools));
     SettingItem::new(
         "Tools",
-        SettingField::dropdown(
+        menu::menu(
             Tools::ALL
-                .map(|tools| (label(tools), label(tools)))
+                .map(|tools| Choice::new(tools, tools_label(tools)).note(tools_note(tools)))
                 .to_vec(),
-            move |cx: &App| label(env.tools(prefs::get(cx).new_sessions.tools)),
-            move |value: SharedString, cx: &mut App| {
-                let chosen = Tools::ALL.into_iter().find(|tools| label(*tools) == value);
-                if let Some(tools) = chosen {
-                    prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(tools));
-                }
-            },
+            move |cx| env.tools(prefs::get(cx).new_sessions.tools),
+            |tools, cx| prefs::update(cx, |prefs| prefs.new_sessions.tools = Some(tools)),
         )
         .on_reset(
             |cx| prefs::get(cx).new_sessions.tools.is_some(),
@@ -743,23 +745,17 @@ fn worker_billing_item(from_env: Option<WorkerBilling>) -> SettingItem {
         worker_billing: from_env,
         ..VariablesFromEnv::default()
     };
-    let label = |billing: WorkerBilling| SharedString::from(billing.label());
     SettingItem::new(
         workers::BILLING_NAME,
-        SettingField::dropdown(
+        menu::menu(
             WorkerBilling::ALL
-                .map(|billing| (label(billing), label(billing)))
+                .map(|billing| Choice::new(billing, billing.label()).note(billing_note(billing)))
                 .to_vec(),
-            move |cx: &App| label(env.worker_billing(prefs::get(cx).new_sessions.worker_billing)),
-            move |value: SharedString, cx: &mut App| {
-                let chosen = WorkerBilling::ALL
-                    .into_iter()
-                    .find(|billing| label(*billing) == value);
-                if let Some(billing) = chosen {
-                    prefs::update(cx, |prefs| {
-                        prefs.new_sessions.worker_billing = Some(billing)
-                    });
-                }
+            move |cx| env.worker_billing(prefs::get(cx).new_sessions.worker_billing),
+            |billing, cx| {
+                prefs::update(cx, |prefs| {
+                    prefs.new_sessions.worker_billing = Some(billing)
+                })
             },
         )
         .on_reset(

@@ -35,7 +35,7 @@ use crate::live::LiveSession;
 use crate::session_view::{HomeFolder, shown_folder};
 use crate::status_bar::run;
 use crate::workers::{
-    applies_to_next_worker, billing_note, budget_about, copies_about, curly, depth_effect,
+    applies_to_next_worker, billing_note, budget_about, copies_about, curly, depth_about,
     models_note,
 };
 use arko::workers;
@@ -118,6 +118,14 @@ fn window_about(window: &WindowSetting) -> String {
         handover_value(window.default),
         handover_value(window.max)
     )
+}
+
+/// Returns `label` followed by `note`, if there is one, for a tooltip.
+fn labelled_note(label: &str, note: Option<String>) -> String {
+    match note {
+        Some(note) => format!("{label}. {note}"),
+        None => label.to_string(),
+    }
 }
 
 /// Capitalizes the command argument for the segment that selects who
@@ -1008,7 +1016,7 @@ impl Render for SessionInfo {
                         choice.name()
                     )))
                     .label(short_choice(choice))
-                    .tooltip(curly(choice.label()))
+                    .tooltip(labelled_note(&curly(choice.label()), models_note(choice)))
                     .checked(choice == current)
                 }))
                 .on_click(move |checks, window, cx| {
@@ -1035,6 +1043,7 @@ impl Render for SessionInfo {
                         billing.name()
                     )))
                     .label(billing.label())
+                    .when_some(billing_note(billing), |this, note| this.tooltip(note))
                     .checked(billing == current)
                 }))
                 .on_click(move |checks, window, cx| {
@@ -1350,25 +1359,12 @@ impl Render for SessionInfo {
                     cx,
                 ));
             if reading.models.has_workers {
-                let chosen = ModelChoice::ALL
-                    .into_iter()
-                    .find(|choice| choice.name() == shown("worker-models"))
-                    .unwrap_or(settings.worker_models);
-                let depth = shown("worker-depth")
-                    .parse()
-                    .unwrap_or(settings.worker_depth);
-                let copies = shown("message-copies") == "on";
-                let cap = (shown("worker-retry-cap") == "on").then(|| {
-                    settings
-                        .worker_retry_cap
-                        .unwrap_or(workers::DEFAULT_RETRY_CAP)
-                });
-                let billing = WorkerBilling::ALL
-                    .into_iter()
-                    .find(|billing| billing.name() == shown("worker-billing"))
-                    .unwrap_or(settings.worker_billing);
-                let budget = (shown("api-budget") == "on")
-                    .then(|| settings.api_budget.unwrap_or(workers::DEFAULT_BUDGET));
+                // Each line says the same whichever value is chosen, so the
+                // rows keep their height. A choice's note is in its tooltip.
+                let cap = settings
+                    .worker_retry_cap
+                    .unwrap_or(workers::DEFAULT_RETRY_CAP);
+                let budget = settings.api_budget.unwrap_or(workers::DEFAULT_BUDGET);
                 body = body
                     .child(row(
                         narrow,
@@ -1379,7 +1375,7 @@ impl Render for SessionInfo {
                                 .test_support()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(applies_to_next_worker(&models_note(chosen))),
+                                .child(applies_to_next_worker()),
                         ),
                         cx,
                     ))
@@ -1392,7 +1388,7 @@ impl Render for SessionInfo {
                                 .test_support()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(applies_to_next_worker(&billing_note(billing))),
+                                .child(applies_to_next_worker()),
                         ),
                         cx,
                     ))
@@ -1408,36 +1404,26 @@ impl Render for SessionInfo {
                                 workers::budget_command(true),
                                 workers::budget_command(false),
                             )))
-                            .when_some(
-                                Some(budget_about(budget)).filter(|about| !about.is_empty()),
-                                |this, about| {
-                                    this.child(
-                                        div()
-                                            .id("api-budget-about")
-                                            .test_support()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(about),
-                                    )
-                                },
+                            .child(
+                                div()
+                                    .id("api-budget-about")
+                                    .test_support()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(budget_about(Some(budget))),
                             ),
                         cx,
                     ))
                     .child(row(
                         narrow,
                         workers::DEPTH_NAME,
-                        v_flex().gap_1().child(worker_depth).when_some(
-                            Some(depth_effect(depth, chosen)).filter(|about| !about.is_empty()),
-                            |this, about| {
-                                this.child(
-                                    div()
-                                        .id("worker-depth-about")
-                                        .test_support()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(about),
-                                )
-                            },
+                        v_flex().gap_1().child(worker_depth).child(
+                            div()
+                                .id("worker-depth-about")
+                                .test_support()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(depth_about()),
                         ),
                         cx,
                     ))
@@ -1453,19 +1439,13 @@ impl Render for SessionInfo {
                                 workers::retry_cap_command(true),
                                 workers::retry_cap_command(false),
                             )))
-                            .when_some(
-                                Some(curly(&workers::retry_cap_about(cap)))
-                                    .filter(|about| !about.is_empty()),
-                                |this, about| {
-                                    this.child(
-                                        div()
-                                            .id("worker-retry-cap-about")
-                                            .test_support()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(about),
-                                    )
-                                },
+                            .child(
+                                div()
+                                    .id("worker-retry-cap-about")
+                                    .test_support()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(curly(&workers::retry_cap_about(Some(cap)))),
                             ),
                         cx,
                     ))
@@ -1481,18 +1461,13 @@ impl Render for SessionInfo {
                                 workers::copies_command(true),
                                 workers::copies_command(false),
                             )))
-                            .when_some(
-                                Some(copies_about(copies)).filter(|about| !about.is_empty()),
-                                |this, about| {
-                                    this.child(
-                                        div()
-                                            .id("message-copies-about")
-                                            .test_support()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(about),
-                                    )
-                                },
+                            .child(
+                                div()
+                                    .id("message-copies-about")
+                                    .test_support()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(copies_about(true)),
                             ),
                         cx,
                     ));

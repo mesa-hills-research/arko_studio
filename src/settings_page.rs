@@ -21,11 +21,13 @@ use serde::Serialize;
 use crate::prefs::{self, HourCycle, Keymap, Motion, SendKey, Suggestions, ThemeMode};
 use crate::theme_picker::ThemePicker;
 use crate::{fonts, menus, paths};
+use menu::Choice;
 
 mod accounts;
 mod dictation;
 mod extensions;
 mod fields;
+mod menu;
 mod openrouter;
 mod profiles;
 mod sessions;
@@ -564,40 +566,24 @@ impl SettingsPage {
         let ui_font = self.ui_font.clone();
         let code_font = self.code_font.clone();
         let view = cx.entity().downgrade();
-        let zoom_options: Vec<(SharedString, SharedString)> = prefs::ZOOM_STEPS
+        let zoom_options = prefs::ZOOM_STEPS
             .iter()
-            .map(|step| {
-                let label = zoom_label(*step);
-                (label.clone(), label)
-            })
+            .map(|step| Choice::new(*step, zoom_label(*step)))
             .collect();
         SettingPage::new(PAGES[APPEARANCE_PAGE])
             .icon(IconName::Palette)
             .groups([
                 SettingGroup::new().key(keys[0]).title("Theme").items([
-                    SettingItem::new(
+                    choice(
                         "Mode",
-                        SettingField::dropdown(
-                            vec![
-                                ("system".into(), "System".into()),
-                                ("light".into(), "Light".into()),
-                                ("dark".into(), "Dark".into()),
-                            ],
-                            |cx: &App| match prefs::get(cx).appearance.theme_mode {
-                                ThemeMode::System => "system".into(),
-                                ThemeMode::Light => "light".into(),
-                                ThemeMode::Dark => "dark".into(),
-                            },
-                            |value: SharedString, cx: &mut App| {
-                                let mode = match value.as_ref() {
-                                    "light" => ThemeMode::Light,
-                                    "dark" => ThemeMode::Dark,
-                                    _ => ThemeMode::System,
-                                };
-                                prefs::update(cx, |prefs| prefs.appearance.theme_mode = mode);
-                            },
-                        )
-                        .default_value("system"),
+                        &[
+                            (ThemeMode::System, "System"),
+                            (ThemeMode::Light, "Light"),
+                            (ThemeMode::Dark, "Dark"),
+                        ],
+                        |prefs| prefs.appearance.theme_mode,
+                        |prefs, mode| prefs.appearance.theme_mode = mode,
+                        defaults.theme_mode,
                     )
                     .keywords(["appearance", "light", "dark", "system"]),
                     SettingItem::new(
@@ -675,18 +661,12 @@ impl SettingsPage {
                     .keywords(["font file", "ttf", "otf", "install"]),
                 ),
                 SettingGroup::new().key(keys[3]).item(
-                    SettingItem::new(
+                    choice_of(
                         "Zoom",
-                        SettingField::dropdown(
-                            zoom_options,
-                            |cx: &App| zoom_label(prefs::get(cx).appearance.zoom()),
-                            |value: SharedString, cx: &mut App| {
-                                if let Some(zoom) = parse_zoom(&value) {
-                                    prefs::update(cx, |prefs| prefs.appearance.zoom = zoom);
-                                }
-                            },
-                        )
-                        .default_value(zoom_label(1.0)),
+                        zoom_options,
+                        |prefs| zoom_step(prefs.appearance.zoom()),
+                        |prefs, zoom| prefs.appearance.zoom = zoom,
+                        1.0,
                     )
                     .keywords(["scale", "size", "bigger", "smaller"]),
                 ),
@@ -716,29 +696,16 @@ impl SettingsPage {
                     .keywords(["reasoning", "folded", "open"]),
                 ]),
                 SettingGroup::new().key(keys[5]).item(
-                    SettingItem::new(
+                    choice(
                         "Motion",
-                        SettingField::dropdown(
-                            vec![
-                                ("system".into(), "System".into()),
-                                ("on".into(), "On".into()),
-                                ("off".into(), "Off".into()),
-                            ],
-                            |cx: &App| match prefs::get(cx).appearance.motion {
-                                Motion::System => "system".into(),
-                                Motion::On => "on".into(),
-                                Motion::Off => "off".into(),
-                            },
-                            |value: SharedString, cx: &mut App| {
-                                let motion = match value.as_ref() {
-                                    "on" => Motion::On,
-                                    "off" => Motion::Off,
-                                    _ => Motion::System,
-                                };
-                                prefs::update(cx, |prefs| prefs.appearance.motion = motion);
-                            },
-                        )
-                        .default_value("system"),
+                        &[
+                            (Motion::System, "System"),
+                            (Motion::On, "On"),
+                            (Motion::Off, "Off"),
+                        ],
+                        |prefs| prefs.appearance.motion,
+                        |prefs, motion| prefs.appearance.motion = motion,
+                        defaults.motion,
                     )
                     .description("System follows your computer’s reduce-motion setting."),
                 ),
@@ -818,7 +785,7 @@ fn switch(
     }
 }
 
-/// A dropdown bound to a preference with a few named values.
+/// A menu bound to a preference with a few named values.
 fn choice<T: Copy + PartialEq + 'static>(
     title: &'static str,
     options: &'static [(T, &'static str)],
@@ -830,7 +797,7 @@ fn choice<T: Copy + PartialEq + 'static>(
         title,
         options
             .iter()
-            .map(|(option, label)| (*option, SharedString::from(*label)))
+            .map(|(option, label)| Choice::new(*option, *label))
             .collect(),
         get,
         set,
@@ -838,50 +805,35 @@ fn choice<T: Copy + PartialEq + 'static>(
     )
 }
 
-/// A dropdown bound to a preference, with labels made when the page is.
+/// A menu bound to a preference, with labels made when the page is.
 fn choice_of<T: Copy + PartialEq + 'static>(
     title: &'static str,
-    options: Vec<(T, SharedString)>,
+    choices: Vec<Choice<T>>,
     get: fn(&prefs::Prefs) -> T,
     set: fn(&mut prefs::Prefs, T),
     default: T,
 ) -> SettingItem {
-    let options = std::rc::Rc::new(options);
-    let label = {
-        let options = options.clone();
-        move |value: T| {
-            options
-                .iter()
-                .find(|(option, _)| *option == value)
-                .map(|(_, label)| label.clone())
-                .unwrap_or_default()
-        }
-    };
-    let choices = options
-        .iter()
-        .map(|(_, label)| (label.clone(), label.clone()))
-        .collect();
     SettingItem::new(
         title,
-        SettingField::dropdown(
+        menu::menu(
             choices,
-            {
-                let label = label.clone();
-                move |cx: &App| label(get(prefs::get(cx)))
-            },
-            move |value: SharedString, cx: &mut App| {
-                if let Some((option, _)) = options.iter().find(|(_, label)| value == *label) {
-                    let option = *option;
-                    prefs::update(cx, |prefs| set(prefs, option));
-                }
-            },
+            move |cx| get(prefs::get(cx)),
+            move |value, cx| prefs::update(cx, |prefs| set(prefs, value)),
         )
-        .default_value(label(default)),
+        .on_reset(
+            move |cx| get(prefs::get(cx)) != default,
+            move |_, cx| prefs::update(cx, |prefs| set(prefs, default)),
+        ),
     )
 }
 
 fn zoom_label(zoom: f32) -> SharedString {
     format!("{}%", (zoom * 100.).round()).into()
+}
+
+/// Returns the step of the Zoom menu that shows as `zoom` does.
+fn zoom_step(zoom: f32) -> f32 {
+    parse_zoom(&zoom_label(zoom)).unwrap_or(zoom)
 }
 
 fn parse_zoom(label: &str) -> Option<f32> {

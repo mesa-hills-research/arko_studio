@@ -424,6 +424,51 @@ fn settings_sessions_dark() {
     );
 }
 
+/// Settings › Sessions with the Models for workers menu open. A choice whose
+/// label leaves something out says it under the label.
+fn settings_sessions_models_menu(mode: ThemeMode) -> Screenshot {
+    use gpui_kit::test::TestWindowExt as _;
+
+    settings_window_with(
+        FakeBackend::sample("/arko", SystemTime::now()),
+        mode,
+        1300.,
+        SESSIONS_PAGE,
+        |app, window| {
+            app.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.within("group-0").within("item-2").click("btn", cx);
+            })
+            .unwrap();
+            app.run_until_parked();
+            app.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let menu = window.within("popup-menu");
+                assert!(menu.try_find(("menu-note", 0usize)).is_none());
+                assert!(menu.try_find(("menu-note", 1usize)).is_some());
+                assert!(menu.try_find(("menu-note", 2usize)).is_some());
+            })
+            .unwrap();
+        },
+    )
+}
+
+#[test]
+fn settings_sessions_models_menu_light() {
+    goldens().assert(
+        "settings-sessions-models-menu-light",
+        &settings_sessions_models_menu(ThemeMode::Light),
+    );
+}
+
+#[test]
+fn settings_sessions_models_menu_dark() {
+    goldens().assert(
+        "settings-sessions-models-menu-dark",
+        &settings_sessions_models_menu(ThemeMode::Dark),
+    );
+}
+
 #[test]
 fn settings_notifications_light() {
     goldens().assert(

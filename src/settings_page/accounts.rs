@@ -17,6 +17,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::menu::{self, Choice};
 use super::openrouter::OpenRouterPart;
 use crate::backend::account_words::{
     CACHE_1H_VARIABLE, ChatGptLogin, ClaudeCodeStatus, KEYRING, KeySource, KeyState, LoginSource,
@@ -462,9 +463,9 @@ impl AccountsPage {
             .keywords(["default model", "main agent"]),
             SettingItem::new(
                 "Effort",
-                SettingField::dropdown(
-                    effort_options("Default", main.as_deref(), chosen.effort.as_deref()),
-                    |cx: &App| {
+                menu::menu(
+                    effort_choices("Default", main.as_deref(), chosen.effort.as_deref()),
+                    |cx| {
                         prefs::get(cx)
                             .new_sessions
                             .effort
@@ -472,14 +473,17 @@ impl AccountsPage {
                             .unwrap_or_default()
                             .into()
                     },
-                    |value: SharedString, cx: &mut App| {
+                    |value: SharedString, cx| {
                         prefs::update(cx, |prefs| {
                             prefs.new_sessions.effort =
                                 (!value.is_empty()).then(|| value.to_string())
                         })
                     },
                 )
-                .default_value(""),
+                .on_reset(
+                    |cx| prefs::get(cx).new_sessions.effort.is_some(),
+                    |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.effort = None),
+                ),
             )
             .description("Default is xhigh, or the nearest the model takes.")
             .keywords(["reasoning", "thinking"]),
@@ -498,13 +502,13 @@ impl AccountsPage {
             .keywords(["workers", "worker model", "default"]),
             SettingItem::new(
                 "Workers’ effort",
-                SettingField::dropdown(
-                    effort_options(
+                menu::menu(
+                    effort_choices(
                         "Same as the main agent",
                         workers.as_deref(),
                         chosen.worker_effort.as_deref(),
                     ),
-                    |cx: &App| {
+                    |cx| {
                         prefs::get(cx)
                             .new_sessions
                             .worker_effort
@@ -512,14 +516,17 @@ impl AccountsPage {
                             .unwrap_or_default()
                             .into()
                     },
-                    |value: SharedString, cx: &mut App| {
+                    |value: SharedString, cx| {
                         prefs::update(cx, |prefs| {
                             prefs.new_sessions.worker_effort =
                                 (!value.is_empty()).then(|| value.to_string())
                         })
                     },
                 )
-                .default_value(""),
+                .on_reset(
+                    |cx| prefs::get(cx).new_sessions.worker_effort.is_some(),
+                    |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.worker_effort = None),
+                ),
             )
             .keywords(["workers", "reasoning"]),
             SettingItem::new(
@@ -870,6 +877,18 @@ fn key_keywords(key: &arko::accounts::Key) -> Vec<SharedString> {
 
 /// Lists effort options for `model`. The default has the label `first`. Keep
 /// `chosen` in the list even if the model doesn't support it.
+/// The efforts of [`effort_options`] as a menu's values.
+fn effort_choices(
+    first: &str,
+    model: Option<&str>,
+    chosen: Option<&str>,
+) -> Vec<Choice<SharedString>> {
+    effort_options(first, model, chosen)
+        .into_iter()
+        .map(|(value, label)| Choice::new(value, label))
+        .collect()
+}
+
 pub(super) fn effort_options(
     first: &str,
     model: Option<&str>,
