@@ -4442,6 +4442,7 @@ impl gpui_kit::Render for StatusPopovers {
             main: share(1.0, 420_000, 18_000),
             main_parts: vec![share(1.0, 420_000, 18_000)],
             workers: share(0.2, 90_000, 4_000),
+            worker_parts: vec![share(0.2, 90_000, 4_000)],
             plans: Vec::new(),
             embeddings: Some((120_000, 0.01)),
         };
@@ -4498,8 +4499,8 @@ fn status_popovers_dark() {
 }
 
 /// Shows the cost popover after the main agent switches from the Claude plan
-/// to the ChatGPT plan mid-session. Each plan gets a row. Workers use
-/// per-token billing.
+/// to the ChatGPT plan. Some workers use the ChatGPT plan and others pay
+/// per token.
 struct CostParts;
 
 impl gpui_kit::Render for CostParts {
@@ -4525,10 +4526,15 @@ impl gpui_kit::Render for CostParts {
             share(0.0, 3.0, 420_000, 18_000, Some("Claude plan")),
             share(0.0, 1.2, 90_000, 6_000, Some("ChatGPT plan")),
         ];
+        let worker_parts = vec![
+            share(0.0, 0.3, 30_000, 2_000, Some("ChatGPT plan")),
+            share(0.2, 0.2, 90_000, 4_000, None),
+        ];
         let cost = CostReport {
-            main: share(0.0, 4.2, 510_000, 24_000, None),
+            main: CostShare::sum(&main_parts),
             main_parts,
-            workers: share(0.2, 0.2, 90_000, 4_000, None),
+            workers: CostShare::sum(&worker_parts),
+            worker_parts,
             plans: Vec::new(),
             embeddings: None,
         };
@@ -4564,7 +4570,7 @@ fn cost_parts(mode: ThemeMode) -> Screenshot {
         .with_fonts(fonts::bundled());
     app.update(|cx| arko_studio::init(startup, cx));
     let window = app
-        .open_window_with(size(px(420.), px(260.)), 1., |options, cx| {
+        .open_window_with(size(px(420.), px(306.)), 1., |options, cx| {
             gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| CostParts))
                 .map(|(window, _)| window)
         })

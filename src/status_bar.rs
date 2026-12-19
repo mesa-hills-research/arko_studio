@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arko::cache_timer::{CacheTimer, requests_run};
-use arko::details::CostReport;
+use arko::details::{CostReport, CostShare};
 use arko::remote::{Activity, Page, Reading};
 use gpui_kit::component::status_bar::StatusBar as KitStatusBar;
 use gpui_kit::component::{
@@ -722,14 +722,9 @@ fn unread_button(unread: usize) -> AnyElement {
         .into_any_element()
 }
 
-/// Which plans cover the main agent's `parts` and the `workers`' part, and
-/// whether they cover it all ("The Claude plan covers part of it"), or
-/// `None` when no plan paid.
-fn plans_cover(
-    parts: &[arko::details::CostShare],
-    workers: &arko::details::CostShare,
-) -> Option<String> {
-    let shares = || parts.iter().chain([workers]);
+/// Names the plans that paid for calls and says whether they covered all of them.
+fn plans_cover(main: &[CostShare], workers: &[CostShare]) -> Option<String> {
+    let shares = || main.iter().chain(workers);
     let mut plans: Vec<&str> = Vec::new();
     for plan in shares().filter_map(|share| share.plan) {
         if !plans.contains(&plan) {
@@ -742,6 +737,8 @@ fn plans_cover(
     let what = if all { "it" } else { "part of it" };
     match plans.as_slice() {
         [] => None,
+        // Arko groups charges from active workers until their runs finish.
+        plans if plans.contains(&"multiple plans") => Some(format!("Your plans cover {what}")),
         [plan] => Some(format!("The {plan} covers {what}")),
         plans => {
             let names: Vec<&str> = plans
@@ -777,7 +774,7 @@ impl RenderOnce for CostDetails {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        // A part of a part (the main agent's on one plan) is indented.
+        // Indent each payment method under the agents who used it.
         let row_of = |name: &str, inner: bool, amount: String, detail: String| {
             h_flex()
                 .gap_2()
@@ -816,14 +813,7 @@ impl RenderOnce for CostDetails {
             Some(report) => {
                 let billed = report.billed();
                 let api = report.main.api + report.workers.api;
-                // Break down the main agent's charges by payment method when
-                // several apply (for example, after switching to a model on
-                // another plan).
-                let parts = match report.main_parts.as_slice() {
-                    [_, _, ..] => report.main_parts.as_slice(),
-                    _ => std::slice::from_ref(&report.main),
-                };
-                let part = |share: &arko::details::CostShare| match share.plan {
+                let part = |share: &CostShare| match share.plan {
                     Some(_) => format!("≈ {}", figures::dollars(share.api)),
                     None => figures::dollars(share.billed),
                 };
@@ -833,7 +823,7 @@ impl RenderOnce for CostDetails {
                         .child(format!("{} billed", figures::dollars(billed)))
                         .into_any_element(),
                 ];
-                if let Some(covers) = plans_cover(parts, &report.workers) {
+                if let Some(covers) = plans_cover(&report.main_parts, &report.worker_parts) {
                     lines.push(
                         div()
                             .text_xs()
@@ -845,31 +835,29 @@ impl RenderOnce for CostDetails {
                             .into_any_element(),
                     );
                 }
-                // Several parts go under the main agent's name, each named
-                // by its plan.
-                let mut rows: Vec<_> = match parts {
-                    [main] => vec![row(
-                        "Main agent",
-                        part(main),
-                        tokens(main.input, main.output),
-                    )],
-                    parts => std::iter::once(div().text_xs().child("Main agent"))
-                        .chain(parts.iter().map(|share| {
-                            row_of(
-                                share.plan.unwrap_or("Per token"),
-                                true,
-                                part(share),
-                                tokens(share.input, share.output),
-                            )
-                        }))
-                        .collect(),
-                };
-                if report.workers.input + report.workers.output > 0 {
-                    rows.push(row(
-                        "Workers",
-                        part(&report.workers),
-                        tokens(report.workers.input, report.workers.output),
-                    ));
+                let mut rows = Vec::new();
+                for (name, parts) in [
+                    ("Main agent", &report.main_parts),
+                    ("Workers", &report.worker_parts),
+                ] {
+                    let split = parts.len() > 1;
+                    if split {
+                        rows.push(div().text_xs().child(name));
+                    }
+                    for share in parts {
+                        let label = match (split, share.plan) {
+                            (false, _) => name,
+                            (true, Some("multiple plans")) => "Multiple plans",
+                            (true, Some(plan)) => plan,
+                            (true, None) => "Per token",
+                        };
+                        rows.push(row_of(
+                            label,
+                            split,
+                            part(share),
+                            tokens(share.input, share.output),
+                        ));
+                    }
                 }
                 if let Some((tokens, dollars)) = report.embeddings {
                     rows.push(row(
@@ -925,24 +913,32 @@ mod tests {
         let claude = share(Some("Claude plan"), 1_000);
         let chatgpt = share(Some("ChatGPT plan"), 1_000);
         let api = share(None, 1_000);
-        let none = share(None, 0);
         assert_eq!(
-            plans_cover(std::slice::from_ref(&claude), &none).as_deref(),
+            plans_cover(std::slice::from_ref(&claude), &[]).as_deref(),
             Some("The Claude plan covers it")
         );
         assert_eq!(
-            plans_cover(std::slice::from_ref(&claude), &api).as_deref(),
+            plans_cover(std::slice::from_ref(&claude), std::slice::from_ref(&api)).as_deref(),
             Some("The Claude plan covers part of it")
         );
         assert_eq!(
-            plans_cover(&[claude.clone(), chatgpt.clone()], &none).as_deref(),
+            plans_cover(&[claude.clone(), chatgpt.clone()], &[]).as_deref(),
             Some("The Claude and ChatGPT plans cover it")
         );
         assert_eq!(
-            plans_cover(&[claude, api.clone()], &chatgpt).as_deref(),
+            plans_cover(&[claude.clone(), api.clone()], std::slice::from_ref(&chatgpt)).as_deref(),
             Some("The Claude and ChatGPT plans cover part of it")
         );
-        assert_eq!(plans_cover(std::slice::from_ref(&api), &none), None);
+        assert_eq!(
+            plans_cover(std::slice::from_ref(&claude), &[chatgpt, api.clone()]).as_deref(),
+            Some("The Claude and ChatGPT plans cover part of it")
+        );
+        let multiple = share(Some("multiple plans"), 1_000);
+        assert_eq!(
+            plans_cover(std::slice::from_ref(&api), &[multiple]).as_deref(),
+            Some("Your plans cover part of it")
+        );
+        assert_eq!(plans_cover(&[api], &[]), None);
     }
 
     #[test]
