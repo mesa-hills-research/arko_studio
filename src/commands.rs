@@ -241,19 +241,19 @@ pub fn commands() -> Vec<Command> {
             .keys(&["delete", "backspace"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Previous session", SelectPrevious)
+        Command::new(Sessions, "Previous row", SelectPrevious)
             .keys(&["up"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Next session", SelectNext)
+        Command::new(Sessions, "Next row", SelectNext)
             .keys(&["down"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "First session", SelectFirst)
+        Command::new(Sessions, "First row", SelectFirst)
             .keys(&["home"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
-        Command::new(Sessions, "Last session", SelectLast)
+        Command::new(Sessions, "Last row", SelectLast)
             .keys(&["end"])
             .context(LIST_CONTEXT)
             .not_in_palette(),
