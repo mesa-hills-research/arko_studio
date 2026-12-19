@@ -547,14 +547,12 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
         field(cx),
         "Model, Haiku 5.5 · Anthropic API, needs ANTHROPIC_API_KEY"
     );
-    assert!(shows(window, cx, "profile-model-needs"));
     assert_eq!(
         cx.read(|cx| form.read(cx).draft(cx).model),
         Some("claude-haiku-5-5".to_string())
     );
     pick_model(cx, window, "profile-model-button", "sol");
     assert_eq!(field(cx), "Model, GPT-6.1 Sol · OpenAI API");
-    assert!(!shows(window, cx, "profile-model-needs"));
 }
 
 /// A repository's profiles list read only under its root, and the two

@@ -25,6 +25,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::accounts::effort_options;
+use super::fields::{error_bubble, error_bubble_above};
 use crate::backend::account_words::tilde;
 use crate::backend::profiles::{self as store, Entry, List, Profiles};
 use crate::backend::{ModelChoices, SharedBackend};
@@ -1070,13 +1071,6 @@ impl ProfileForm {
             })
     }
 
-    /// Says in a few words what the selected model lacks, when its group
-    /// can't be used ("No key").
-    fn lacks(&self, model: Option<&str>) -> Option<String> {
-        let lack = self.models.as_ref()?.lack(model?)?;
-        Some(crate::backend::lack_words(lack))
-    }
-
     /// Builds the fields in a scrollable area for short windows.
     fn fields(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -1094,40 +1088,55 @@ impl ProfileForm {
             .original
             .as_ref()
             .map(|entry| tilde(&entry.file, self.home.as_deref()));
-        let name = v_flex()
-            .gap_1()
-            .child(caption("Name", cx))
-            .child(Input::new(&self.name).small().aria_label("Name"))
-            .when_some(self.name_problem(cx), |this, problem| {
-                this.child(note("profile-name-problem", problem, danger))
-            });
-        let description = v_flex()
-            .gap_1()
-            .child(caption("Description", cx))
-            .child(
-                Input::new(&self.description)
-                    .small()
-                    .aria_label("Description"),
-            )
-            .when(description_length > MAX_DESCRIPTION, |this| {
-                let words =
-                    format!("{description_length} characters, and the limit is {MAX_DESCRIPTION}.");
-                this.child(note("profile-description-problem", words, danger))
-            });
+        // A problem with a field shows in a bubble over the fields below,
+        // so the form keeps its layout while it's typed in. A model that
+        // can't be used is dimmed, with what it needs in its tooltip.
+        let name_problem = self.name_problem(cx);
+        let name = v_flex().gap_1().child(caption("Name", cx)).child(
+            div()
+                .relative()
+                .child(Input::new(&self.name).small().aria_label("Name"))
+                .when_some(name_problem, |this, problem| {
+                    this.child(error_bubble("profile-name-problem", problem, false, cx))
+                }),
+        );
+        let description = v_flex().gap_1().child(caption("Description", cx)).child(
+            div()
+                .relative()
+                .child(
+                    Input::new(&self.description)
+                        .small()
+                        .aria_label("Description"),
+                )
+                .when(description_length > MAX_DESCRIPTION, |this| {
+                    let words = format!(
+                        "{description_length} characters, and the limit is {MAX_DESCRIPTION}."
+                    );
+                    this.child(error_bubble(
+                        "profile-description-problem",
+                        words,
+                        false,
+                        cx,
+                    ))
+                }),
+        );
         let model = v_flex()
             .gap_1()
             .child(caption("Model", cx))
-            .child(self.model_select.clone())
-            .when_some(self.lacks(draft.model.as_deref()), |this, lacks| {
-                this.child(note("profile-model-needs", lacks, muted))
-            });
-        let effort = v_flex()
-            .gap_1()
-            .child(caption("Effort", cx))
-            .child(self.effort_dropdown(&draft, cx))
-            .when_some(draft.model_problem(), |this, problem| {
-                this.child(note("profile-effort-problem", curly(&problem), danger))
-            });
+            .child(self.model_select.clone());
+        let effort = v_flex().gap_1().child(caption("Effort", cx)).child(
+            div()
+                .relative()
+                .child(self.effort_dropdown(&draft, cx))
+                .when_some(draft.model_problem(), |this, problem| {
+                    this.child(error_bubble(
+                        "profile-effort-problem",
+                        curly(&problem),
+                        false,
+                        cx,
+                    ))
+                }),
+        );
         let fast = v_flex()
             .gap_1()
             .child(self.flag(
@@ -1206,7 +1215,6 @@ impl ProfileForm {
 
 impl Render for ProfileForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let danger = cx.theme().danger;
         let existing = self.original.is_some();
         let delete = Button::new("profile-delete")
             .ghost()
@@ -1238,11 +1246,13 @@ impl Render for ProfileForm {
             .test_support()
             .gap_3()
             .child(self.fields(window, cx))
-            .when_some(self.error.clone(), |this, error| {
-                this.child(note("profile-error", error, danger))
-            })
             .child(
+                // Why Save failed shows in a bubble above the buttons.
                 h_flex()
+                    .relative()
+                    .when_some(self.error.clone(), |this, error| {
+                        this.child(error_bubble_above("profile-error", error, true, cx))
+                    })
                     .gap_2()
                     .justify_between()
                     .child(h_flex().gap_2().when(existing, |this| this.child(delete)))

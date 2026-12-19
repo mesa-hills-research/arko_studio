@@ -172,14 +172,40 @@ pub fn error_bubble(
     end: bool,
     cx: &App,
 ) -> impl IntoElement {
+    bubble(id, error, end, false, cx)
+}
+
+/// Builds an [`error_bubble`] above what it's put in, such as a dialog's
+/// buttons.
+pub fn error_bubble_above(
+    id: impl Into<SharedString>,
+    error: impl Into<SharedString>,
+    end: bool,
+    cx: &App,
+) -> impl IntoElement {
+    bubble(id, error, end, true, cx)
+}
+
+fn bubble(
+    id: impl Into<SharedString>,
+    error: impl Into<SharedString>,
+    end: bool,
+    above: bool,
+    cx: &App,
+) -> impl IntoElement {
     let theme = cx.theme();
     // A box as wide as the widest bubble lets the bubble take the width of
     // its words, past the field's.
     deferred(
         h_flex()
             .absolute()
-            .top_full()
-            .mt_1()
+            .map(|this| {
+                if above {
+                    this.bottom_full().mb_1()
+                } else {
+                    this.top_full().mt_1()
+                }
+            })
             .w(rems(16.))
             .map(|this| {
                 if end {

@@ -1171,17 +1171,16 @@ impl Render for KeyForm {
                         .child(text),
                 )
             })
-            .child(Input::new(&self.key).small())
-            .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .id("key-error")
-                        .test_support()
-                        .text_sm()
-                        .text_color(theme.danger)
-                        .child(error),
-                )
-            })
+            // Why the key was refused shows in a bubble over the buttons, so
+            // the dialog keeps its size.
+            .child(
+                div()
+                    .relative()
+                    .child(Input::new(&self.key).small())
+                    .when_some(self.error.clone(), |this, error| {
+                        this.child(super::fields::error_bubble("key-error", error, false, cx))
+                    }),
+            )
             .child(
                 h_flex()
                     .gap_2()
