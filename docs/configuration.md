@@ -142,6 +142,10 @@ For each skill or server an agent added, the page shows when and why. To remove 
 `.arko/mcp.json` and `.mcp.json` for each recent project. You can see Arko's saved answer for
 each file and clear it with **Forget answer**.
 
+A skill is a folder with a `SKILL.md`, or a Markdown file, whose front matter gives its name and
+description. A skill named like an earlier one gets a number (`pdf-2`), and the same skill found
+twice is read once.
+
 You can switch all built-in skills on or off together or change them individually. Until you use
 a switch, Arko follows the corresponding `ARKO_BUILTIN_SKILLS` or `ARKO_BUILTIN_SKILLS_OFF`
 setting. Changes apply when you open or resume a session. Open sessions keep their current skills.

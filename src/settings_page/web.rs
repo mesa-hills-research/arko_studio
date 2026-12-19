@@ -154,14 +154,9 @@ impl WebPageSettings {
         );
         let served = if self.shared.is_empty() {
             vec![
-                SettingItem::new(
-                    "No session is shared",
-                    SettingField::render(|_, _, _| div()),
-                )
-                .description(
-                    "A shared session’s links and QR code show here, and in its status bar.",
-                )
-                .keywords(["links", "qr code", "new key"]),
+                SettingItem::new("None", SettingField::render(|_, _, _| div()))
+                    .description("Links and QR codes show here once a session is shared.")
+                    .keywords(["links", "qr code", "new key"]),
             ]
         } else {
             self.shared
@@ -194,7 +189,7 @@ impl WebPageSettings {
                 .items([
                     super::switch(
                         "Share every session",
-                        "Each session serves its web page as it opens, as arko --remote does. Off, a session serves it once you share it.",
+                        "Off, a session serves its page once you share it.",
                         |prefs| prefs.web_page.share_by_default,
                         |prefs, on| prefs.web_page.share_by_default = on,
                         defaults.share_by_default,
@@ -203,13 +198,13 @@ impl WebPageSettings {
                     self.address
                         .item("Address", "web-page-address")
                         .description(format!(
-                            "Leave it empty to serve the page on every network this computer is on ({DEFAULT_WEB_PAGE_ADDRESS}), where devices on the same network, a VPN, or Tailscale can open a session’s link. {THIS_COMPUTER_ONLY} keeps it to this computer.",
+                            "Empty serves the page on every network this computer is on ({DEFAULT_WEB_PAGE_ADDRESS}). {THIS_COMPUTER_ONLY} keeps it to this computer.",
                         ))
                         .keywords(["bind", "ip", "network", "remote"]),
                     self.port
                         .item("Port", "web-page-port")
                         .description(format!(
-                            "Left empty, it’s {}, or any free port when that one is taken. A port set here goes to the first session that shares its page, and the others take any free port.",
+                            "Empty uses {}, or any free port. A port set here goes to the first session that shares, and the others take any free port.",
                             arko::remote::DEFAULT_PORT
                         ))
                         .keywords(["bind", "remote"]),

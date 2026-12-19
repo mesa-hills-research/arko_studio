@@ -11,8 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use arko::extension_prefs::{
-    ASK_MCP_ABOUT, ASK_MCP_NAME, ASK_MCP_OFF, CANCEL, REVIEW_SKILLS_ABOUT, REVIEW_SKILLS_NAME,
-    TURN_OFF,
+    ASK_MCP_NAME, ASK_MCP_OFF, CANCEL, REVIEW_SKILLS_ABOUT, REVIEW_SKILLS_NAME, TURN_OFF,
 };
 use arko::extensions::Added;
 use gpui_kit::component::button::{Button, ButtonVariant};
@@ -183,7 +182,6 @@ impl ExtensionsPage {
         SettingGroup::new()
             .key(super::group_key("Approvals", &(revision, approvals)))
             .title("Approvals")
-            .description("What agents may add without asking you.")
             .items([
                 SettingItem::new(
                     ASK_MCP_NAME,
@@ -207,7 +205,6 @@ impl ExtensionsPage {
                             .into_any_element()
                     }),
                 )
-                .description(ASK_MCP_ABOUT)
                 .keywords(["mcp", "servers", "approval", "agent"]),
                 SettingItem::new(
                     REVIEW_SKILLS_NAME,
@@ -331,7 +328,7 @@ impl ExtensionsPage {
                 .key(super::group_key("MCP servers", &revision))
                 .title("MCP servers")
                 .description(
-                    "Programs that give the agents more tools. Agent sessions opened from now on start the servers in these files, and a server named in two is taken from the first. Servers over HTTP are skipped, because Arko talks to servers over standard input and output.",
+                    "Programs that give agents more tools. New sessions start the servers in these files. A server named in two files comes from the first. Servers over HTTP are skipped.",
                 )
                 .items(files),
         ];
@@ -341,7 +338,7 @@ impl ExtensionsPage {
                     .key(super::group_key("Projects’ servers", &revision))
                     .title("Projects’ servers")
                     .description(
-                        "A project’s .arko/mcp.json and .mcp.json would run programs as soon as a session opens in its folder, so Arko asks first and remembers the answer until the file’s servers change.",
+                        "Arko asks before a project’s servers start, and remembers the answer until the file’s servers change.",
                     )
                     .items(projects),
             );
@@ -351,7 +348,7 @@ impl ExtensionsPage {
                 .key(super::group_key("Skills", &revision))
                 .title("Skills")
                 .description(
-                    "Instructions for particular kinds of work, which the agents load when a task calls for them. A skill is a folder with a SKILL.md, or a Markdown file, whose front matter gives its name and description. Arko reads a project’s .agents/skills, .claude/skills, .skills and .arko/skills, then skills in Arko’s folder, ~/.agents/skills and ~/.claude/skills. A skill named as an earlier one gets a number (pdf-2), and the same skill twice is read once.",
+                    "Instructions agents load when a task calls for them. Read from the project’s .agents/skills, .claude/skills, .skills and .arko/skills, then Arko’s folder, ~/.agents/skills and ~/.claude/skills.",
                 )
                 .items(skills),
         );
@@ -359,7 +356,7 @@ impl ExtensionsPage {
             let mut items = vec![builtin_switch(
                 "builtin-skills",
                 "Built-in skills",
-                "Off leaves out all of them, whatever the rows below say.".into(),
+                "Off turns off every skill below.".into(),
                 |prefs| prefs.extensions.builtin_skills_on(),
                 |prefs, on| prefs.extensions.builtin_skills = Some(on),
             )];
@@ -374,7 +371,7 @@ impl ExtensionsPage {
                     .key(super::group_key("Built in", &revision))
                     .title("Built in")
                     .description(
-                        "Skills that come with Arko. A skill of the same name in a folder above replaces one. Sessions opened or resumed from now on get the choice, and one already open keeps its skills.",
+                        "Skills that come with Arko. One of the same name in a folder above replaces it. A change applies to new and resumed sessions.",
                     )
                     .items(items),
             );
@@ -386,12 +383,11 @@ impl ExtensionsPage {
     }
 }
 
-/// Summarizes the servers configured in one file in a single sentence. Each
-/// entry lists the server name and the command it runs or explains why Arko
-/// skips the server.
+/// Lists the servers configured in one file. Each entry gives the server
+/// name and the command it runs or explains why Arko skips the server.
 fn servers_words(servers: &[McpServer]) -> String {
     if servers.is_empty() {
-        return "It sets up no servers.".into();
+        return "No servers".into();
     }
     let names: Vec<String> = servers
         .iter()
@@ -401,7 +397,7 @@ fn servers_words(servers: &[McpServer]) -> String {
             None => format!("{} ({})", server.name, server.command),
         })
         .collect();
-    format!("It sets up {}.", names.join(", "))
+    names.join(", ")
 }
 
 fn file_item(file: &McpFile, home: Option<&Path>) -> SettingItem {
@@ -432,13 +428,13 @@ fn project_item(
     home: Option<&Path>,
 ) -> SettingItem {
     let servers = match &project.servers {
-        Ok(servers) => servers_words(servers),
+        Ok(servers) => format!("{}.", servers_words(servers)),
         Err(why) => why.clone(),
     };
     let answer = match project.approval {
-        Approval::Approved => "Approved, so they start with its sessions.",
-        Approval::Refused => "Refused, so they don’t start.",
-        Approval::NotAsked => "No answer for this config. Its next session asks.",
+        Approval::Approved => " Approved.",
+        Approval::Refused => " Refused.",
+        Approval::NotAsked => " Not asked yet.",
         Approval::Unavailable => "",
     };
     let remembered = matches!(project.approval, Approval::Approved | Approval::Refused);
@@ -461,7 +457,7 @@ fn project_item(
             })
         }),
     )
-    .description(format!("{servers} {answer}"))
+    .description(format!("{servers}{answer}"))
     .keywords(["mcp", ".mcp.json", ".arko/mcp.json", "approval", "project"])
 }
 

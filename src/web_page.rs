@@ -19,9 +19,13 @@ use gpui_kit::*;
 
 use crate::live::LiveSession;
 
-/// The description of what other devices can do on the session page. Both
-/// the status bar popover and Settings › Web page use it.
+/// The description of what other devices can do on the session page, in
+/// Settings › Web page.
 pub const WHAT_IT_ALLOWS: &str = "A device that opens a link waits until you allow it. Then it can follow the session and act in it, sending messages and commands, answering questions and stopping turns. A link works once, for 10 minutes, and New key ends the links and every device’s session. The page isn’t encrypted, so share it only on networks you trust.";
+
+/// The first and last sentences of [`WHAT_IT_ALLOWS`], for the status bar's
+/// popover. Settings › Web page says the rest.
+pub const WHAT_IT_ALLOWS_SHORT: &str = "A device that opens a link waits until you allow it. The page isn’t encrypted, so share it only on networks you trust.";
 
 /// Serves the page at the specified address or on the network by default.
 pub fn share(
@@ -105,18 +109,18 @@ pub fn qr_link(page: &Page) -> Option<&Link> {
 /// Who can open a page other devices reach.
 pub const ON_THIS_NETWORK: &str = "Devices on this network can open the page with these links.";
 
-/// Describes what the page allows. If other devices can reach it, first
-/// explains who can open it.
+/// Describes what the page allows in short. If other devices can reach it,
+/// first explains who can open it.
 pub fn explanation(page: &Page) -> String {
     if qr_link(page).is_some() {
-        format!("{ON_THIS_NETWORK} {WHAT_IT_ALLOWS}")
+        format!("{ON_THIS_NETWORK} {WHAT_IT_ALLOWS_SHORT}")
     } else {
-        WHAT_IT_ALLOWS.to_string()
+        WHAT_IT_ALLOWS_SHORT.to_string()
     }
 }
 
 /// What the panel says when only this computer can open the page.
-pub const HOW_TO_REACH_IT: &str = "Only this computer can open these links. For a phone or another computer, share the page on your network in Settings › Web page (Tailscale’s too), or reach it through an SSH tunnel.";
+pub const HOW_TO_REACH_IT: &str = "Only this computer can open these links. For another device, share the page on your network (Tailscale too), or use an SSH tunnel.";
 
 /// A QR code's text and the width of a module in device pixels.
 type QrKey = (String, u32);
@@ -472,13 +476,14 @@ mod tests {
         // connection isn't encrypted.
         let shared = super::explanation(&page(vec![local.clone(), lan.clone()]));
         assert!(shared.starts_with(super::ON_THIS_NETWORK), "{shared}");
-        assert!(shared.ends_with(super::WHAT_IT_ALLOWS), "{shared}");
-        // For local sharing describe what the page allows in the same
-        // words as Settings › Web page.
-        assert_eq!(
-            super::explanation(&page(vec![local])),
-            super::WHAT_IT_ALLOWS
-        );
+        assert!(shared.ends_with(super::WHAT_IT_ALLOWS_SHORT), "{shared}");
+        // For local sharing, the popover says the first and last of the
+        // sentences Settings › Web page has.
+        let local = super::explanation(&page(vec![local]));
+        assert_eq!(local, super::WHAT_IT_ALLOWS_SHORT);
+        let (first, last) = local.split_at(local.find(" The page").unwrap());
+        assert!(super::WHAT_IT_ALLOWS.starts_with(first));
+        assert!(super::WHAT_IT_ALLOWS.ends_with(last));
     }
 
     #[gpui_kit::test]
