@@ -2457,6 +2457,9 @@ fn the_views_show_more_or_less_of_the_same_feed(cx: &mut TestAppContext) {
     let messages = keys(&view, cx);
     assert!(messages.contains(&RowKey::Count(first_call)));
     assert!(!messages.iter().any(|key| matches!(key, RowKey::Turn(_))));
+    // The count says "calls", as Arko's Quiet rows do.
+    let count = cx.read(|cx| view.read(cx).row_label(RowKey::Count(first_call)));
+    assert_eq!(count.as_ref(), "4 calls");
     // Its count opens to the turn's work as Quiet shows it, under it.
     view.update(cx, |view, cx| view.toggle_count(first_call, cx));
     settle(cx, window);

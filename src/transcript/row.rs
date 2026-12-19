@@ -3835,7 +3835,7 @@ impl TranscriptView {
         let theme = cx.theme();
         let count = self.counts.get(&first).cloned().unwrap_or_default();
         let open = self.counts_open.contains(&first);
-        let words = plural(count.calls, "tool call", "tool calls");
+        let words = plural(count.calls, "call", "calls");
         let mut after = Vec::new();
         if count.failed > 0 {
             after.push(
