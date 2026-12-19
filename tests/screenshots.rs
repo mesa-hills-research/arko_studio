@@ -7614,6 +7614,7 @@ mod shifts {
     struct Control {
         path: Vec<ElementId>,
         kind: Kind,
+        role: Option<gpui_kit::Role>,
     }
 
     /// Names the element at `path` by its Settings group and row, if it has
@@ -7739,7 +7740,8 @@ mod shifts {
                 } else {
                     return None;
                 };
-                Some((element.bounds(), Control { path, kind }))
+                let role = element.role();
+                Some((element.bounds(), Control { path, kind, role }))
             })
             .collect();
         found.sort_by(|(a, _), (b, _)| {
@@ -7869,8 +7871,13 @@ mod shifts {
                     flip(app, window, &control.path);
                     if checked(app, window, &control.path) == was {
                         // A toggle already chosen stays chosen. Choosing
-                        // the others of its group changes it.
-                        if was == Some(true) {
+                        // the others of its group changes it. A switch or
+                        // a checkbox that doesn't flip is a failure.
+                        let toggle = !matches!(
+                            control.role,
+                            Some(gpui_kit::Role::Switch | gpui_kit::Role::CheckBox)
+                        );
+                        if was == Some(true) && toggle {
                             pass.chosen.insert(control.path.clone());
                         }
                         continue;
