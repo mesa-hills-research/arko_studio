@@ -162,7 +162,7 @@ fn the_chip_follows_the_defaults_set_in_settings(cx: &mut TestAppContext) {
 }
 
 /// Checks that adding an OpenRouter key in Settings refreshes the composer's
-/// model list and clears "Needs an OpenRouter key".
+/// model list, where the OpenRouter models were dimmed for want of it.
 #[gpui_kit::test]
 fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
     let group = |name: &str, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
@@ -176,18 +176,15 @@ fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
                 billing: None,
             })
             .collect(),
+        openai_auth: None,
     };
     let backend = FakeBackend::sample("/arko", SystemTime::now())
         .with_models(ModelChoices {
             groups: vec![
+                group("Anthropic · API", None, &[("claude-opus-5-5", "opus")]),
                 group(
-                    "Anthropic API, billed per token",
-                    None,
-                    &[("claude-opus-5-5", "opus")],
-                ),
-                group(
-                    "OpenRouter, billed per token",
-                    Some("an OpenRouter key"),
+                    "OpenRouter · API",
+                    Some("OPENROUTER_API_KEY"),
                     &[("openrouter:moonshotai/kimi-k3", "kimi")],
                 ),
             ],
@@ -198,16 +195,19 @@ fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
     start_on(cx, backend, prefs::Prefs::default());
     let (window, _, _) = settings_window(cx, ACCOUNTS_PAGE, 1400.);
     act(cx, window, |window, cx| window.press("escape", cx));
-    // Whether the composer's model list says the OpenRouter models need
-    // their key.
+    // Whether the composer's model list says the OpenRouter model needs its
+    // key.
     let needs_key = |cx: &mut TestAppContext| {
         act(cx, window, |window, cx| window.click("mode-model", cx));
-        let mut shown = false;
+        let mut needs = false;
         act(cx, window, |window, cx| {
-            shown = window.try_find(("model-needs", 1usize)).is_some();
+            needs = window
+                .find("model-1-0")
+                .label()
+                .is_some_and(|label| label.contains(", needs OPENROUTER_API_KEY"));
             window.press("escape", cx);
         });
-        shown
+        needs
     };
     assert!(needs_key(cx));
     act(cx, window, |window, cx| {
@@ -997,17 +997,17 @@ fn only_the_code_font_offers_monospace_only(cx: &mut TestAppContext) {
     });
 }
 
-/// "Needs an OpenAI key" in the composer's model list opens Models &
-/// accounts on the OpenAI key's row, with the keyboard there.
+/// Models & accounts opens on the row it's asked for, with the keyboard
+/// there.
 #[gpui_kit::test]
-fn a_model_that_needs_a_key_opens_its_row(cx: &mut TestAppContext) {
+fn models_and_accounts_opens_on_an_accounts_row(cx: &mut TestAppContext) {
     start_with(cx, prefs::Prefs::default());
     let (window, workspace) = open(cx, 1300.);
     let view = cx.read(|cx| workspace.read(cx).session_view().clone());
     cx.update(|cx| {
         view.update(cx, |_, cx| {
             cx.emit(crate::session_view::SessionViewEvent::OpenAccounts(Some(
-                "OpenAI, with your API key".into(),
+                "openai",
             )))
         })
     });
@@ -1033,19 +1033,6 @@ fn a_model_that_needs_a_key_opens_its_row(cx: &mut TestAppContext) {
         assert!(window.has_active_dialog(cx));
         assert!(window.try_find("key-form").is_some());
     });
-    assert_eq!(
-        super::accounts::account_for("Claude Code, on your Claude plan"),
-        Some("claude-code")
-    );
-    assert_eq!(
-        super::accounts::account_for("OpenAI, on your ChatGPT plan"),
-        Some("chatgpt")
-    );
-    assert_eq!(
-        super::accounts::account_for("Google Gemini, billed per token"),
-        Some("gemini")
-    );
-    assert_eq!(super::accounts::account_for("Somewhere else"), None);
 }
 
 /// The web page's address and port are checked as typed, and every
@@ -1561,17 +1548,19 @@ pub(super) fn openrouter_models() -> ModelChoices {
     ModelChoices {
         groups: vec![
             ModelGroup {
-                name: "Anthropic API, billed per token".into(),
+                name: "Anthropic · API".into(),
                 needs: None,
                 models: vec![
                     choice("claude-opus-5-5", "opus", "API, $4/$20"),
                     choice("claude-sonnet-5-5", "sonnet", "API, $2/$10"),
                 ],
+                openai_auth: None,
             },
             ModelGroup {
-                name: "OpenRouter, billed per token".into(),
+                name: "OpenRouter · API".into(),
                 needs: None,
                 models: vec![choice("openrouter:moonshotai/kimi-k3", "", "API")],
+                openai_auth: None,
             },
         ],
         default: Some("claude-opus-5-5".into()),
@@ -1622,7 +1611,7 @@ fn the_model_settings_find_a_model_and_browse_openrouter(cx: &mut TestAppContext
     act(cx, window, |window, _| {
         assert_eq!(
             window.find("new-sessions-worker-model-button").label(),
-            Some("Default workers’ model, GLM 5 · OpenRouter")
+            Some("Default workers’ model, GLM 5 · OpenRouter API")
         );
     });
 }
@@ -1937,7 +1926,7 @@ fn the_model_rows_and_openrouter_controls_have_names(cx: &mut TestAppContext) {
         );
         assert_eq!(
             list.find("model-row-2-0").label(),
-            Some("Kimi K3, OpenRouter, API")
+            Some("Kimi K3, OpenRouter API")
         );
         assert_eq!(
             list.find("model-row-2-1").label(),

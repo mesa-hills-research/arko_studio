@@ -239,9 +239,9 @@ dependencies = [
 
 [[package]]
 name = "arko-tui"
-version = "0.28.0"
+version = "0.28.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e4414cc29b28424f955f272317e289dfd147af32945e7b6fe3dc21b75318b64"
+checksum = "cd6321ec1ef80d5fc86755600e5ba162b21fc7f19d8e337ace62c0aecefe01c3"
 dependencies = [
  "apple-native-keyring-store",
  "arko_agents",

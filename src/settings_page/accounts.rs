@@ -43,33 +43,6 @@ pub const ACCOUNTS: [&str; 8] = [
 pub const CHATGPT: &str = "chatgpt";
 pub const CLAUDE_CODE: &str = "claude-code";
 pub const OPENROUTER_SETTINGS: &str = "openrouter-settings";
-/// The model group name that opens the page at OpenRouter's routing
-/// settings.
-pub const OPENROUTER_WAY: &str = "OpenRouter settings";
-
-/// Returns the account required by a group heading in Arko's model list. For
-/// example, "OpenAI, with your API key" requires the OpenAI key and "Claude
-/// Code, on your Claude plan" requires Claude Code.
-pub fn account_for(way: &str) -> Option<&'static str> {
-    let way = way.trim();
-    Some(if way.starts_with("Claude Code") {
-        CLAUDE_CODE
-    } else if way.starts_with("Anthropic") {
-        "anthropic"
-    } else if way.starts_with("OpenAI") && way.contains("ChatGPT") {
-        CHATGPT
-    } else if way.starts_with("OpenAI") {
-        "openai"
-    } else if way.starts_with("Google") || way.starts_with("Gemini") {
-        "gemini"
-    } else if way == OPENROUTER_WAY {
-        OPENROUTER_SETTINGS
-    } else if way.starts_with("OpenRouter") {
-        "openrouter"
-    } else {
-        return None;
-    })
-}
 
 /// The most recent account and model data for the page.
 pub struct AccountsPage {
@@ -480,9 +453,9 @@ impl AccountsPage {
                         |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.model = None),
                     )
                 })
-                .description(self.model_note(chosen.model.as_deref()).unwrap_or_else(|| {
-                    "The main agent’s. Last used is the last session’s model, else one your credentials reach.".into()
-                }))
+                .description(
+                    "The main agent’s. Last used is the last session’s model, else one your credentials reach.",
+                )
                 .keywords(["default model", "main agent"]),
                 SettingItem::new(
                     "Effort",
@@ -517,9 +490,7 @@ impl AccountsPage {
                     )
                 })
                 .description(
-                    self.model_note(chosen.worker_model.as_deref()).unwrap_or_else(|| {
-                        "The model workers use when the main agent doesn’t choose one. A profile or the agent’s own choice wins. Automatic reuses the last session’s workers’ model when Model is Last used. Otherwise, workers use the main model.".into()
-                    }),
+                    "The model workers use when the main agent doesn’t choose one. A profile or the agent’s own choice wins. Automatic reuses the last session’s workers’ model when Model is Last used. Otherwise, workers use the main model.",
                 )
                 .keywords(["workers", "worker model", "default"]),
                 SettingItem::new(
@@ -579,22 +550,6 @@ impl AccountsPage {
                     CACHE_1H_VARIABLE,
                 ]),
             ])
-    }
-
-    /// Describes any missing requirements for the `chosen` model.
-    fn model_note(&self, chosen: Option<&str>) -> Option<String> {
-        let chosen = chosen?;
-        let group = self
-            .models
-            .as_ref()?
-            .groups
-            .iter()
-            .find(|group| group.models.iter().any(|model| model.name == chosen))?;
-        let needs = group.needs.as_ref()?;
-        Some(format!(
-            "{} needs {needs}. Sessions ask for it as they start, or add it above.",
-            arko::models::display_name(chosen)
-        ))
     }
 
     fn keys_group(&self, this: &Entity<Self>) -> SettingGroup {

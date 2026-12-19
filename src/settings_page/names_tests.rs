@@ -116,26 +116,23 @@ fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAp
     let rows_now = rows(cx, &page);
     let described = |at: usize| rows_now[at].clone().unwrap();
     assert_eq!(rows_now.len(), 6, "choice, four ways, the first words");
-    assert_eq!(
-        described(1),
-        ("Haiku 5.5 on the Claude plan".to_string(), None)
-    );
+    assert_eq!(described(1), ("Haiku 5.5 · Claude Plan".to_string(), None));
     assert_eq!(
         described(2),
-        ("GPT-6 Luna on the ChatGPT plan".to_string(), None)
+        ("GPT-6 Luna · ChatGPT Plan".to_string(), None)
     );
     assert_eq!(
         described(3),
         (
-            "Haiku 5.5 with the Anthropic API key".to_string(),
-            Some("No Anthropic API key".to_string())
+            "Haiku 5.5 · Anthropic API".to_string(),
+            Some("No key".to_string())
         )
     );
     assert_eq!(
         described(4),
         (
-            "GPT-6 Luna with the OpenAI API key".to_string(),
-            Some("No OpenAI API key".to_string())
+            "GPT-6 Luna · OpenAI API".to_string(),
+            Some("No key".to_string())
         )
     );
     assert!(rows_now[5].is_none(), "the muted line is an element");
@@ -166,19 +163,19 @@ fn a_way_that_cant_run_says_why(cx: &mut TestAppContext) {
     let backend = sample().with_session_names(
         &[Way::ClaudePlan, Way::ChatGptPlan],
         &[
-            (Way::ClaudePlan, "Claude Code isn't signed in"),
-            (Way::ChatGptPlan, "No ChatGPT login"),
+            (Way::ClaudePlan, "Not signed in"),
+            (Way::ChatGptPlan, "Login doesn't work"),
         ],
     );
     let (_, _, page) = sessions_page(cx, backend);
     let rows_now = rows(cx, &page);
     assert_eq!(
         rows_now[1].clone().unwrap().1.as_deref(),
-        Some("Claude Code isn’t signed in")
+        Some("Not signed in")
     );
     assert_eq!(
         rows_now[2].clone().unwrap().1.as_deref(),
-        Some("No ChatGPT login")
+        Some("Login doesn’t work")
     );
     assert_eq!(rows_now[3].clone().unwrap().1, None);
 }
@@ -266,24 +263,21 @@ fn the_controls_of_a_way_are_named_for_it(cx: &mut TestAppContext) {
         assert_eq!(claude.role(), Some(gpui_kit::Role::CheckBox));
         assert_eq!(
             claude.label(),
-            Some("Name sessions with Haiku 5.5 on the Claude plan")
+            Some("Name sessions with Haiku 5.5 · Claude Plan")
         );
         assert_eq!(claude.checked(), Some(true));
         let key = window.find(("name-way", 2usize));
         assert_eq!(
             key.label(),
-            Some("Name sessions with Haiku 5.5 with the Anthropic API key")
+            Some("Name sessions with Haiku 5.5 · Anthropic API")
         );
         assert_eq!(key.checked(), Some(false));
         let up = window.find(("name-up", 1usize));
         assert_eq!(up.role(), Some(gpui_kit::Role::Button));
-        assert_eq!(
-            up.label(),
-            Some("Try GPT-6 Luna on the ChatGPT plan earlier")
-        );
+        assert_eq!(up.label(), Some("Try GPT-6 Luna · ChatGPT Plan earlier"));
         assert_eq!(
             window.find(("name-down", 0usize)).label(),
-            Some("Try Haiku 5.5 on the Claude plan later")
+            Some("Try Haiku 5.5 · Claude Plan later")
         );
     });
 }

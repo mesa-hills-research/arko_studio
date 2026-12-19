@@ -20,6 +20,27 @@ use crate::tests::act;
 
 use std::sync::Arc;
 
+/// A profile's model may name the default OpenAI way with its prefix, as a
+/// worker takes it, and the menu lists it without one.
+#[test]
+fn a_profile_can_name_the_default_way_explicitly() {
+    let status = arko::remote::Models {
+        openai_auth: Some(arko::OpenAiAuth::ApiKey.describe().into()),
+        reachable: vec!["chatgpt".into()],
+        ..Default::default()
+    };
+    let groups = arko::models::menu(&status, |name| arko::models::needs(&status, name));
+    let models = ModelChoices::from_arko(groups, &status);
+    for name in ["sol", "openai:sol", "openai:gpt-6.2-sol"] {
+        assert_eq!(
+            super::profiles::needs_of(&models, name).as_deref(),
+            Some("OPENAI_API_KEY"),
+            "{name}"
+        );
+    }
+    assert_eq!(super::profiles::needs_of(&models, "chatgpt:sol"), None);
+}
+
 /// Starts the app with three user profiles from the fake backend.
 fn start_with_profiles(cx: &mut TestAppContext, profiles: Profiles) -> Arc<FakeBackend> {
     start_on(
@@ -428,9 +449,10 @@ fn a_file_edited_elsewhere_shows_after_the_window_regains_focus(cx: &mut TestApp
     assert!(!shows(window, cx, ("edit-profile", 2usize)));
 }
 
-/// Checks that a model's key requirement appears in its row and in the
-/// editor. Project profiles appear as read-only entries under their folders
-/// alongside unreadable files.
+/// Checks that a model's key requirement is in the tooltip and accessible
+/// name of its row's button and of the editor's model field. Project
+/// profiles appear as read-only entries under their folders alongside
+/// unreadable files.
 #[gpui_kit::test]
 fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAppContext) {
     let mut profiles = Profiles::sample(Path::new("/arko"));
@@ -456,24 +478,27 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
     let models = ModelChoices {
         groups: vec![
             ModelGroup {
-                name: "Anthropic API, billed per token".into(),
+                name: "Anthropic · API".into(),
                 needs: Some("ANTHROPIC_API_KEY".into()),
                 models: vec![ModelChoice {
                     name: "claude-haiku-5-5".into(),
                     alias: "haiku".into(),
                     billing: None,
                 }],
+                openai_auth: None,
             },
             ModelGroup {
-                name: "OpenAI, with your API key".into(),
+                name: "OpenAI · API".into(),
                 needs: None,
                 models: vec![ModelChoice {
                     name: "gpt-6.1-sol".into(),
                     alias: "sol".into(),
                     billing: None,
                 }],
+                openai_auth: Some(arko::OpenAiAuth::ApiKey),
             },
         ],
+        openai_auth: Some(arko::OpenAiAuth::ApiKey),
         ..ModelChoices::default()
     };
     let backend = FakeBackend::sample("/arko", SystemTime::now())
@@ -486,7 +511,8 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
     assert!(shows(window, cx, ("edit-profile", 2usize)));
     assert!(!shows(window, cx, ("edit-profile", 3usize)));
     assert!(shows(window, cx, ("show-profile", 0usize)));
-    // The project's lint profile uses haiku and needs a key.
+    // The project's lint profile uses haiku and needs a key, which its
+    // row's button says.
     let words = cx.read(|cx| {
         let page = page.read(cx);
         let profiles = page.profiles().unwrap();
@@ -494,19 +520,38 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
     });
     assert_eq!(
         words,
-        "Runs the linter. Runs on haiku. In .agents/profiles. Needs ANTHROPIC_API_KEY, so workers can’t use it yet."
+        "Runs the linter. Runs on haiku. In .agents/profiles."
     );
-    // The editor says it under the model.
+    act(cx, window, |window, _| {
+        assert_eq!(
+            window.find(("show-profile", 0usize)).label(),
+            Some("Show the file in the file manager, Haiku 5.5 needs ANTHROPIC_API_KEY")
+        );
+    });
+    // So does the editor's model field.
     act(cx, window, |window, cx| window.click("add-profile", cx));
     let form = editor(cx, &page);
+    let field = |cx: &mut TestAppContext| {
+        let mut label = None;
+        act(cx, window, |window, _| {
+            label = window
+                .find("profile-model-button")
+                .label()
+                .map(str::to_string)
+        });
+        label.unwrap()
+    };
     pick_model(cx, window, "profile-model-button", "haiku");
-    assert!(shows(window, cx, "profile-model-needs"));
+    assert_eq!(
+        field(cx),
+        "Model, Haiku 5.5 · Anthropic API, needs ANTHROPIC_API_KEY"
+    );
     assert_eq!(
         cx.read(|cx| form.read(cx).draft(cx).model),
         Some("claude-haiku-5-5".to_string())
     );
     pick_model(cx, window, "profile-model-button", "sol");
-    assert!(!shows(window, cx, "profile-model-needs"));
+    assert_eq!(field(cx), "Model, GPT-6.1 Sol · OpenAI API");
 }
 
 /// A repository's profiles list read only under its root, and the two
@@ -674,7 +719,7 @@ fn the_editor_picks_a_model_from_openrouters_catalog(cx: &mut TestAppContext) {
         assert!(window.try_find("openrouter-browser").is_none());
         assert_eq!(
             window.find("profile-model-button").label(),
-            Some("Model, DeepSeek V4 · OpenRouter")
+            Some("Model, DeepSeek V4 · OpenRouter API")
         );
     });
 }

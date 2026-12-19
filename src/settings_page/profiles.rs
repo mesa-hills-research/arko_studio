@@ -82,7 +82,7 @@ impl ProfilesPage {
     /// Returns the row text for `entry` (tests).
     #[cfg(test)]
     pub fn row_words(&self, entry: &Entry) -> String {
-        entry_words(entry, self.models.as_ref())
+        entry_words(entry)
     }
 
     /// Returns the open editor, if any.
@@ -355,21 +355,27 @@ impl ProfilesPage {
             .map(|(ix, entry)| {
                 let (page, edited) = (this.clone(), entry.clone());
                 let name = entry.profile.name.clone();
+                let needs = model_needs(entry, self.models.as_ref());
                 SettingItem::new(
                     entry.profile.name.clone(),
                     SettingField::render(move |_, _, _| {
                         let (page, entry) = (page.clone(), edited.clone());
+                        let edit = format!("Edit the profile {}", entry.profile.name);
                         Button::new(("edit-profile", ix))
                             .outline()
                             .small()
                             .label("Edit")
-                            .accessibility_label(format!("Edit the profile {}", entry.profile.name))
+                            .accessibility_label(match &needs {
+                                Some(needs) => format!("{edit}, {needs}"),
+                                None => edit,
+                            })
+                            .when_some(needs.clone(), |this, needs| this.tooltip(needs))
                             .on_click(move |_, window, cx| {
                                 ProfilesPage::edit(&page, Some(entry.clone()), window, cx)
                             })
                     }),
                 )
-                .description(entry_words(entry, self.models.as_ref()))
+                .description(entry_words(entry))
                 .keywords(entry_keywords(entry, &name))
             })
             .collect();
@@ -398,8 +404,8 @@ impl ProfilesPage {
 }
 
 /// Describes the profile's purpose, model, and other settings, then reports
-/// any problem with the model.
-fn entry_words(entry: &Entry, models: Option<&ModelChoices>) -> String {
+/// any problem with the model's name.
+fn entry_words(entry: &Entry) -> String {
     let profile = &entry.profile;
     let mut words = vec![with_stop(&profile.description)];
     // The model as the terminal writes it in as few characters.
@@ -429,12 +435,18 @@ fn entry_words(entry: &Entry, models: Option<&ModelChoices>) -> String {
     if let Some(note) = &entry.note {
         words.push(curly(&with_stop(note)));
     }
-    if let (Some(models), Some(model)) = (models, &profile.model)
-        && let Some(needs) = needs_of(models, model)
-    {
-        words.push(format!("Needs {needs}, so workers can’t use it yet."));
-    }
     words.join(" ")
+}
+
+/// Says what the profile's model needs that isn't there, for its row's
+/// tooltip and accessible name ("Haiku 5.5 needs ANTHROPIC_API_KEY").
+fn model_needs(entry: &Entry, models: Option<&ModelChoices>) -> Option<String> {
+    let model = entry.profile.model.as_deref()?;
+    let needs = needs_of(models?, model)?;
+    Some(format!(
+        "{} needs {needs}",
+        arko::models::display_name(model)
+    ))
 }
 
 /// Lists the project's profile folders. Includes the older
@@ -475,17 +487,7 @@ fn with_stop(text: &str) -> String {
 /// Looks up unmet requirements in the model group for `chosen`. Accepts a
 /// model name or alias as in `/model`.
 pub fn needs_of(models: &ModelChoices, chosen: &str) -> Option<String> {
-    models
-        .groups
-        .iter()
-        .find(|group| {
-            group
-                .models
-                .iter()
-                .any(|model| model.name == chosen || model.alias == chosen)
-        })?
-        .needs
-        .clone()
+    models.listed(chosen)?.0.needs.clone()
 }
 
 /// Builds read-only rows for a project's profiles. Each has a button to
@@ -502,13 +504,14 @@ fn project_items(
         .enumerate()
         .map(|(ix, entry)| {
             let file = entry.file.clone();
+            let needs = model_needs(entry, models);
             SettingItem::new(
                 entry.profile.name.clone(),
                 SettingField::render(move |_, _, _| {
-                    reveal_button(("show-profile", group * 1000 + ix), &file)
+                    reveal_button(("show-profile", group * 1000 + ix), &file, needs.as_deref())
                 }),
             )
-            .description(entry_words(entry, models))
+            .description(entry_words(entry))
             .keywords(entry_keywords(entry, &entry.profile.name))
         })
         .collect();
@@ -527,7 +530,9 @@ fn unreadable_item(ix: usize, problem: &store::Unreadable, home: Option<&Path>) 
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        SettingField::render(move |_, _, _| reveal_button(("show-profile", ix + 100_000), &file)),
+        SettingField::render(move |_, _, _| {
+            reveal_button(("show-profile", ix + 100_000), &file, None)
+        }),
     )
     .description(format!(
         "{} can’t be used ({}).",
@@ -537,15 +542,26 @@ fn unreadable_item(ix: usize, problem: &store::Unreadable, home: Option<&Path>) 
     .keywords(["worker", "profile", "unreadable"])
 }
 
-/// Builds a button that reveals `file` in the file manager.
-fn reveal_button(id: (&'static str, usize), file: &Path) -> Button {
+/// Builds a button that reveals `file` in the file manager. Its tooltip and
+/// accessible name end with what the profile's model `needs`, if anything.
+fn reveal_button(id: (&'static str, usize), file: &Path, needs: Option<&str>) -> Button {
     let file = file.to_path_buf();
+    let (tooltip, spoken) = match needs {
+        Some(needs) => (
+            format!("Show in the file manager\n{needs}"),
+            format!("Show the file in the file manager, {needs}"),
+        ),
+        None => (
+            "Show in the file manager".to_string(),
+            "Show the file in the file manager".to_string(),
+        ),
+    };
     Button::new(id)
         .ghost()
         .small()
         .icon(IconName::FolderOpen)
-        .tooltip("Show in the file manager")
-        .accessibility_label("Show the file in the file manager")
+        .tooltip(tooltip)
+        .accessibility_label(spoken)
         .on_click(move |_, _, cx| cx.reveal_path(&file))
 }
 
@@ -1044,16 +1060,6 @@ impl ProfileForm {
             })
     }
 
-    /// Describes any unmet requirements for the selected model in the
-    /// editor.
-    fn needs_words(&self, model: Option<&str>) -> Option<String> {
-        let model = model?;
-        let needs = needs_of(self.models.as_ref()?, model)?;
-        let name = arko::models::display_name(model);
-        let page = super::PAGES[super::ACCOUNTS_PAGE];
-        Some(format!("{name} needs {needs}. Add it under {page}."))
-    }
-
     /// Builds the fields in a scrollable area for short windows.
     fn fields(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -1094,10 +1100,7 @@ impl ProfileForm {
         let model = v_flex()
             .gap_1()
             .child(caption("Model", cx))
-            .child(self.model_select.clone())
-            .when_some(self.needs_words(draft.model.as_deref()), |this, words| {
-                this.child(note("profile-model-needs", words, muted))
-            });
+            .child(self.model_select.clone());
         let effort = v_flex()
             .gap_1()
             .child(caption("Effort", cx))

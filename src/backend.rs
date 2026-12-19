@@ -269,13 +269,16 @@ pub enum Launch {
 /// or the Anthropic API).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelGroup {
-    /// The heading in the model picker, for example "Claude Code, on your
-    /// Claude plan".
+    /// Arko's heading in the model picker, for example "Anthropic · Claude
+    /// Plan".
     pub name: String,
     /// Any unmet requirement that prevents users from selecting models in
     /// this group.
     pub needs: Option<String>,
     pub models: Vec<ModelChoice>,
+    /// How an OpenAI group's models reach OpenAI, or `None` for another
+    /// provider's group.
+    pub openai_auth: Option<arko::OpenAiAuth>,
 }
 
 /// A model in a [`ModelGroup`].
@@ -295,8 +298,9 @@ pub struct ModelChoice {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ModelChoices {
     pub groups: Vec<ModelGroup>,
-    /// Arko's default for plain OpenAI names, including models outside the menu.
-    pub openai_auth: Option<String>,
+    /// Arko's default for plain OpenAI names, including models outside the
+    /// menu. `None` when the session has neither OpenAI credential.
+    pub openai_auth: Option<arko::OpenAiAuth>,
     /// The starting model if the user doesn't choose one.
     pub default: Option<String>,
     /// Why Arko didn't default to the last session's model when a required
@@ -311,12 +315,15 @@ impl ModelChoices {
         Self::from_arko(groups, models)
     }
 
-    /// Adds Arko's billing labels to a menu without changing model names or requirements.
+    /// Adds Arko's billing labels and each group's OpenAI way to a menu
+    /// without changing model names or requirements.
     pub fn from_arko(groups: Vec<arko::models::ModelGroup>, models: &arko::remote::Models) -> Self {
+        let default = arko::models::openai_auth(models);
         Self {
             groups: groups
                 .into_iter()
                 .map(|group| ModelGroup {
+                    openai_auth: group.openai_auth(default),
                     name: group.name,
                     needs: group.needs,
                     models: group
@@ -330,17 +337,72 @@ impl ModelChoices {
                         .collect(),
                 })
                 .collect(),
-            openai_auth: models.openai_auth.clone(),
+            openai_auth: default,
             ..Self::default()
         }
     }
 
-    /// Returns whether `name` belongs to a group with no unmet
-    /// requirements.
-    pub fn usable(&self, name: &str) -> bool {
-        self.groups.iter().any(|group| {
-            group.needs.is_none() && group.models.iter().any(|model| model.name == name)
+    /// Finds the row for `name`, an ID or alias as `/model` takes it. Arko
+    /// lists the models of the way for plain OpenAI names without a prefix,
+    /// unless an agent's model names it. So an OpenAI name with its way's
+    /// prefix also finds the row listed without one, and a plain name finds
+    /// its way's row listed with one.
+    pub(crate) fn listed(&self, name: &str) -> Option<(&ModelGroup, &ModelChoice)> {
+        let find = |name: &str, way: Option<arko::OpenAiAuth>| {
+            self.groups
+                .iter()
+                .filter(|group| way.is_none() || group.openai_auth == way)
+                .find_map(|group| {
+                    group
+                        .models
+                        .iter()
+                        .find(|model| {
+                            model.name == name || (!model.alias.is_empty() && model.alias == name)
+                        })
+                        .map(|model| (group, model))
+                })
+        };
+        find(name, None).or_else(|| match openai_way(name) {
+            Some((way, plain)) => find(plain, Some(way)),
+            None => {
+                let way = self.plain_way()?;
+                find(&format!("{}{name}", way.prefix()), Some(way))
+            }
         })
+    }
+
+    /// Returns the way of OpenAI models named without a prefix, that of the
+    /// OpenAI group listing such names. That is the session default, or the
+    /// ChatGPT plan's without one.
+    fn plain_way(&self) -> Option<arko::OpenAiAuth> {
+        self.groups.iter().find_map(|group| {
+            group.openai_auth.filter(|_| {
+                group
+                    .models
+                    .iter()
+                    .any(|model| openai_way(&model.name).is_none())
+            })
+        })
+    }
+
+    /// Returns the name a new session keeps for `name`, with what its group
+    /// needs that isn't there. That is the listed row's ID, with the OpenAI
+    /// way's prefix only when `name` gives one. Returns `None` for a model
+    /// the menu doesn't list.
+    pub(crate) fn resolve(&self, name: &str) -> Option<(String, Option<&str>)> {
+        let (group, row) = self.listed(name)?;
+        let id = match (openai_way(name), openai_way(&row.name)) {
+            (Some((way, _)), None) => format!("{}{}", way.prefix(), row.name),
+            (None, Some((_, id))) => id.to_string(),
+            _ => row.name.clone(),
+        };
+        Some((id, group.needs.as_deref()))
+    }
+
+    /// Returns whether `name` belongs to a group with no unmet requirements.
+    pub fn usable(&self, name: &str) -> bool {
+        self.listed(name)
+            .is_some_and(|(group, _)| group.needs.is_none())
     }
 
     /// Returns the billing label shown beside `name` in the model list.
@@ -352,22 +414,25 @@ impl ModelChoices {
     /// supplies the label or returns `None` if it can't resolve the model.
     /// Only OpenAI models that use an API key incur per-token charges.
     pub fn billing(&self, name: &str) -> Option<String> {
-        let listed = self
-            .groups
-            .iter()
-            .flat_map(|group| &group.models)
-            .find(|model| model.name == name);
-        match listed {
-            Some(model) => model.billing.clone(),
+        match self.listed(name) {
+            Some((_, model)) => model.billing.clone(),
             None => {
                 let models = arko::remote::Models {
-                    openai_auth: self.openai_auth.clone(),
+                    openai_auth: self.openai_auth.map(|way| way.describe().into()),
                     ..Default::default()
                 };
                 arko::models::billing(&models, name)
             }
         }
     }
+}
+
+/// Returns the OpenAI way that `name` names with its prefix (`chatgpt:` or
+/// `openai:`), and the name without it.
+fn openai_way(name: &str) -> Option<(arko::OpenAiAuth, &str)> {
+    [arko::OpenAiAuth::ChatGpt, arko::OpenAiAuth::ApiKey]
+        .into_iter()
+        .find_map(|way| name.strip_prefix(way.prefix()).map(|plain| (way, plain)))
 }
 
 impl From<arko::models::NewSessionModels> for ModelChoices {
@@ -1181,8 +1246,8 @@ impl FakeBackend {
                     missing: vec![
                         (Way::ClaudePlan, None),
                         (Way::ChatGptPlan, None),
-                        (Way::ClaudeKey, Some("No Anthropic API key".into())),
-                        (Way::OpenAiKey, Some("No OpenAI API key".into())),
+                        (Way::ClaudeKey, Some("No key".into())),
+                        (Way::OpenAiKey, Some("No key".into())),
                     ],
                 },
                 names_saved: Vec::new(),
@@ -1280,7 +1345,7 @@ impl FakeBackend {
     pub fn with_default_model(mut self, model: Option<String>) -> Self {
         self.models = ModelChoices {
             groups: vec![ModelGroup {
-                name: "Anthropic API, billed per token".into(),
+                name: "Anthropic · API".into(),
                 needs: None,
                 models: [
                     ("claude-opus-5-5", "opus", "API, $4/$20"),
@@ -1293,6 +1358,7 @@ impl FakeBackend {
                     billing: Some(billing.into()),
                 })
                 .collect(),
+                openai_auth: None,
             }],
             default: model,
             ..ModelChoices::default()
@@ -1430,9 +1496,9 @@ impl FakeBackend {
         self.with_state(|state| state.catalog_asks)
     }
 
-    /// Makes a model group available when the user sets its provider's key,
-    /// as in Arko's model list. For example, the OpenRouter key enables
-    /// "OpenRouter, billed per token".
+    /// Makes a model group available when the user sets the key it needs,
+    /// as in Arko's model list. For example, the OpenRouter key enables a
+    /// group that needs OPENROUTER_API_KEY.
     pub fn with_groups_following_keys(mut self) -> Self {
         self.groups_follow_keys = true;
         self
@@ -1545,7 +1611,7 @@ impl Backend for FakeBackend {
             self.with_state(|state| {
                 for group in &mut models.groups {
                     let key_set = state.accounts.keys.iter().any(|row| {
-                        row.masked.is_some() && group.name.starts_with(row.key.provider)
+                        row.masked.is_some() && group.needs.as_deref() == Some(row.key.name)
                     });
                     if key_set {
                         group.needs = None;
@@ -2098,26 +2164,92 @@ mod tests {
         use arko::OpenAiAuth::{ApiKey, ChatGpt};
 
         for (auth, available, missing, needs) in [
-            (ChatGpt, "openai", "gpt-6.2-sol", "a ChatGPT login"),
-            (ApiKey, "chatgpt", "gpt-6.2-sol", "OPENAI_API_KEY"),
-            (ChatGpt, "chatgpt", "openai:gpt-6.2-sol", "OPENAI_API_KEY"),
-            (ApiKey, "openai", "chatgpt:gpt-6.2-sol", "a ChatGPT login"),
+            (ChatGpt, ApiKey, "gpt-6.2-sol", "a ChatGPT login"),
+            (ApiKey, ChatGpt, "gpt-6.2-sol", "OPENAI_API_KEY"),
+            (ChatGpt, ChatGpt, "openai:gpt-6.2-sol", "OPENAI_API_KEY"),
+            (ApiKey, ApiKey, "chatgpt:gpt-6.2-sol", "a ChatGPT login"),
         ] {
             let menu = ModelChoices::for_session(&arko::remote::Models {
                 openai_auth: Some(auth.describe().into()),
-                reachable: vec![available.into()],
+                reachable: vec![available.prefix().trim_end_matches(':').into()],
                 ..Default::default()
             });
+            assert_eq!(menu.openai_auth, Some(auth));
             let groups = menu
                 .groups
                 .iter()
-                .filter(|g| g.name.starts_with("OpenAI"))
+                .filter(|group| group.openai_auth.is_some())
                 .collect::<Vec<_>>();
             assert_eq!(groups.len(), 2);
             assert!(groups[0].needs.is_none());
+            assert_eq!(groups[0].openai_auth, Some(available));
             assert_eq!(groups[1].needs.as_deref(), Some(needs));
             assert!(groups[1].models.iter().any(|m| m.name == missing));
             assert!(!menu.usable(missing));
+        }
+    }
+
+    /// An OpenAI model is found with or without its way's prefix, in the
+    /// group of that way, whichever form Arko lists it in.
+    #[test]
+    fn an_openai_name_finds_its_row_in_either_form() {
+        use arko::OpenAiAuth::{ApiKey, ChatGpt};
+
+        for (auth, current) in [
+            (ChatGpt, ""),
+            (ApiKey, ""),
+            (ChatGpt, "chatgpt:gpt-6.2-sol"),
+            (ApiKey, "openai:gpt-6.2-sol"),
+        ] {
+            let menu = ModelChoices::for_session(&arko::remote::Models {
+                main: current.into(),
+                openai_auth: Some(auth.describe().into()),
+                reachable: vec!["chatgpt".into(), "openai".into()],
+                ..Default::default()
+            });
+            let way_of = |name: &str| menu.listed(name).map(|(group, _)| group.openai_auth);
+            for (name, way) in [
+                ("sol", auth),
+                ("gpt-6.2-sol", auth),
+                ("chatgpt:sol", ChatGpt),
+                ("chatgpt:gpt-6.2-sol", ChatGpt),
+                ("openai:sol", ApiKey),
+                ("openai:gpt-6.2-sol", ApiKey),
+            ] {
+                assert_eq!(way_of(name), Some(Some(way)), "{auth:?} {current} {name}");
+            }
+            assert_eq!(way_of("opus"), Some(None));
+            assert_eq!(way_of("chatgpt:opus"), None);
+            // A new session keeps the way given and expands the alias.
+            let kept = |name: &str| menu.resolve(name).map(|(name, _)| name);
+            assert_eq!(kept("sol").as_deref(), Some("gpt-6.2-sol"));
+            assert_eq!(kept("chatgpt:sol").as_deref(), Some("chatgpt:gpt-6.2-sol"));
+            assert_eq!(kept("openai:sol").as_deref(), Some("openai:gpt-6.2-sol"));
+            assert_eq!(kept("cc:opus").as_deref(), Some("cc:claude-opus-5-5"));
+        }
+    }
+
+    /// Without an OpenAI credential, Arko lists plain names in the ChatGPT
+    /// plan's group, and a plain name finds its row there in either form.
+    #[test]
+    fn without_a_default_plain_names_are_the_plan_groups() {
+        use arko::OpenAiAuth::ChatGpt;
+
+        let status = arko::remote::Models {
+            main: "chatgpt:gpt-6.2-sol".into(),
+            ..Default::default()
+        };
+        let menu = ModelChoices::for_session(&status);
+        assert_eq!(menu.openai_auth, None);
+        let way_of = |name: &str| menu.listed(name).map(|(group, _)| group.openai_auth);
+        for name in [
+            "chatgpt:sol",
+            "sol",
+            "gpt-6.2-sol",
+            "astra",
+            "chatgpt:astra",
+        ] {
+            assert_eq!(way_of(name), Some(Some(ChatGpt)), "{name}");
         }
     }
 
@@ -2128,13 +2260,14 @@ mod tests {
     fn a_listed_model_is_billed_as_its_entry_says() {
         let choices = ModelChoices {
             groups: vec![ModelGroup {
-                name: "Anthropic API, billed per token".into(),
+                name: "Anthropic · API".into(),
                 needs: None,
                 models: vec![ModelChoice {
                     name: "claude-opus-5-5".into(),
                     alias: "opus".into(),
                     billing: Some("API, $1/$2".into()),
                 }],
+                openai_auth: None,
             }],
             ..ModelChoices::default()
         };

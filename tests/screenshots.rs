@@ -614,10 +614,7 @@ fn settings_names_window(mode: ThemeMode, ways: &[arko_studio::backend::Way]) ->
     use arko_studio::backend::Way;
     let backend = FakeBackend::sample("/arko", SystemTime::now()).with_session_names(
         ways,
-        &[
-            (Way::ClaudeKey, "No Anthropic API key"),
-            (Way::OpenAiKey, "No OpenAI API key"),
-        ],
+        &[(Way::ClaudeKey, "No key"), (Way::OpenAiKey, "No key")],
     );
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
     let mut settings = Prefs::default();
@@ -830,8 +827,9 @@ fn settings_profile_editor_narrow_dark() {
 
 /// The models of the profile screenshots. Claude needs a key, OpenAI doesn't.
 fn profile_models() -> arko_studio::backend::ModelChoices {
+    use arko::OpenAiAuth::ApiKey;
     use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
-    let group = |name: &str, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
+    let group = |name: &str, needs: Option<&str>, way, models: &[(&str, &str)]| ModelGroup {
         name: name.into(),
         needs: needs.map(str::to_string),
         models: models
@@ -842,16 +840,24 @@ fn profile_models() -> arko_studio::backend::ModelChoices {
                 billing: None,
             })
             .collect(),
+        openai_auth: way,
     };
     ModelChoices {
         groups: vec![
             group(
-                "Anthropic API, billed per token",
+                "Anthropic · API",
                 Some("ANTHROPIC_API_KEY"),
+                None,
                 &[("claude-opus-5-5", "opus"), ("claude-haiku-5-5", "haiku")],
             ),
-            group("OpenAI, with your API key", None, &[("gpt-6.1-sol", "sol")]),
+            group(
+                "OpenAI · API",
+                None,
+                Some(ApiKey),
+                &[("gpt-6.1-sol", "sol")],
+            ),
         ],
+        openai_auth: Some(ApiKey),
         ..ModelChoices::default()
     }
 }
@@ -5538,45 +5544,46 @@ fn renaming_dark() {
     goldens().assert("renaming-dark", &renaming(ThemeMode::Dark));
 }
 
-/// Shows a new session's model list. Claude via API key comes first,
-/// followed by OpenRouter with a settings button, recent models, and a row
-/// that opens the full catalog.
+/// Arko's model list for the session `status`, as `/model` offers it.
+/// `claude_code` says whether Claude Code is installed and signed in, which
+/// Arko would otherwise ask this computer.
+fn arko_menu(status: &arko::remote::Models, claude_code: bool) -> Vec<arko::models::ModelGroup> {
+    arko::models::menu(status, |name| {
+        if name.starts_with("cc:") {
+            (!claude_code).then(|| "Claude Code installed".to_string())
+        } else {
+            arko::models::needs(status, name)
+        }
+    })
+}
+
+/// Shows a new session's model list with Arko's models. Both OpenAI ways
+/// come first, followed by OpenRouter with a settings button and its recent
+/// models. The ways without a credential are dimmed at the end.
 fn model_popover(mode: ThemeMode) -> Screenshot {
-    use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
+    use arko_studio::backend::ModelChoices;
     use gpui_kit::test::TestWindowExt as _;
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
     let mut settings = Prefs::default();
     settings.appearance.theme_mode = mode;
     settings.appearance.motion = Motion::Off;
-    // Billed at prices of the test's own, so a change to Arko's leaves the
-    // golden as it is.
-    let choice = |name: &str, alias: &str, billing: &str| ModelChoice {
-        name: name.into(),
-        alias: alias.into(),
-        billing: Some(billing.into()),
+    let status = arko::remote::Models {
+        openai_auth: Some(arko::OpenAiAuth::ChatGpt.describe().into()),
+        reachable: ["chatgpt", "openai", "openrouter"].map(String::from).into(),
+        recent: ["openrouter:moonshotai/kimi-k3", "openrouter:z-ai/glm-5"]
+            .map(String::from)
+            .into(),
+        ..Default::default()
     };
-    let backend = FakeBackend::sample("/arko", SystemTime::now()).with_models(ModelChoices {
-        groups: vec![
-            ModelGroup {
-                name: "Anthropic API, billed per token".into(),
-                needs: None,
-                models: vec![
-                    choice("claude-opus-5-5", "opus", "API, $4/$20"),
-                    choice("claude-sonnet-5-5", "sonnet", "API, $2/$10"),
-                ],
-            },
-            ModelGroup {
-                name: "OpenRouter, billed per token".into(),
-                needs: None,
-                models: vec![
-                    choice("openrouter:moonshotai/kimi-k3", "", "API"),
-                    choice("openrouter:z-ai/glm-5", "", "API"),
-                ],
-            },
-        ],
-        default: Some("claude-opus-5-5".into()),
-        ..ModelChoices::default()
-    });
+    let backend = FakeBackend::sample("/arko", SystemTime::now()).with_models(ModelChoices::from(
+        arko::models::NewSessionModels {
+            groups: arko_menu(&status, false),
+            openai_auth: Some(arko::OpenAiAuth::ChatGpt),
+            main: Some("gpt-6.2-sol".into()),
+            worker: None,
+            note: None,
+        },
+    ));
     let startup = Startup::for_tests(Arc::new(backend))
         .with_prefs(settings)
         .with_fonts(fonts::bundled());
@@ -5611,51 +5618,39 @@ fn model_popover_started(mode: ThemeMode, pick: Option<&'static str>) -> Screens
     model_popover_themed(mode, pick, None)
 }
 
+/// [`model_popover_started`], previewing the theme `theme` with a row
+/// hovered when one is given.
 fn model_popover_themed(
     mode: ThemeMode,
     pick: Option<&'static str>,
     theme: Option<&str>,
 ) -> Screenshot {
-    use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
+    use arko_studio::backend::ModelChoices;
     use gpui_kit::test::TestWindowExt as _;
     let mut app = ScreenshotApp::with_assets(Assets).unwrap();
     let mut settings = Prefs::default();
     settings.appearance.theme_mode = mode;
     settings.appearance.motion = Motion::Off;
-    // Billed at prices of the test's own, so a change to Arko's leaves the
-    // golden as it is.
-    let choice = |name: &str, alias: &str, billing: Option<&str>| ModelChoice {
-        name: name.into(),
-        alias: alias.into(),
-        billing: billing.map(String::from),
+    // Arko's models. The themed pickers have only Claude Code, so the
+    // Anthropic API follows dimmed.
+    let status = arko::remote::Models {
+        main: "cc:claude-opus-5-5".into(),
+        main_effort: "high".into(),
+        conversation: "cc:claude-opus-5-5".into(),
+        conversation_effort: "high".into(),
+        workers: "cc:claude-sonnet-5-5".into(),
+        workers_effort: "high".into(),
+        started: true,
+        has_workers: true,
+        openai_auth: Some(arko::OpenAiAuth::ChatGpt.describe().into()),
+        reachable: match theme {
+            Some(_) => Vec::new(),
+            None => vec!["chatgpt".into()],
+        },
+        ..Default::default()
     };
-    let backend =
-        FakeBackend::sample("/arko", SystemTime::now()).with_session_models(ModelChoices {
-            groups: vec![
-                ModelGroup {
-                    name: "Claude Code, on your Claude plan".into(),
-                    needs: None,
-                    models: vec![
-                        choice("cc:claude-opus-5-5", "cc:opus", None),
-                        choice("cc:claude-sonnet-5-5", "cc:sonnet", None),
-                    ],
-                },
-                ModelGroup {
-                    name: "OpenAI, on your ChatGPT plan".into(),
-                    needs: None,
-                    models: vec![
-                        choice("gpt-6.1-sol", "sol", None),
-                        choice("gpt-6-luna", "luna", None),
-                    ],
-                },
-                ModelGroup {
-                    name: "Anthropic API, billed per token".into(),
-                    needs: None,
-                    models: vec![choice("claude-opus-5-5", "opus", Some("API, $4/$20"))],
-                },
-            ],
-            ..ModelChoices::default()
-        });
+    let backend = FakeBackend::sample("/arko", SystemTime::now())
+        .with_session_models(ModelChoices::from_arko(arko_menu(&status, true), &status));
     let startup = Startup::for_tests(Arc::new(backend))
         .with_prefs(settings)
         .with_fonts(fonts::bundled());
@@ -5678,22 +5673,7 @@ fn model_popover_themed(
     app.run_until_parked();
     app.update_window(window, |_, _, cx| {
         let session = workspace.read(cx).live_session().unwrap().clone();
-        session.update(cx, |session, cx| {
-            session.show_models(
-                arko::remote::Models {
-                    main: "cc:claude-opus-5-5".into(),
-                    main_effort: "high".into(),
-                    conversation: "cc:claude-opus-5-5".into(),
-                    conversation_effort: "high".into(),
-                    workers: "cc:claude-sonnet-5-5".into(),
-                    workers_effort: "high".into(),
-                    started: true,
-                    has_workers: true,
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        session.update(cx, |session, cx| session.show_models(status, cx));
     })
     .unwrap();
     app.run_until_parked();

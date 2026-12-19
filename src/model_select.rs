@@ -8,8 +8,9 @@ use std::rc::Rc;
 
 use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, IndexPath, Sizable as _, button::Button, h_flex,
+    ActiveTheme as _, IconName, IndexPath, Sizable as _, Theme, button::Button, h_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -158,7 +159,14 @@ impl ModelSelect {
         self.open = open;
         if open {
             self.read_known(cx);
+            // The row of the chosen model, also when it names its OpenAI way
+            // differently.
             let chosen = (self.chosen)(cx);
+            let chosen = self
+                .models
+                .as_ref()
+                .and_then(|models| models.listed(&chosen))
+                .map_or(chosen, |(_, model)| SharedString::from(model.name.clone()));
             let sections = sections(&self.first, self.models.as_ref(), &self.known, &chosen);
             self.list.update(cx, |list, cx| {
                 let typed = !list.delegate().query.is_empty();
@@ -221,6 +229,17 @@ impl Render for ModelSelect {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let select = cx.entity().downgrade();
         let label = self.label(cx);
+        // What the chosen model's group needs that isn't there.
+        let chosen = (self.chosen)(cx);
+        let needs = self
+            .models
+            .as_ref()
+            .and_then(|models| models.listed(&chosen))
+            .and_then(|(group, _)| group.needs.clone());
+        let spoken = match &needs {
+            Some(needs) => format!("{}, {label}, needs {needs}", self.what),
+            None => format!("{}, {label}", self.what),
+        };
         Popover::new(self.id.clone())
             .anchor(Anchor::TopRight)
             .open(self.open)
@@ -237,7 +256,8 @@ impl Render for ModelSelect {
                     .small()
                     .when(self.full_width, |this| this.w_full())
                     .label(label.clone())
-                    .accessibility_label(format!("{}, {label}", self.what))
+                    .accessibility_label(spoken)
+                    .when_some(needs, |this, needs| this.tooltip(format!("Needs {needs}")))
                     .dropdown_caret(true),
             )
             .child(
@@ -261,10 +281,13 @@ enum Row {
         /// The billing label for a model billed per token ("API, $5/$25").
         billing: Option<SharedString>,
         /// The screen reader label with the model name, access method, and
-        /// availability.
+        /// what its group needs.
         spoken: SharedString,
         /// Additional search terms for the alias and access method.
         found_by: String,
+        /// Why the row is dimmed, its tooltip ("Needs OPENAI_API_KEY"). The
+        /// model's group needs something that isn't there.
+        why: Option<SharedString>,
     },
     /// The full OpenRouter catalog and any unmet requirements for its
     /// models.
@@ -275,6 +298,8 @@ enum Row {
 #[derive(Debug, Clone, PartialEq)]
 struct Section {
     heading: Option<SharedString>,
+    /// Whether the group can't be used yet, which dims it.
+    dimmed: bool,
     rows: Vec<Row>,
 }
 
@@ -289,12 +314,14 @@ fn sections(
 ) -> Vec<Section> {
     let mut sections = vec![Section {
         heading: None,
+        dimmed: false,
         rows: vec![Row::Model {
             name: SharedString::default(),
             label: first.clone(),
             billing: None,
             spoken: first.clone(),
             found_by: String::new(),
+            why: None,
         }],
     }];
     let groups = models.map(|models| models.groups.as_slice()).unwrap_or(&[]);
@@ -304,47 +331,38 @@ fn sections(
         .any(|model| model.name == chosen);
     let mut placed = chosen.is_empty() || listed;
     for group in groups {
-        let openrouter = group.name.starts_with("OpenRouter");
-        let heading = match group.needs {
-            Some(_) => format!("{} (can’t be used yet)", group.name),
-            None => group.name.clone(),
-        };
         let way = &group.name;
-        let spoken = |label: &str, billing: Option<&String>| {
-            spoken_row(
-                label,
-                &group.name,
-                billing.map(String::as_str),
-                group.needs.is_none(),
-            )
-        };
+        let needs = group.needs.as_deref();
         let billing = |name: &str| models.and_then(|models| models.billing(name));
+        let row = |name: &str, label: String, found_by: String| {
+            let billing = billing(name);
+            Row::Model {
+                name: name.to_string().into(),
+                spoken: spoken_row(&label, way, billing.as_deref(), needs).into(),
+                label: label.into(),
+                billing: billing.map(SharedString::from),
+                found_by: found_by.to_lowercase(),
+                why: needs.map(|needs| format!("Needs {needs}").into()),
+            }
+        };
         let mut rows: Vec<Row> = group
             .models
             .iter()
             .map(|model| {
-                let label = arko::models::display_name(&model.name);
-                let billing = billing(&model.name);
-                Row::Model {
-                    name: model.name.clone().into(),
-                    spoken: spoken(&label, billing.as_ref()).into(),
-                    label: label.into(),
-                    billing: billing.map(SharedString::from),
-                    found_by: format!("{} {} {way}", model.name, model.alias).to_lowercase(),
-                }
+                row(
+                    &model.name,
+                    arko::models::display_name(&model.name),
+                    format!("{} {} {way}", model.name, model.alias),
+                )
             })
             .collect();
-        if openrouter {
+        if crate::openrouter::is_group(group) {
             if !placed && crate::openrouter::slug(chosen).is_some() {
-                let label = openrouter_name(chosen, known);
-                let billing = billing(chosen);
-                rows.push(Row::Model {
-                    name: chosen.to_string().into(),
-                    spoken: spoken(&label, billing.as_ref()).into(),
-                    label: label.into(),
-                    billing: billing.map(SharedString::from),
-                    found_by: format!("{chosen} {way}").to_lowercase(),
-                });
+                rows.push(row(
+                    chosen,
+                    openrouter_name(chosen, known),
+                    format!("{chosen} {way}"),
+                ));
                 placed = true;
             }
             rows.push(Row::Browse {
@@ -352,7 +370,8 @@ fn sections(
             });
         }
         sections.push(Section {
-            heading: Some(heading.into()),
+            heading: Some(group.name.clone().into()),
+            dimmed: needs.is_some(),
             rows,
         });
     }
@@ -363,35 +382,43 @@ fn sections(
             billing: None,
             spoken: chosen.to_string().into(),
             found_by: chosen.to_lowercase(),
+            why: None,
         });
     }
     sections
 }
 
-/// Shortens the heading for buttons and screen readers. Both OpenAI groups
-/// have the same provider, so distinguish them by how the model is billed.
-fn way(group: &str, billed: bool) -> &str {
-    match group.split(',').next().unwrap_or(group).trim() {
-        "OpenAI" if billed => "OpenAI API",
-        "OpenAI" => "ChatGPT plan",
-        name => name,
+/// Returns the short name of a group's way for buttons and screen readers.
+/// Arko heads each group "Provider · Way". An API group's short name keeps
+/// the provider ("Anthropic API"), and a plan's is the plan ("Claude Plan").
+fn way(group: &str) -> String {
+    match group.split_once(" · ") {
+        Some((provider, "API")) => format!("{provider} API"),
+        Some((_, way)) => way.to_string(),
+        None => group.to_string(),
     }
 }
 
-/// Formats a screen reader label from the model `label`, `group`, and
-/// `billing` ("Opus 5.5, Anthropic API, $4/$20"). Appends "can’t be used
-/// yet" if `usable` is false.
-pub(crate) fn spoken_row(label: &str, group: &str, billing: Option<&str>, usable: bool) -> String {
-    let way = way(group, billing.is_some());
-    let label = match billing.and_then(|billing| spoken_billing(way, billing)) {
+/// Formats a screen reader label from the model `label`, its group's
+/// heading `group`, `billing`, and what the group `needs` that isn't there
+/// ("Opus 5.5, Anthropic API, $4/$20" or "GPT-6.2 Sol, OpenAI API, $2/$10,
+/// needs OPENAI_API_KEY").
+pub(crate) fn spoken_row(
+    label: &str,
+    group: &str,
+    billing: Option<&str>,
+    needs: Option<&str>,
+) -> String {
+    let way = way(group);
+    let mut spoken = match billing.and_then(|billing| spoken_billing(&way, billing)) {
         Some(billing) => format!("{label}, {way}, {billing}"),
         None => format!("{label}, {way}"),
     };
-    if usable {
-        label
-    } else {
-        format!("{label}, can’t be used yet")
+    if let Some(needs) = needs {
+        spoken.push_str(", needs ");
+        spoken.push_str(needs);
     }
+    spoken
 }
 
 /// Formats `billing` for a screen reader after the access method `way`.
@@ -408,34 +435,28 @@ fn spoken_billing<'a>(way: &str, billing: &'a str) -> Option<&'a str> {
     (!rest.is_empty()).then_some(rest)
 }
 
-/// Formats `name` for the button ("Opus 5.5 · Anthropic API"). Appends
-/// "(can’t be used yet)" if the group has unmet requirements. For
-/// unlisted models, recognizes OpenRouter by slug and otherwise shows
-/// `name` as written.
+/// Formats `name` for the button with its group's way ("Opus 5.5 ·
+/// Anthropic API"). An unlisted model is recognized as OpenRouter's by its
+/// slug and otherwise shown as written.
 pub fn label_of(name: &str, models: Option<&ModelChoices>, known: &[Listed]) -> String {
-    let listed = models.and_then(|models| {
-        models.groups.iter().find_map(|group| {
-            group
-                .models
-                .iter()
-                .find(|model| model.name == name)
-                .map(|model| (group, model))
-        })
-    });
+    let listed = models
+        .and_then(|models| models.listed(name))
+        .map(|(group, model)| (group, arko::models::display_name(&model.name)));
     match listed {
-        Some((group, model)) => {
-            let mut label = format!(
-                "{} · {}",
-                arko::models::display_name(name),
-                way(&group.name, model.billing.is_some())
-            );
-            if group.needs.is_some() {
-                label.push_str(" (can’t be used yet)");
-            }
-            label
-        }
+        Some((group, label)) => format!("{label} · {}", way(&group.name)),
+        // With the OpenRouter models picked lately, or before the list is read.
         None if crate::openrouter::slug(name).is_some() => {
-            format!("{} · OpenRouter", openrouter_name(name, known))
+            let group = models.and_then(|models| {
+                models
+                    .groups
+                    .iter()
+                    .find(|group| crate::openrouter::is_group(group))
+            });
+            format!(
+                "{} · {}",
+                openrouter_name(name, known),
+                group.map_or_else(|| "OpenRouter API".to_string(), |group| way(&group.name))
+            )
         }
         None => name.to_string(),
     }
@@ -449,6 +470,12 @@ fn openrouter_name(name: &str, known: &[Listed]) -> String {
         .find(|model| model.name == name)
         .map(|model| model.label.clone())
         .unwrap_or_else(|| arko::models::display_name(name))
+}
+
+/// The colour of a group that can't be used yet, the kit's colour for
+/// disabled controls' text.
+pub(crate) fn dimmed(theme: &Theme) -> Hsla {
+    theme.muted_foreground.opacity(0.5)
 }
 
 /// Model rows matching the search.
@@ -539,14 +566,19 @@ impl ListDelegate for ModelList {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
         let (at, _) = self.shown.get(section)?;
-        let heading = self.sections.get(*at)?.heading.clone()?;
+        let section = self.sections.get(*at)?;
+        let heading = section.heading.clone()?;
         Some(
             div()
                 .px_2()
                 .pt_2()
                 .pb_0p5()
                 .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(if section.dimmed {
+                    dimmed(cx.theme())
+                } else {
+                    cx.theme().muted_foreground
+                })
                 .child(heading),
         )
     }
@@ -564,22 +596,34 @@ impl ListDelegate for ModelList {
                 label,
                 billing,
                 spoken,
+                why,
                 ..
-            } => ListItem::new(id)
+            } => ListItem::new(id.clone())
                 .child(
                     h_flex()
+                        .id(SharedString::from(format!("{id}-content")))
                         .w_full()
                         .gap_2()
                         .justify_between()
+                        .when(why.is_some(), |this| this.text_color(dimmed(cx.theme())))
                         .child(label.clone())
                         .when_some(billing.clone(), |this, billing| {
                             this.child(
                                 div()
                                     .flex_none()
                                     .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
+                                    .text_color(if why.is_some() {
+                                        dimmed(cx.theme())
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
                                     .child(billing),
                             )
+                        })
+                        .when_some(why.clone(), |this, why| {
+                            this.managed_tooltip(move |window, cx| {
+                                Tooltip::new(why.clone()).build(window, cx)
+                            })
                         }),
                 )
                 .accessibility_label(spoken.clone())
@@ -587,12 +631,15 @@ impl ListDelegate for ModelList {
                 .check_icon(IconName::Check),
             Row::Browse { needs } => ListItem::new(id)
                 .accessibility_label(match needs {
-                    Some(_) => "All OpenRouter models, can’t be used yet",
-                    None => "All OpenRouter models",
+                    Some(needs) => format!("All OpenRouter models, needs {needs}"),
+                    None => "All OpenRouter models".to_string(),
                 })
                 .child(
                     h_flex()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(match needs {
+                            Some(_) => dimmed(cx.theme()),
+                            None => cx.theme().muted_foreground,
+                        })
                         .child(ALL_OPENROUTER),
                 ),
         };
@@ -634,6 +681,7 @@ impl ListDelegate for ModelList {
 mod tests {
     use super::{Row, label_of, sections, spoken_billing, spoken_row};
     use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
+    use arko::OpenAiAuth::{ApiKey, ChatGpt};
 
     pub(crate) fn models() -> ModelChoices {
         let group = |name: &str, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
@@ -647,17 +695,14 @@ mod tests {
                     billing: None,
                 })
                 .collect(),
+            openai_auth: None,
         };
         ModelChoices {
             groups: vec![
+                group("Anthropic · API", None, &[("claude-opus-5-5", "opus")]),
                 group(
-                    "Anthropic API, billed per token",
-                    None,
-                    &[("claude-opus-5-5", "opus")],
-                ),
-                group(
-                    "OpenRouter, billed per token",
-                    Some("an OpenRouter key"),
+                    "OpenRouter · API",
+                    Some("OPENROUTER_API_KEY"),
                     &[("openrouter:moonshotai/kimi-k3", "")],
                 ),
             ],
@@ -665,8 +710,29 @@ mod tests {
         }
     }
 
+    /// The menu of a session with `default` for plain OpenAI names that
+    /// reaches the providers in `reachable`.
+    fn menu(default: Option<arko::OpenAiAuth>, reachable: &[&str]) -> ModelChoices {
+        let status = arko::remote::Models {
+            openai_auth: default.map(|way| way.describe().into()),
+            reachable: reachable.iter().map(|key| key.to_string()).collect(),
+            ..Default::default()
+        };
+        let groups = arko::models::menu(&status, |name| arko::models::needs(&status, name));
+        ModelChoices::from_arko(groups, &status)
+    }
+
+    /// Returns the short name of the OpenAI group of `way`.
+    fn way_of(models: &ModelChoices, way: arko::OpenAiAuth) -> String {
+        let group = models
+            .groups
+            .iter()
+            .find(|group| group.openai_auth == Some(way));
+        super::way(&group.unwrap().name)
+    }
+
     #[test]
-    fn the_button_names_the_model_and_its_way() {
+    fn the_button_names_the_model_and_its_group() {
         let models = models();
         let known = crate::backend::sample_catalog(std::time::SystemTime::now()).models;
         assert_eq!(
@@ -675,49 +741,113 @@ mod tests {
         );
         assert_eq!(
             label_of("openrouter:moonshotai/kimi-k3", Some(&models), &known),
-            "Kimi K3 · OpenRouter (can’t be used yet)"
+            "Kimi K3 · OpenRouter API"
         );
+        // An OpenRouter model the list leaves out goes with its group,
+        // also before the list is read.
         assert_eq!(
             label_of("openrouter:z-ai/glm-5", Some(&models), &known),
-            "GLM 5 · OpenRouter"
+            "GLM 5 · OpenRouter API"
+        );
+        assert_eq!(
+            label_of("openrouter:z-ai/glm-5", None, &known),
+            "GLM 5 · OpenRouter API"
         );
         // Without its details, arko names it from its slug.
         assert_eq!(
             label_of("openrouter:z-ai/glm-5", Some(&models), &[]),
-            "Glm 5 · OpenRouter"
+            "Glm 5 · OpenRouter API"
         );
         assert_eq!(label_of("gpt-9", Some(&models), &known), "gpt-9");
     }
 
+    /// Each OpenAI model is named by the group Arko lists it in, whichever
+    /// way is the default and whichever form the name takes.
     #[test]
-    fn openai_routes_have_distinct_labels() {
-        let status = arko::remote::Models {
-            openai_auth: Some(arko::OpenAiAuth::ChatGpt.describe().into()),
-            ..Default::default()
-        };
-        let groups = arko::models::menu(&status, |_| None);
-        let models = ModelChoices::from_arko(groups, &status);
-        for (name, way) in [
-            ("gpt-6.2-sol", "ChatGPT plan"),
-            ("openai:gpt-6.2-sol", "OpenAI API"),
-        ] {
-            assert_eq!(
-                label_of(name, Some(&models), &[]),
-                format!("GPT-6.2 Sol · {way}")
-            );
+    fn each_openai_way_names_its_own_group() {
+        for default in [ChatGpt, ApiKey] {
+            let models = menu(Some(default), &["chatgpt", "openai"]);
+            for (name, way) in [
+                ("gpt-6.2-sol", default),
+                ("sol", default),
+                ("chatgpt:gpt-6.2-sol", ChatGpt),
+                ("chatgpt:sol", ChatGpt),
+                ("openai:gpt-6.2-sol", ApiKey),
+                ("openai:sol", ApiKey),
+            ] {
+                assert_eq!(
+                    label_of(name, Some(&models), &[]),
+                    format!("GPT-6.2 Sol · {}", way_of(&models, way)),
+                    "{default:?} {name}"
+                );
+            }
+            assert_eq!(way_of(&models, ChatGpt), "ChatGPT Plan");
+            assert_eq!(way_of(&models, ApiKey), "OpenAI API");
         }
+    }
+
+    /// The short name keeps a provider only where the way alone would be
+    /// "API".
+    #[test]
+    fn a_ways_short_name_comes_from_its_heading() {
+        for (heading, short) in [
+            ("Anthropic · Claude Plan", "Claude Plan"),
+            ("Anthropic · API", "Anthropic API"),
+            ("OpenAI · ChatGPT Plan", "ChatGPT Plan"),
+            ("OpenAI · API", "OpenAI API"),
+            ("Google · API", "Google API"),
+            ("OpenRouter · API", "OpenRouter API"),
+            ("Elsewhere", "Elsewhere"),
+        ] {
+            assert_eq!(super::way(heading), short);
+        }
+    }
+
+    /// Without an OpenAI credential, Arko lists plain names in the ChatGPT
+    /// plan's group. Their rows and buttons name that group, without an API
+    /// price.
+    #[test]
+    fn without_a_credential_plain_names_are_the_plan_groups() {
+        let models = menu(None, &["anthropic"]);
+        let plan = models
+            .groups
+            .iter()
+            .find(|group| group.models.iter().any(|model| model.name == "gpt-6.2-sol"))
+            .unwrap();
+        assert_eq!(plan.openai_auth, Some(ChatGpt));
+        assert!(plan.needs.is_some());
+        assert_eq!(models.billing("gpt-6.2-sol"), None);
         assert_eq!(
-            spoken_row("GPT-6.2 Sol", "OpenAI, on your ChatGPT plan", None, true),
-            "GPT-6.2 Sol, ChatGPT plan"
+            label_of("gpt-6.2-sol", Some(&models), &[]),
+            "GPT-6.2 Sol · ChatGPT Plan"
+        );
+        let rows = sections(&"Automatic".into(), Some(&models), &[], "");
+        let at = 1 + models
+            .groups
+            .iter()
+            .position(|group| group == plan)
+            .unwrap();
+        let Row::Model {
+            billing,
+            spoken,
+            why,
+            ..
+        } = &rows[at].rows[0]
+        else {
+            panic!("{:?}", rows[at].rows[0]);
+        };
+        assert!(rows[at].dimmed);
+        assert_eq!(billing, &None);
+        assert_eq!(
+            spoken.as_ref(),
+            format!(
+                "GPT-6.2 Sol, ChatGPT Plan, needs {}",
+                plan.needs.as_deref().unwrap()
+            )
         );
         assert_eq!(
-            spoken_row(
-                "GPT-6.2 Sol",
-                "OpenAI, with your API key",
-                Some("API, $5/$25"),
-                true
-            ),
-            "GPT-6.2 Sol, OpenAI API, $5/$25"
+            why.as_deref(),
+            Some(format!("Needs {}", plan.needs.as_deref().unwrap()).as_str())
         );
     }
 
@@ -731,32 +861,58 @@ mod tests {
         );
         assert_eq!(spoken_billing("Anthropic API", "API"), None);
         assert_eq!(spoken_billing("OpenRouter", "API"), Some("API"));
-        assert_eq!(spoken_billing("OpenAI", "API, $2/$8"), Some("API, $2/$8"));
+        assert_eq!(
+            spoken_billing("ChatGPT Plan", "API, $2/$8"),
+            Some("API, $2/$8")
+        );
     }
 
-    /// Announce the model name, access method, and billing the same way
-    /// in the composer and Settings. Flag the model as unavailable if the
-    /// group has unmet requirements.
+    /// Announce the model name, its group, billing, and what the group
+    /// needs the same way in the composer and Settings.
     #[test]
-    fn a_row_is_heard_with_its_way_and_billing() {
-        let anthropic = "Anthropic API, billed per token";
+    fn a_row_is_heard_with_its_group_billing_and_needs() {
         assert_eq!(
-            spoken_row("Opus 5.5", anthropic, Some("API, $4/$20"), true),
+            spoken_row("Opus 5.5", "Anthropic · API", Some("API, $4/$20"), None),
             "Opus 5.5, Anthropic API, $4/$20"
         );
         assert_eq!(
-            spoken_row("Opus 5.5", "Claude Code, on your Claude plan", None, true),
-            "Opus 5.5, Claude Code"
+            spoken_row("Opus 5.5", "Anthropic · Claude Plan", None, None),
+            "Opus 5.5, Claude Plan"
+        );
+        assert_eq!(
+            spoken_row(
+                "GPT-6.2 Sol",
+                "OpenAI · API",
+                Some("API, $2/$10"),
+                Some("OPENAI_API_KEY")
+            ),
+            "GPT-6.2 Sol, OpenAI API, $2/$10, needs OPENAI_API_KEY"
         );
         assert_eq!(
             spoken_row(
                 "Kimi K3",
-                "OpenRouter, billed per token",
+                "OpenRouter · API",
                 Some("API"),
-                false
+                Some("OPENROUTER_API_KEY")
             ),
-            "Kimi K3, OpenRouter, API, can’t be used yet"
+            "Kimi K3, OpenRouter API, needs OPENROUTER_API_KEY"
         );
+    }
+
+    /// A group that can't be used is dimmed under its own heading, and its
+    /// rows say what it needs.
+    #[test]
+    fn a_group_that_cant_be_used_is_dimmed_with_its_reason() {
+        let rows = sections(&"Last used".into(), Some(&models()), &[], "");
+        assert_eq!(rows[1].heading.as_deref(), Some("Anthropic · API"));
+        assert!(!rows[1].dimmed);
+        assert_eq!(rows[2].heading.as_deref(), Some("OpenRouter · API"));
+        assert!(rows[2].dimmed);
+        assert!(matches!(
+            &rows[2].rows[0],
+            Row::Model { why: Some(why), .. } if why == "Needs OPENROUTER_API_KEY"
+        ));
+        assert!(matches!(&rows[1].rows[0], Row::Model { why: None, .. }));
     }
 
     /// Insert an unlisted OpenRouter selection just before the catalog

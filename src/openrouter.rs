@@ -5,12 +5,13 @@
 use std::rc::Rc;
 
 use gpui_kit::component::list::{List, ListDelegate, ListItem, ListState};
+use gpui_kit::component::tooltip::{ManagedTooltipExt as _, Tooltip};
 use gpui_kit::component::{ActiveTheme as _, IconName, IndexPath, Sizable as _, WindowExt as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::backend::{Catalog, Listed, SharedBackend};
+use crate::backend::{Catalog, Listed, ModelGroup, SharedBackend};
 
 /// The prefix for OpenRouter names in `/model` syntax
 /// (`openrouter:vendor/slug`).
@@ -24,6 +25,12 @@ pub fn slug(name: &str) -> Option<&str> {
         .filter(|slug| !slug.is_empty() && !slug.contains(char::is_whitespace))
 }
 
+/// Returns whether `group` is OpenRouter's in a model list. It holds the
+/// OpenRouter models picked lately, or Arko's suggestion before any.
+pub fn is_group(group: &ModelGroup) -> bool {
+    group.models.iter().any(|model| slug(&model.name).is_some())
+}
+
 /// A callback that sets the selected OpenRouter model.
 pub type OnChoose = Rc<dyn Fn(Listed, &mut Window, &mut App)>;
 
@@ -34,7 +41,8 @@ pub struct Browse {
     pub query: String,
     /// The current model marked with a check in the list.
     pub current: Option<String>,
-    /// A missing requirement for OpenRouter models ("an OpenRouter key").
+    /// What OpenRouter models need that isn't there ("OPENROUTER_API_KEY").
+    /// The list is dimmed and its rows say it.
     pub needs: Option<String>,
     /// Whether missing requirements block selection. A session about to
     /// start requires a usable model. Settings can still select one.
@@ -65,7 +73,6 @@ fn open(browse: Browse, choose: OnChoose, window: &mut Window, cx: &mut App) {
 /// The search field, models, and available model details in the browser.
 pub struct Browser {
     list: Entity<ListState<CatalogList>>,
-    needs: Option<String>,
     /// The catalog, `None` while it is fetched.
     catalog: Option<Catalog>,
     _fetch: Task<()>,
@@ -82,6 +89,7 @@ impl Browser {
                     current: browse.current.clone(),
                     query: String::new(),
                     locked: browse.refuse_unusable && browse.needs.is_some(),
+                    needs: browse.needs.map(SharedString::from),
                     selected: None,
                     choose,
                 },
@@ -102,7 +110,6 @@ impl Browser {
         });
         Self {
             list,
-            needs: browse.needs,
             catalog: None,
             _fetch: fetch,
         }
@@ -165,18 +172,6 @@ impl Render for Browser {
             .id("openrouter-browser")
             .test_support()
             .gap_2()
-            .when_some(self.needs.clone(), |this, needs| {
-                this.child(
-                    div()
-                        .id("openrouter-browser-needs")
-                        .test_support()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(format!(
-                            "These models need {needs}. Add it in Settings › Models & accounts."
-                        )),
-                )
-            })
             .child(
                 div().h(rems(26.)).child(
                     List::new(&self.list)
@@ -230,6 +225,8 @@ pub struct CatalogList {
     query: String,
     /// Its models can't be chosen.
     locked: bool,
+    /// What its models need that isn't there, which dims them.
+    needs: Option<SharedString>,
     selected: Option<IndexPath>,
     choose: OnChoose,
 }
@@ -273,20 +270,34 @@ impl ListDelegate for CatalogList {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let model = self.model(ix)?;
-        let muted = cx.theme().muted_foreground;
+        let muted = match self.needs {
+            Some(_) => crate::model_select::dimmed(cx.theme()),
+            None => cx.theme().muted_foreground,
+        };
         let checked = self.current.as_deref() == Some(model.name.as_str());
         let slug = model.slug().to_string();
+        let spoken = format!("{}, {}", model.label, model.details());
         Some(
             ListItem::new(ix.row)
                 .disabled(self.locked)
                 .confirmed(checked)
                 .check_icon(IconName::Check)
-                .accessibility_label(format!("{}, {}", model.label, model.details()))
+                .accessibility_label(match &self.needs {
+                    Some(needs) => format!("{spoken}, needs {needs}"),
+                    None => spoken,
+                })
                 .child(
                     h_flex()
+                        .id(("openrouter-model", ix.row))
                         .w_full()
                         .gap_3()
                         .justify_between()
+                        .when(self.needs.is_some(), |this| this.text_color(muted))
+                        .when_some(self.needs.clone(), |this, needs| {
+                            this.managed_tooltip(move |window, cx| {
+                                Tooltip::new(format!("Needs {needs}")).build(window, cx)
+                            })
+                        })
                         .child(
                             h_flex()
                                 .min_w_0()

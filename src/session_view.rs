@@ -66,9 +66,9 @@ pub struct Draft {
 pub enum SessionViewEvent {
     /// A new session started with its first message. The window shows it.
     Created(Entity<LiveSession>),
-    /// Open Settings › Models & accounts, on what the group of models named
-    /// here needs ("OpenAI, with your API key"), if one is.
-    OpenAccounts(Option<SharedString>),
+    /// Open Settings › Models & accounts, on the row with this ID if one is
+    /// given (`openrouter-settings`).
+    OpenAccounts(Option<&'static str>),
     /// Show the session's waiting prompt again.
     ShowPrompt,
     /// The reader opened a worker's card in the transcript.
@@ -3158,16 +3158,14 @@ impl SessionView {
             (Some("/model"), Some(model), effort)
                 if self.session.is_none() && model != "worker" =>
             {
-                let listed = self.models.shown().map(|choices| {
-                    choices
-                        .groups
-                        .iter()
-                        .flat_map(|group| &group.models)
-                        .find(|choice| choice.name == model || choice.alias == model)
-                        .map(|choice| choice.name.clone())
-                });
+                let listed = self.models.shown().map(|choices| choices.resolve(model));
                 let name = match listed {
-                    Some(Some(name)) => name,
+                    Some(Some((_, Some(needs)))) => {
+                        return Err(format!(
+                            "{model} needs {needs}. Open Settings › Models & accounts."
+                        ));
+                    }
+                    Some(Some((name, None))) => name,
                     Some(None) if crate::openrouter::slug(model).is_none() => {
                         return Err(format!("Arko has no model called “{model}”."));
                     }
@@ -3402,6 +3400,13 @@ impl SessionView {
                 )
             }
         };
+        // The row of the current model, also when it names its OpenAI way
+        // differently.
+        let selected = current.as_deref().map(|name| {
+            choices
+                .listed(name)
+                .map_or(name, |(_, model)| model.name.as_str())
+        });
         // A switch waits for the turn to end.
         let working = self
             .session
@@ -3415,7 +3420,7 @@ impl SessionView {
             .iter()
             .enumerate()
             .filter_map(|(group_ix, group)| {
-                let openrouter = group.name.starts_with("OpenRouter");
+                let openrouter = crate::openrouter::is_group(group);
                 let models: Vec<_> = group
                     .models
                     .iter()
@@ -3464,7 +3469,16 @@ impl SessionView {
                 }
                 let usable = group.needs.is_none();
                 let needs = group.needs.clone();
+                // A group that can't be used is dimmed. Its rows say why in
+                // their tooltips.
+                let why = needs.as_ref().map(|needs| format!("Needs {needs}"));
                 let muted = theme.muted_foreground;
+                // The heading's and billing's colour.
+                let secondary = if usable {
+                    muted
+                } else {
+                    crate::model_select::dimmed(&theme)
+                };
                 // Open the OpenRouter catalog at `query` for the agent this list
                 // targets.
                 let browse = {
@@ -3495,7 +3509,7 @@ impl SessionView {
                     .pt_1()
                     .justify_between()
                     .text_xs()
-                    .text_color(muted)
+                    .text_color(secondary)
                     .child(group.name.clone())
                     .when(openrouter, |this| {
                         let tooltip = match &self.openrouter.summary {
@@ -3515,7 +3529,7 @@ impl SessionView {
                                     popover.update(cx, |popover, cx| popover.dismiss(window, cx));
                                     view.update(cx, |_, cx| {
                                         cx.emit(SessionViewEvent::OpenAccounts(Some(
-                                            crate::settings_page::OPENROUTER_WAY.into(),
+                                            crate::settings_page::OPENROUTER_SETTINGS,
                                         )))
                                     })
                                     .ok();
@@ -3532,34 +3546,14 @@ impl SessionView {
                         .w_full()
                         .justify_start()
                         .accessibility_label(spoken)
-                        .child(div().text_xs().text_color(muted).child(text))
+                        .child(div().text_xs().text_color(secondary).child(text))
                 };
                 Some(
                     v_flex()
                         .gap_0p5()
                         .child(heading)
-                        .when_some(needs.clone(), |this, needs| {
-                            let way = SharedString::from(group.name.clone());
-                            this.child(
-                                Button::new(("model-needs", group_ix))
-                                    .link()
-                                    .xsmall()
-                                    .label(format!("Needs {needs}"))
-                                    .tooltip("Settings › Models & accounts")
-                                    .on_click({
-                                        let view = view.clone();
-                                        move |_, _, cx| {
-                                            let way = way.clone();
-                                            view.update(cx, |_, cx| {
-                                                cx.emit(SessionViewEvent::OpenAccounts(Some(way)))
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                            )
-                        })
                         .children(models.into_iter().enumerate().map(|(ix, model)| {
-                            let checked = current.as_deref() == Some(model.name.as_str());
+                            let checked = selected == Some(model.name.as_str());
                             // Use OpenRouter's model name and show context and prices in its
                             // tooltip.
                             let known = openrouter
@@ -3580,11 +3574,16 @@ impl SessionView {
                                 &label,
                                 &group.name,
                                 billing.as_deref(),
-                                usable,
+                                needs.as_deref(),
                             );
                             // The (i) after the name marks a tooltip with details to check
                             // before choosing the model.
                             let note = arko::models::note(&model.name);
+                            let tooltip = [why.as_deref(), note.or(details.as_deref())]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join("\n");
                             let name = model.name.clone();
                             let view = view.clone();
                             let popover = popover.clone();
@@ -3601,8 +3600,9 @@ impl SessionView {
                                     (None, Some(details)) => format!("{spoken}. {details}"),
                                     (None, None) => spoken,
                                 })
-                                .when_some(note, |this, note| {
-                                    this.tooltip(note).child(
+                                .when(!tooltip.is_empty(), |this| this.tooltip(tooltip))
+                                .when_some(note, |this, _| {
+                                    this.child(
                                         div()
                                             .id(SharedString::from(format!(
                                                 "model-note-{group_ix}-{ix}"
@@ -3612,11 +3612,10 @@ impl SessionView {
                                             .child(
                                                 Icon::new(IconName::Info)
                                                     .xsmall()
-                                                    .text_color(theme.muted_foreground),
+                                                    .text_color(secondary),
                                             ),
                                     )
                                 })
-                                .when_some(details, |this, details| this.tooltip(details))
                                 .when_some(billing, |this, billing| {
                                     this.child(
                                         div()
@@ -3627,7 +3626,7 @@ impl SessionView {
                                             .flex_none()
                                             .pl_1()
                                             .text_xs()
-                                            .text_color(theme.muted_foreground)
+                                            .text_color(secondary)
                                             .child(billing),
                                     )
                                 })
@@ -3659,8 +3658,14 @@ impl SessionView {
                                 &model.label,
                                 &group.name,
                                 billing.as_deref(),
-                                usable,
+                                needs.as_deref(),
                             );
+                            let tooltip = [why.as_deref(), Some(details.as_str())]
+                                .into_iter()
+                                .flatten()
+                                .filter(|line| !line.is_empty())
+                                .collect::<Vec<_>>()
+                                .join("\n");
                             let (view, popover) = (view.clone(), popover.clone());
                             Button::new(SharedString::from(format!("model-found-{ix}")))
                                 .ghost()
@@ -3675,14 +3680,14 @@ impl SessionView {
                                 } else {
                                     format!("{spoken}. {details}")
                                 })
-                                .when(!details.is_empty(), |this| this.tooltip(details.clone()))
+                                .when(!tooltip.is_empty(), |this| this.tooltip(tooltip))
                                 .when_some(billing, |this, billing| {
                                     this.child(
                                         div()
                                             .flex_none()
                                             .pl_1()
                                             .text_xs()
-                                            .text_color(theme.muted_foreground)
+                                            .text_color(secondary)
                                             .child(billing),
                                     )
                                 })
@@ -3719,7 +3724,12 @@ impl SessionView {
                                 link(
                                     "model-browse".into(),
                                     "All OpenRouter models…".into(),
-                                    "All OpenRouter models".into(),
+                                    match &needs {
+                                        Some(needs) => {
+                                            format!("All OpenRouter models, needs {needs}")
+                                        }
+                                        None => "All OpenRouter models".into(),
+                                    },
                                 )
                                 .on_click(move |_, window, cx| browse(String::new(), window, cx)),
                             )

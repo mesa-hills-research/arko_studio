@@ -382,7 +382,7 @@ fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
     ];
     let backend = FakeBackend::sample("/arko", SystemTime::now()).with_models(ModelChoices {
         groups: vec![ModelGroup {
-            name: "Claude Code, on your Claude plan".into(),
+            name: "Anthropic · Claude Plan".into(),
             needs: None,
             models: models
                 .iter()
@@ -392,6 +392,7 @@ fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
                     billing: None,
                 })
                 .collect(),
+            openai_auth: None,
         }],
         default: Some("cc:claude-opus-5-5".into()),
         ..ModelChoices::default()
@@ -434,22 +435,18 @@ fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
             alias: alias.into(),
             billing: billing.map(str::to_string),
         }],
+        openai_auth: None,
     };
     let billing = "API, $4/$20";
     let choices = ModelChoices {
         groups: vec![
             group(
-                "Claude Code, on your Claude plan",
+                "Anthropic · Claude Plan",
                 "cc:claude-opus-5-5",
                 "cc:opus",
                 None,
             ),
-            group(
-                "Anthropic API, billed per token",
-                "claude-opus-5-5",
-                "opus",
-                Some(billing),
-            ),
+            group("Anthropic · API", "claude-opus-5-5", "opus", Some(billing)),
         ],
         default: Some("cc:claude-opus-5-5".into()),
         ..ModelChoices::default()
@@ -465,13 +462,66 @@ fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
         // once.
         assert_eq!(
             window.find("model-0-0").label(),
-            Some("Opus 5.5, Claude Code")
+            Some("Opus 5.5, Claude Plan")
         );
         assert_eq!(
             window.find("model-1-0").label(),
             Some("Opus 5.5, Anthropic API, $4/$20")
         );
     });
+}
+
+/// A way without its credential is dimmed, and its rows say what it needs
+/// and can't be chosen. `/model` keeps the OpenAI way it's given and
+/// refuses one without its credential.
+#[gpui_kit::test]
+fn a_new_session_keeps_an_openai_way_and_refuses_a_missing_one(cx: &mut TestAppContext) {
+    use crate::backend::ModelChoices;
+    let status = arko::remote::Models {
+        openai_auth: Some(arko::OpenAiAuth::ChatGpt.describe().into()),
+        reachable: vec!["chatgpt".into()],
+        ..Default::default()
+    };
+    let groups = arko::models::menu(&status, |name| arko::models::needs(&status, name));
+    let mut choices = ModelChoices::from_arko(groups, &status);
+    choices.groups.retain(|group| group.openai_auth.is_some());
+    let backend = FakeBackend::sample("/arko", SystemTime::now()).with_models(choices);
+    cx.update(|cx| crate::init(Startup::for_tests(Arc::new(backend)), cx));
+    let (window, workspace) = open(cx, 1300.);
+    act(cx, window, |window, cx| window.click("mode-model", cx));
+    act(cx, window, |window, cx| {
+        assert_eq!(
+            window.find("model-0-0").label(),
+            Some("GPT-6.2 Sol, ChatGPT Plan")
+        );
+        assert_eq!(
+            window.find("model-1-0").label(),
+            Some("GPT-6.2 Sol, OpenAI API, $2/$10, needs OPENAI_API_KEY")
+        );
+        // A dimmed row can't be chosen.
+        window.click("model-1-0", cx);
+    });
+    assert_eq!(draft_model(&workspace, cx), None);
+    act(cx, window, |window, cx| window.press("escape", cx));
+    let run = |name: &str, cx: &mut TestAppContext| {
+        act(cx, window, |window, cx| {
+            window.input(&format!("/model {name}"), cx)
+        });
+        act(cx, window, |window, cx| window.press("escape", cx));
+        act(cx, window, |window, cx| window.press("enter", cx));
+    };
+    run("chatgpt:sol", cx);
+    assert_eq!(composer_text(&workspace, cx), "");
+    assert_eq!(
+        draft_model(&workspace, cx).as_deref(),
+        Some("chatgpt:gpt-6.2-sol")
+    );
+    run("openai:sol", cx);
+    assert_eq!(composer_text(&workspace, cx), "/model openai:sol");
+    assert_eq!(
+        draft_model(&workspace, cx).as_deref(),
+        Some("chatgpt:gpt-6.2-sol")
+    );
 }
 
 #[gpui_kit::test]
@@ -1281,14 +1331,16 @@ fn start_with_openrouter(
         .with_models(ModelChoices {
             groups: vec![
                 ModelGroup {
-                    name: "Anthropic API, billed per token".into(),
+                    name: "Anthropic · API".into(),
                     needs: None,
                     models: vec![choice("claude-opus-5-5", "opus", "API, $4/$20")],
+                    openai_auth: None,
                 },
                 ModelGroup {
-                    name: "OpenRouter, billed per token".into(),
+                    name: "OpenRouter · API".into(),
                     needs: None,
                     models: vec![choice("openrouter:moonshotai/kimi-k3", "", "API")],
+                    openai_auth: None,
                 },
             ],
             default: Some("claude-opus-5-5".into()),
@@ -1377,7 +1429,7 @@ fn a_search_finds_openrouter_models_in_the_catalog(cx: &mut TestAppContext) {
         assert_eq!(
             window.find("model-1-0").label(),
             Some(
-                "Kimi K3, OpenRouter, API. 262k context, $0.60 in and $2.50 out per million tokens"
+                "Kimi K3, OpenRouter API. 262k context, $0.60 in and $2.50 out per million tokens"
             )
         );
         assert_eq!(
@@ -1456,6 +1508,57 @@ fn see_all_and_all_openrouter_models_open_the_catalog(cx: &mut TestAppContext) {
         draft_model(&workspace, cx).as_deref(),
         Some("openrouter:vendor/model-2")
     );
+}
+
+/// Without OpenRouter's key, its group and the catalog it opens are dimmed.
+/// Each row says what it needs to screen readers and can't be chosen.
+#[gpui_kit::test]
+fn openrouter_models_without_the_key_say_what_they_need(cx: &mut TestAppContext) {
+    use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
+    use gpui_kit::base::test_support::snapshots;
+    let backend = FakeBackend::sample("/arko", SystemTime::now())
+        .with_models(ModelChoices {
+            groups: vec![ModelGroup {
+                name: "OpenRouter · API".into(),
+                needs: Some("OPENROUTER_API_KEY".into()),
+                models: vec![ModelChoice {
+                    name: "openrouter:moonshotai/kimi-k3".into(),
+                    alias: String::new(),
+                    billing: Some("API".into()),
+                }],
+                openai_auth: None,
+            }],
+            ..ModelChoices::default()
+        })
+        .with_catalog(crate::backend::sample_catalog(SystemTime::now()));
+    cx.update(|cx| crate::init(Startup::for_tests(Arc::new(backend)), cx));
+    let (window, workspace) = open(cx, 1300.);
+    act(cx, window, |window, cx| window.click("mode-model", cx));
+    act(cx, window, |window, cx| {
+        assert_eq!(
+            window.find("model-browse").label(),
+            Some("All OpenRouter models, needs OPENROUTER_API_KEY")
+        );
+        window.click("model-browse", cx)
+    });
+    act(cx, window, |window, cx| {
+        assert!(window.try_find("openrouter-browser").is_some());
+        let browser = gpui_kit::ElementId::Name("openrouter-browser".into());
+        let rows: Vec<_> = snapshots(window)
+            .into_iter()
+            .filter(|element| element.path().contains(&browser))
+            .filter_map(|element| element.label().map(str::to_string))
+            .filter(|label| label.starts_with("Kimi K3, "))
+            .collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(
+            rows[0].ends_with(", needs OPENROUTER_API_KEY"),
+            "{}",
+            rows[0]
+        );
+        window.press("enter", cx);
+    });
+    assert_eq!(draft_model(&workspace, cx), None);
 }
 
 /// Checks that opening the model list fetches the OpenRouter catalog only
@@ -1550,7 +1653,7 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
     let backend = FakeBackend::sample("/arko", SystemTime::now())
         .with_models(ModelChoices {
             groups: vec![ModelGroup {
-                name: "Anthropic API, billed per token".into(),
+                name: "Anthropic · API".into(),
                 needs: None,
                 models: vec![
                     ModelChoice {
@@ -1564,6 +1667,7 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
                         billing: None,
                     },
                 ],
+                openai_auth: None,
             }],
             default: Some("claude-opus-5-5".into()),
             ..ModelChoices::default()
@@ -1612,13 +1716,14 @@ fn a_listed_openrouter_model_is_found_by_its_shown_name(cx: &mut TestAppContext)
     let backend = FakeBackend::sample("/arko", SystemTime::now())
         .with_models(ModelChoices {
             groups: vec![ModelGroup {
-                name: "OpenRouter, billed per token".into(),
+                name: "OpenRouter · API".into(),
                 needs: None,
                 models: vec![ModelChoice {
                     name: "openrouter:vendor/model-123".into(),
                     alias: String::new(),
                     billing: None,
                 }],
+                openai_auth: None,
             }],
             ..ModelChoices::default()
         })
@@ -2029,12 +2134,13 @@ fn two_models() -> FakeBackend {
     };
     FakeBackend::sample("/arko", SystemTime::now()).with_session_models(ModelChoices {
         groups: vec![ModelGroup {
-            name: "Anthropic API, billed per token".into(),
+            name: "Anthropic · API".into(),
             needs: None,
             models: vec![
                 choice("claude-opus-5-5", "opus"),
                 choice("claude-sonnet-5-5", "sonnet"),
             ],
+            openai_auth: None,
         }],
         ..ModelChoices::default()
     })

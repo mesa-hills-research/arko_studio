@@ -31,7 +31,7 @@ mod profiles;
 mod sessions;
 mod web;
 
-pub use accounts::{AccountsPage, OPENROUTER_WAY};
+pub use accounts::{AccountsPage, OPENROUTER_SETTINGS};
 pub use extensions::ExtensionsPage;
 pub use profiles::ProfilesPage;
 pub use sessions::SessionsPage;
@@ -279,16 +279,14 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Highlights and focuses the row in Models & accounts for the
-    /// credentials required by model group `way` (for example, "OpenAI,
-    /// with your API key").
+    /// Highlights and focuses the row `account` in Models & accounts (an ID
+    /// such as `openai` or `openrouter-settings`).
     pub fn point_at_account(
         &mut self,
-        way: Option<&str>,
+        account: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let account = way.and_then(accounts::account_for);
         self.accounts
             .update(cx, |accounts, cx| accounts.point_at(account, window, cx));
     }

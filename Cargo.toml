@@ -33,7 +33,7 @@ code-mode = ["arko/code-mode"]
 # needs no separate GPUI dependency.
 gpui-kit = { package = "mhr-gpui-kit", version = "=0.9.0", features = ["fonts", "tree-sitter-languages", "writing"] }
 # Use Arko as a library with its web server but without the terminal crates.
-arko = { package = "arko-tui", version = "=0.28.0", default-features = false, features = ["remote"] }
+arko = { package = "arko-tui", version = "=0.28.1", default-features = false, features = ["remote"] }
 anyhow = "1.0"
 # Arko's Prompter trait is asynchronous.
 async-trait = "0.1"
@@ -67,7 +67,7 @@ uuid = "1"
 [dev-dependencies]
 # GPUI's test harness lets tests click and type in real windows with a simulated clock.
 gpui-kit = { package = "mhr-gpui-kit", version = "=0.9.0", features = ["test-support"] }
-arko = { package = "arko-tui", version = "=0.28.0", default-features = false, features = ["remote", "testing"] }
+arko = { package = "arko-tui", version = "=0.28.1", default-features = false, features = ["remote", "testing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 # Send the same framework events through the feed that Arko receives in a session.
 arko_agents = "=0.14.0"
