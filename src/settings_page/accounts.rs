@@ -872,8 +872,6 @@ fn key_keywords(key: &arko::accounts::Key) -> Vec<SharedString> {
     ]
 }
 
-/// Lists effort options for `model`. The default has the label `first`. Keep
-/// `chosen` in the list even if the model doesn't support it.
 /// Every effort a model can take, so an Effort menu keeps its width when
 /// the model changes what it offers.
 fn every_effort() -> Vec<SharedString> {
@@ -894,6 +892,8 @@ fn effort_choices(
         .collect()
 }
 
+/// Lists effort options for `model`. The default has the label `first`. Keep
+/// `chosen` in the list even if the model doesn't support it.
 pub(super) fn effort_options(
     first: &str,
     model: Option<&str>,
