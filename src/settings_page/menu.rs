@@ -44,18 +44,34 @@ pub fn menu<T: Clone + PartialEq + 'static>(
     current: impl Fn(&App) -> T + 'static,
     choose: impl Fn(T, &mut App) + 'static,
 ) -> SettingField<SharedString> {
+    tipped_menu(choices, None, current, choose)
+}
+
+/// Builds a [`menu`] that says what the setting does in its tooltip and
+/// accessible name, rather than under its title.
+pub fn tipped_menu<T: Clone + PartialEq + 'static>(
+    choices: Vec<Choice<T>>,
+    tip: Option<&'static str>,
+    current: impl Fn(&App) -> T + 'static,
+    choose: impl Fn(T, &mut App) + 'static,
+) -> SettingField<SharedString> {
     let choices = Rc::new(choices);
     let choose = Rc::new(choose);
     SettingField::render(move |options, _, cx| {
         let now = current(cx);
         let shown = choices.iter().position(|choice| choice.value == now);
         let labels: Vec<SharedString> = choices.iter().map(|choice| choice.label.clone()).collect();
+        let label = shown.map(|ix| labels[ix].clone()).unwrap_or_default();
         let muted = cx.theme().muted_foreground;
         let (items, choose) = (choices.clone(), choose.clone());
         button("btn", &labels, shown)
             .with_size(options.size())
             .when(options.layout() == Axis::Vertical, |this| this.w_full())
             .disabled(options.is_disabled())
+            .when_some(tip, |this, tip| {
+                this.tooltip(tip)
+                    .accessibility_label(format!("{label}. {tip}"))
+            })
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 items.iter().enumerate().fold(menu, |menu, (ix, choice)| {
                     let item = match choice.note.clone() {

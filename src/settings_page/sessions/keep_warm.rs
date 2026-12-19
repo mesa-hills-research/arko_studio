@@ -186,16 +186,17 @@ impl SessionsPage {
                 .and_then(|setting| setting.dollars)
                 .unwrap_or(0.0)
         };
-        // Both rows say the same whatever is chosen, and the limit stays,
+        // What each row does is in its menu's tooltip, and the limit stays,
         // dimmed while keep-warm is off, so the page keeps its layout.
         let (get, set, dirty, reset) = (this.clone(), this.clone(), this.clone(), this.clone());
         let warm = SettingItem::new(
             keep_warm::NAME,
-            menu::menu(
+            menu::tipped_menu(
                 steps(&SETTING_HOURS, hours_of(self))
                     .into_iter()
                     .map(|hours| Choice::new(hours, hours_label(hours)))
                     .collect(),
+                Some("Refreshes the prompt cache for up to this long after your last message."),
                 move |cx| hours_of(get.read(cx)),
                 move |hours, cx| {
                     set.update(cx, |page, cx| {
@@ -212,16 +213,16 @@ impl SessionsPage {
                 },
             ),
         )
-        .description("Refreshes the prompt cache for up to this long after your last message.")
         .keywords(["prompt cache", "keep-warm", "refresh", "idle", "hours"]);
         let (get, set, dirty, reset) = (this.clone(), this.clone(), this.clone(), this.clone());
         let limit = SettingItem::new(
             "Keep-warm limit",
-            menu::menu(
+            menu::tipped_menu(
                 steps(&SETTING_DOLLARS, dollars_of(self))
                     .into_iter()
                     .map(|dollars| Choice::new(dollars, dollars_label(dollars)))
                     .collect(),
+                Some("Stops keep-warm before refreshes cost more than this, at API prices."),
                 move |cx| dollars_of(get.read(cx)),
                 move |dollars, cx| {
                     set.update(cx, |page, cx| {
@@ -239,7 +240,6 @@ impl SessionsPage {
             ),
         )
         .disabled(setting.is_none())
-        .description("Stops keep-warm before refreshes cost more than this, at API prices.")
         .keywords(["prompt cache", "keep-warm", "dollars", "budget", "plan"]);
         let mut items = vec![warm, limit];
         if let Some(error) = self.keep_warm.error.clone() {
