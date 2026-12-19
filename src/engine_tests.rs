@@ -1871,6 +1871,14 @@ fn an_agent_session_switches_to_chat_after_saying_what_it_costs(cx: &mut TestApp
     app.wait_for_rows(cx, 2);
     let before = app.transcript(cx).unwrap();
     act(cx, app.window, |window, cx| window.click("mode-model", cx));
+    // Once the conversation has started, the switch says what it costs.
+    wait_until(cx, "the cost of switching", |cx| {
+        cx.update_window(app.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("mode-about").is_some()
+        })
+        .unwrap()
+    });
     act(cx, app.window, |window, cx| window.click("mode-chat", cx));
     wait_until(cx, "the switch dialog", |cx| {
         cx.update_window(app.window, |_, window, cx| {

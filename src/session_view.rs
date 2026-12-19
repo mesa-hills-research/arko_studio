@@ -4162,10 +4162,10 @@ impl SessionView {
     }
 
     /// Chat | Agent looks like the kit's segmented tabs, an outlined track
-    /// with the chosen mode filled and outlined, each mode with its icon, and
-    /// a line on what the chosen mode does. ←/→ switch while it has focus.
-    /// `on_pick` hears the mode chosen. An open session switches between
-    /// turns only.
+    /// with the chosen mode filled and outlined, each mode with its icon.
+    /// Once the conversation has started, a line says what switching costs.
+    /// ←/→ switch while it has focus. `on_pick` hears the mode chosen. An
+    /// open session switches between turns only.
     fn render_mode_switch(
         &self,
         prefix: &'static str,
@@ -4255,14 +4255,16 @@ impl SessionView {
                         gpui_kit::assets::IconName::Bot,
                     )),
             )
-            .child(
-                div()
-                    .id(SharedString::from(format!("{prefix}-about")))
-                    .test_support()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(mode_description(mode, started)),
-            )
+            .when(started, |this| {
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("{prefix}-about")))
+                        .test_support()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(SWITCHING_MODES),
+                )
+            })
     }
 
     /// The one quiet line in a new session's empty transcript, with
@@ -4933,19 +4935,9 @@ pub fn home_from_env() -> Option<PathBuf> {
 /// Hears the mode picked on a Chat | Agent switch.
 type PickMode = Rc<dyn Fn(Mode, &mut Window, &mut App)>;
 
-/// Describes `mode` below the Chat | Agent switch. Includes the cost of
-/// switching if the conversation has `started`.
-pub fn mode_description(mode: Mode, started: bool) -> String {
-    let what = match mode {
-        Mode::Chat => "Chat has no tools.",
-        Mode::Agent => "Agent works in a folder with tools and workers.",
-    };
-    if started {
-        format!("{what} Switching re-reads the conversation without its cache.")
-    } else {
-        what.to_string()
-    }
-}
+/// What switching between Chat and Agent costs once the conversation has
+/// started, below the switch.
+const SWITCHING_MODES: &str = "Switching re-reads the conversation without its cache.";
 
 /// Formats `folder` with `~/…` for paths under the home folder on macOS
 /// and Linux. Uses full paths on Windows.
@@ -5139,21 +5131,12 @@ fn write_export(export: Export, path: PathBuf, window: &mut Window, cx: &mut App
 mod tests {
     use super::{
         FindStatus, editing_words, exported_words, find_status_text, images_not_kept,
-        mode_description, recent_folders, shown_folder_from,
+        recent_folders, shown_folder_from,
     };
     use crate::backend::Backend as _;
     use crate::backend::{FakeBackend, Mode, SessionEntry};
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
-
-    #[test]
-    fn the_mode_line_says_what_the_mode_does_and_what_switching_costs() {
-        assert_eq!(mode_description(Mode::Chat, false), "Chat has no tools.");
-        assert_eq!(
-            mode_description(Mode::Agent, true),
-            "Agent works in a folder with tools and workers. Switching re-reads the conversation without its cache."
-        );
-    }
 
     #[test]
     fn the_editing_strip_says_how_esc_cancels() {

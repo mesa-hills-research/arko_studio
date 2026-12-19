@@ -2334,7 +2334,8 @@ fn a_new_session_picks_chat_or_agent_in_its_empty_transcript(cx: &mut TestAppCon
     let line = |cx: &mut TestAppContext| cx.read(|cx| view.read(cx).draft_line());
     act(cx, window, |window, _| {
         assert!(window.try_find("empty-mode-switch").is_some());
-        assert!(window.try_find("empty-mode-about").is_some());
+        // Switching costs nothing before the first message.
+        assert!(window.try_find("empty-mode-about").is_none());
         assert_eq!(window.find("empty-mode-agent").selected(), Some(true));
         assert_eq!(window.find("empty-mode-chat").selected(), Some(false));
     });

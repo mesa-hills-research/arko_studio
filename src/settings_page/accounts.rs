@@ -442,9 +442,7 @@ impl AccountsPage {
                     |prefs, mode| prefs.new_sessions.mode = mode,
                     defaults.mode,
                 )
-                .description(
-                    "Agent works in a folder with tools and workers. Chat has no tools. Last used starts as the last session did.",
-                )
+                .description("Last used starts as the last session did.")
                 .keywords(["default mode", "chat", "agent", "last used"]),
                 SettingItem::new("Model", {
                     let select = self.main_model.clone();
