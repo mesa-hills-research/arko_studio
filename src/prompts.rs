@@ -354,18 +354,19 @@ impl Render for CredentialsForm {
                         .child(Input::new(&self.key).small()),
                 )
             })
-            .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .id("credentials-error")
-                        .test_support()
-                        .text_sm()
-                        .text_color(theme.danger)
-                        .child(error),
-                )
-            })
             .child(
+                // Why the key was refused shows in a bubble above the
+                // buttons, so the dialog keeps its size.
                 h_flex()
+                    .relative()
+                    .when_some(self.error.clone(), |this, error| {
+                        this.child(crate::settings_page::fields::error_bubble_above(
+                            "credentials-error",
+                            error,
+                            true,
+                            cx,
+                        ))
+                    })
                     .gap_2()
                     .justify_end()
                     .child(
@@ -684,6 +685,9 @@ pub fn confirm_switch(
                                             Some(shown),
                                         )
                                         .small()
+                                        // Inside the dialog. A longer folder
+                                        // is shortened.
+                                        .max_w(rems(20.))
                                             .dropdown_menu(move |menu, _, _| {
                                                 let menu = choices.iter().fold(menu, |menu, path| {
                                                     let chosen = chosen.clone();
