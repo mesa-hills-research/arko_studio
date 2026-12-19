@@ -21,7 +21,7 @@ mod keep_warm;
 mod names;
 
 use crate::workers::{
-    billing_about, budget_about, copies_about, curly, depth_about, models_about, retry_cap_about,
+    billing_note, budget_about, copies_about, curly, depth_about, models_note, retry_cap_about,
 };
 use arko::code_mode::Tools;
 use arko::commands::MIN_HANDOVER_SIZE;
@@ -373,11 +373,11 @@ impl SessionsPage {
                 |prefs, choice| prefs.new_sessions.worker_models = choice,
                 defaults.worker_models,
             )
-            .described(models_about(new.worker_models))
+            .described(models_note(new.worker_models))
             .keywords(["workers", "profiles", "model", "worker-models", "agent chooses"]),
             worker_billing_item(env.worker_billing)
             .described(with_variable(
-                billing_about(env.worker_billing(new.worker_billing)),
+                billing_note(env.worker_billing(new.worker_billing)),
                 env.billing_set_in.filter(|_| env.worker_billing.is_some()),
                 WORKER_BILLING_VARIABLE,
             ))

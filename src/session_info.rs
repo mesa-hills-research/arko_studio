@@ -35,8 +35,8 @@ use crate::live::LiveSession;
 use crate::session_view::{HomeFolder, shown_folder};
 use crate::status_bar::run;
 use crate::workers::{
-    applies_to_next_worker, billing_about, budget_about, copies_about, curly, depth_effect,
-    models_about,
+    applies_to_next_worker, billing_note, budget_about, copies_about, curly, depth_effect,
+    models_note,
 };
 use arko::workers;
 
@@ -1379,11 +1379,7 @@ impl Render for SessionInfo {
                                 .test_support()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(format!(
-                                    "{} {}",
-                                    models_about(chosen),
-                                    applies_to_next_worker()
-                                )),
+                                .child(applies_to_next_worker(&models_note(chosen))),
                         ),
                         cx,
                     ))
@@ -1396,7 +1392,7 @@ impl Render for SessionInfo {
                                 .test_support()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(billing_about(billing)),
+                                .child(applies_to_next_worker(&billing_note(billing))),
                         ),
                         cx,
                     ))

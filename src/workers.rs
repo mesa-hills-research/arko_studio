@@ -42,22 +42,27 @@ pub fn copies_about(on: bool) -> String {
     curly(arko::workers::copies_about(on))
 }
 
-/// Returns Arko's description of the selected `choice` for "Models for
-/// workers".
-pub fn models_about(choice: ModelChoice) -> String {
-    curly(choice.about())
+/// Returns Arko's line under "Models for workers" for the selected
+/// `choice`, or an empty string where the choice's label says it all.
+pub fn models_note(choice: ModelChoice) -> String {
+    choice.note().map(curly).unwrap_or_default()
 }
 
-/// Returns Arko's description of the selected `billing` option for "Worker
-/// billing".
-pub fn billing_about(billing: WorkerBilling) -> String {
-    curly(billing.about())
+/// Returns Arko's line under "Worker billing" for the selected `billing`,
+/// or an empty string where the choice's label says it all.
+pub fn billing_note(billing: WorkerBilling) -> String {
+    billing.note().map(curly).unwrap_or_default()
 }
 
-/// Returns Arko's sentence saying a change to a worker setting applies to
-/// the next worker started, for an open session.
-pub fn applies_to_next_worker() -> String {
-    curly(MODELS_APPLIES)
+/// Returns `note` followed by Arko's sentence saying a change to a worker
+/// setting applies to the next worker started, for an open session.
+pub fn applies_to_next_worker(note: &str) -> String {
+    let applies = curly(MODELS_APPLIES);
+    if note.is_empty() {
+        applies
+    } else {
+        format!("{note} {applies}")
+    }
 }
 
 /// Returns Arko's description of "Daily API budget" for `budget` in
@@ -564,23 +569,27 @@ mod tests {
         summary
     }
 
-    /// The models setting says what the chosen option does in Arko's
-    /// words, without the label's own sentence or when a change applies.
+    /// The models setting says only what the chosen option's label leaves
+    /// out, in Arko's words, and an open session adds when a change applies.
     #[test]
     fn the_models_setting_reads_in_arkos_words() {
         for choice in ModelChoice::ALL {
-            let about = models_about(choice);
-            assert!(!about.starts_with("Who picks a worker’s model."), "{about}");
-            assert!(!about.contains("A change applies"), "{about}");
-            assert!(!about.contains('\''), "{about}");
+            let note = models_note(choice);
+            assert!(!note.contains("applies"), "{note}");
+            assert!(!note.contains('\''), "{note}");
         }
+        assert_eq!(models_note(ModelChoice::Agent), "");
         assert_eq!(
-            applies_to_next_worker(),
+            models_note(ModelChoice::Session),
+            "No worker starts workers."
+        );
+        assert_eq!(
+            applies_to_next_worker(""),
             "Applies to the next worker started."
         );
-        assert!(
-            models_about(ModelChoice::Session)
-                .contains("Every worker runs the session’s worker model, and none starts workers.")
+        assert_eq!(
+            applies_to_next_worker(&models_note(ModelChoice::Profiles)),
+            "Can’t choose a model or effort. Applies to the next worker started."
         );
         assert_eq!(curly("Session's worker model"), "Session’s worker model");
     }
@@ -673,9 +682,10 @@ mod tests {
     #[test]
     fn worker_billing_and_the_budget_read_in_arkos_words() {
         use arko::workers::{BUDGET_NAME, budget_command};
+        assert_eq!(billing_note(WorkerBilling::Ask), "");
         assert_eq!(
-            billing_about(WorkerBilling::Ask),
-            "A worker on a model billed per token starts only once you allow it."
+            billing_note(WorkerBilling::Plans),
+            "cc:, agy: and ChatGPT login models only."
         );
         assert_eq!(BUDGET_NAME, "Daily API budget");
         assert_eq!(budget_about(None), "On stops new API workers at $10 a day.");

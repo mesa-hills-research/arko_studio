@@ -678,7 +678,7 @@ fn worker_billing_and_the_budget_show_what_the_variables_say(cx: &mut TestAppCon
     assert_eq!(billing(cx), "Plans only");
     assert!(budget_on(cx));
     assert!(
-        description(cx, 3).contains("Workers run only on your plans"),
+        description(cx, 3).starts_with("cc:, agy: and ChatGPT login models only."),
         "{}",
         description(cx, 3)
     );
