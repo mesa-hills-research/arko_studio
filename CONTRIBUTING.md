@@ -36,6 +36,11 @@ UPDATE_GOLDENS=1 cargo test --locked --test screenshots
 Look at the updated images in light and dark themes. The commit body should name the goldens
 that changed and explain why.
 
+The `shifts` tests in the same file set every value of every choice and flip every switch in
+Settings and Session info, at window widths from 400 to 1300 pixels. They fail if anything on the
+screen moves or changes size, so text that depends on a value must take the same lines for every
+value.
+
 ## Where dependencies come from
 
 Every dependency comes from crates.io. The Sources workflow runs `cargo deny check sources` on

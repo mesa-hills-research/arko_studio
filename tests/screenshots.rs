@@ -5423,6 +5423,18 @@ fn info_window(
     facts: arko_studio::session_info::Facts,
     height: f32,
 ) -> (ScreenshotApp, gpui_kit::AnyWindowHandle) {
+    info_window_at(mode, preview, facts, 560., height)
+}
+
+/// The info of `preview` and `facts` in a window `width` by `height`
+/// pixels.
+fn info_window_at(
+    mode: ThemeMode,
+    preview: arko_studio::session_info::Preview,
+    facts: arko_studio::session_info::Facts,
+    width: f32,
+    height: f32,
+) -> (ScreenshotApp, gpui_kit::AnyWindowHandle) {
     use arko_studio::session_info::SessionInfo;
     use gpui_kit::AppContext as _;
 
@@ -5436,7 +5448,7 @@ fn info_window(
         .with_fonts(fonts::bundled());
     app.update(|cx| arko_studio::init(startup, cx));
     let window = app
-        .open_window_with(size(px(560.), px(height)), 1., |options, cx| {
+        .open_window_with(size(px(width), px(height)), 1., |options, cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
                 let info = cx.new(|cx| {
                     let mut info = SessionInfo::new(window, cx);
@@ -7497,5 +7509,397 @@ mod unfolding {
             "transcript-unfolding-unfolded-dark",
             &window(ThemeMode::Dark, true, 1300.),
         );
+    }
+}
+
+/// Choosing a value or flipping a switch leaves everything where it was, the
+/// control itself included. Each test sets every choice to each of its values
+/// and flips every switch and toggle, on a Settings page or in Session info,
+/// at widths from the narrowest window the app allows to a wide one. Every
+/// element a test can find keeps its place and size, to the pixel, so each
+/// row keeps its height and the rows below stay put.
+mod shifts {
+    use super::*;
+    use std::collections::HashMap;
+
+    use gpui_kit::base::test_support::{ElementSnapshot, find, snapshots};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        AnyWindowHandle, Bounds, ElementId, InputEvent as _, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, Pixels,
+    };
+
+    /// Window widths from the narrowest the app allows to a wide one. They
+    /// cover each layout of Settings: its menu of pages above the page, its
+    /// list of pages beside rows that stack their controls, and rows with
+    /// the control beside the title. Session info puts its labels above
+    /// their values below 480 pixels.
+    const WIDTHS: [f32; 11] = [
+        400., 480., 560., 640., 720., 820., 900., 980., 1050., 1150., 1300.,
+    ];
+
+    /// Tall enough for the longest page, so that every row is drawn.
+    const HEIGHT: f32 = 4000.;
+
+    /// Where each element a test can find was drawn, by its path.
+    type Places = HashMap<Vec<ElementId>, Bounds<Pixels>>;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        /// A switch, a checkbox or a toggle.
+        Flip,
+        /// A button with a menu of values.
+        Menu,
+    }
+
+    struct Control {
+        path: Vec<ElementId>,
+        kind: Kind,
+    }
+
+    /// Names the element at `path` by its Settings group and row, if it has
+    /// them, and its own ID.
+    fn shown(path: &[ElementId]) -> String {
+        let mut parts: Vec<String> = path
+            .iter()
+            .filter_map(|id| match id {
+                ElementId::Name(name)
+                    if name.starts_with("group-") || name.starts_with("item-") =>
+                {
+                    Some(name.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        parts.extend(path.last().map(ToString::to_string));
+        parts.join("/")
+    }
+
+    /// Draws `window` until what a frame's layout feeds back has settled.
+    fn draw(app: &mut ScreenshotApp, window: AnyWindowHandle) {
+        for _ in 0..2 {
+            app.run_until_parked();
+            app.update_window(window, |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+        app.run_until_parked();
+    }
+
+    fn elements(app: &mut ScreenshotApp, window: AnyWindowHandle) -> Vec<ElementSnapshot> {
+        app.update_window(window, |_, window, _| snapshots(window))
+            .unwrap()
+            .into_iter()
+            .filter(ElementSnapshot::visible)
+            .collect()
+    }
+
+    /// Returns the places of the elements drawn below `root`.
+    fn places(app: &mut ScreenshotApp, window: AnyWindowHandle, root: &ElementId) -> Places {
+        elements(app, window)
+            .into_iter()
+            .filter(|element| element.path().contains(root))
+            .map(|element| (element.path().to_vec(), element.bounds()))
+            .collect()
+    }
+
+    /// Clicks the middle of the element at `path`.
+    fn click(app: &mut ScreenshotApp, window: AnyWindowHandle, path: &[ElementId]) {
+        app.update_window(window, |_, window, cx| {
+            let (id, scope) = path.split_last().unwrap();
+            let target =
+                find(window, scope, id).unwrap_or_else(|| panic!("{} isn't drawn", shown(path)));
+            let position = target.bounds().center();
+            let modifiers = Default::default();
+            let button = MouseButton::Left;
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            window.dispatch_event(
+                MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            window.dispatch_event(
+                MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        draw(app, window);
+    }
+
+    /// Returns the enabled controls below `root`, top to bottom.
+    fn controls(
+        app: &mut ScreenshotApp,
+        window: AnyWindowHandle,
+        root: &ElementId,
+    ) -> Vec<Control> {
+        let menu = ElementId::Name("btn".into());
+        let elements: Vec<ElementSnapshot> = elements(app, window)
+            .into_iter()
+            .filter(|element| element.path().contains(root) && element.disabled() != Some(true))
+            .collect();
+        let mut found: Vec<(Bounds<Pixels>, Control)> = elements
+            .iter()
+            .filter_map(|element| {
+                let path = element.path().to_vec();
+                let kind = if element.checked().is_some() {
+                    Kind::Flip
+                } else if path.last() == Some(&menu) {
+                    Kind::Menu
+                } else {
+                    return None;
+                };
+                Some((element.bounds(), Control { path, kind }))
+            })
+            .collect();
+        found.sort_by(|(a, _), (b, _)| {
+            (a.top(), a.left())
+                .partial_cmp(&(b.top(), b.left()))
+                .unwrap()
+        });
+        found.into_iter().map(|(_, control)| control).collect()
+    }
+
+    /// Returns the open menu's items, top to bottom, with their labels and
+    /// whether each is the one chosen.
+    fn menu_items(
+        app: &mut ScreenshotApp,
+        window: AnyWindowHandle,
+    ) -> Vec<(Vec<ElementId>, String, bool)> {
+        let popup = ElementId::Name("popup-menu".into());
+        let mut items: Vec<ElementSnapshot> = elements(app, window)
+            .into_iter()
+            .filter(|element| {
+                element.path().contains(&popup)
+                    && matches!(element.path().last(), Some(ElementId::Integer(_)))
+                    && element.disabled() != Some(true)
+            })
+            .collect();
+        items.sort_by(|a, b| a.bounds().top().partial_cmp(&b.bounds().top()).unwrap());
+        items
+            .into_iter()
+            .map(|item| {
+                (
+                    item.path().to_vec(),
+                    item.label().unwrap_or_default().to_string(),
+                    item.checked() == Some(true),
+                )
+            })
+            .collect()
+    }
+
+    /// Says what moved or changed size, if anything did, of the elements
+    /// `before` holds.
+    fn moved(before: &Places, after: &Places, control: &Control, change: &str) -> Option<String> {
+        let mut moved: Vec<(&Vec<ElementId>, &Bounds<Pixels>)> = before
+            .iter()
+            .filter(|(path, bounds)| after.get(*path) != Some(bounds))
+            .collect();
+        moved.sort_by(|(_, a), (_, b)| a.top().partial_cmp(&b.top()).unwrap());
+        let (path, bounds) = moved.first()?;
+        let now = match after.get(*path) {
+            Some(now) => format!("to {:?}", now.origin),
+            None => "out".to_string(),
+        };
+        let mut new: Vec<String> = after
+            .keys()
+            .filter(|path| !before.contains_key(*path))
+            .map(|path| shown(path))
+            .collect();
+        new.sort();
+        Some(format!(
+            "{change} {} moves {} elements, first {} from {:?} {now}. New: {}",
+            shown(&control.path),
+            moved.len(),
+            shown(path),
+            bounds.origin,
+            new.join(", "),
+        ))
+    }
+
+    /// Sets each control below `root` to each of its values in turn and
+    /// returns what moved, and how many values it set. Menus offering a
+    /// value in `skip` are left alone.
+    fn shifts(
+        app: &mut ScreenshotApp,
+        window: AnyWindowHandle,
+        root: &str,
+        skip: &[&str],
+    ) -> (Vec<String>, usize) {
+        let root = ElementId::Name(root.to_string().into());
+        draw(app, window);
+        let mut shifts = Vec::new();
+        let mut set = 0;
+        for control in controls(app, window, &root) {
+            let before = places(app, window, &root);
+            match control.kind {
+                Kind::Flip => {
+                    click(app, window, &control.path);
+                    let after = places(app, window, &root);
+                    shifts.extend(moved(&before, &after, &control, "Flipping"));
+                    click(app, window, &control.path);
+                    set += 2;
+                }
+                Kind::Menu => {
+                    click(app, window, &control.path);
+                    let items = menu_items(app, window);
+                    let chosen = items.iter().position(|(_, _, checked)| *checked);
+                    if items
+                        .iter()
+                        .any(|(_, label, _)| skip.contains(&label.as_str()))
+                    {
+                        app.update_window(window, |_, window, cx| window.press("escape", cx))
+                            .unwrap();
+                        draw(app, window);
+                        continue;
+                    }
+                    for ix in 0..items.len() {
+                        if ix > 0 {
+                            click(app, window, &control.path);
+                        }
+                        let (item, label, _) = menu_items(app, window).swap_remove(ix);
+                        click(app, window, &item);
+                        let after = places(app, window, &root);
+                        let change = format!("Choosing “{label}” in");
+                        shifts.extend(moved(&before, &after, &control, &change));
+                        set += 1;
+                    }
+                    if let Some(chosen) = chosen {
+                        click(app, window, &control.path);
+                        let (item, _, _) = menu_items(app, window).swap_remove(chosen);
+                        click(app, window, &item);
+                    }
+                }
+            }
+        }
+        (shifts, set)
+    }
+
+    /// Checks Settings page `page` at each width. Menus offering a value in
+    /// `skip` are left alone.
+    fn settings_page_holds_still(page: usize, skip: &[&str]) {
+        let mut found = Vec::new();
+        for width in WIDTHS {
+            let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+            let mut settings = Prefs::default();
+            settings.appearance.motion = Motion::Off;
+            // Settings that Arko keeps in its folder save there.
+            let arko = tempfile::tempdir().unwrap();
+            let startup = Startup::for_tests(Arc::new(FakeBackend::sample(
+                arko.path(),
+                SystemTime::now(),
+            )))
+            .with_prefs(settings)
+            .with_fonts(fonts::bundled());
+            app.update(|cx| arko_studio::init(startup, cx));
+            let opened = std::cell::RefCell::new(None);
+            let window = app
+                .open_window_with(size(px(width), px(HEIGHT)), 1., |options, cx| {
+                    workspace::open_window(options, cx).map(|(window, workspace)| {
+                        opened.replace(Some(workspace));
+                        window
+                    })
+                })
+                .unwrap();
+            let workspace = opened.take().unwrap();
+            app.update_window(window, |_, window, cx| {
+                window.dispatch_action(Box::new(arko_studio::menus::OpenSettings), cx)
+            })
+            .unwrap();
+            app.run_until_parked();
+            app.update(|cx| {
+                let settings = workspace.read(cx).settings().unwrap().clone();
+                settings.update(cx, |settings, cx| settings.show_page(page, cx));
+            });
+            let (shifts, set) = shifts(&mut app, window, "settings-page", skip);
+            assert!(set > 0, "nothing to set at {width} px");
+            found.extend(
+                shifts
+                    .into_iter()
+                    .map(|shift| format!("At {width} px: {shift}")),
+            );
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[test]
+    fn appearance_holds_still() {
+        // Zoom scales everything on purpose. Motion On plays animations,
+        // which this test draws at their start.
+        settings_page_holds_still(APPEARANCE_PAGE, &["100%", "On"]);
+    }
+
+    #[test]
+    fn input_holds_still() {
+        settings_page_holds_still(INPUT_PAGE, &[]);
+    }
+
+    #[test]
+    fn accounts_hold_still() {
+        settings_page_holds_still(ACCOUNTS_PAGE, &[]);
+    }
+
+    #[test]
+    fn profiles_hold_still() {
+        settings_page_holds_still(PROFILES_PAGE, &[]);
+    }
+
+    #[test]
+    fn sessions_hold_still() {
+        settings_page_holds_still(SESSIONS_PAGE, &[]);
+    }
+
+    #[test]
+    fn notifications_hold_still() {
+        settings_page_holds_still(NOTIFICATIONS_PAGE, &[]);
+    }
+
+    #[test]
+    fn web_page_holds_still() {
+        settings_page_holds_still(WEB_PAGE_PAGE, &[]);
+    }
+
+    #[test]
+    fn extensions_hold_still() {
+        settings_page_holds_still(EXTENSIONS_PAGE, &[]);
+    }
+
+    /// Session info, at the widths a window can give it.
+    #[test]
+    fn session_info_holds_still() {
+        let mut found = Vec::new();
+        for width in [400., 440., 480., 560.] {
+            let (preview, facts) = info_sample();
+            let (mut app, window) = info_window_at(ThemeMode::Light, preview, facts, width, 1800.);
+            let (shifts, set) = shifts(&mut app, window, "session-info", &[]);
+            assert!(set > 0, "nothing to set at {width} px");
+            found.extend(
+                shifts
+                    .into_iter()
+                    .map(|shift| format!("At {width} px: {shift}")),
+            );
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 }
