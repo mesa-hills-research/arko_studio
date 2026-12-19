@@ -15,7 +15,7 @@ use crate::backend::{
     WORKER_BILLING_VARIABLE,
 };
 use crate::prefs::{self, NewSessions, ProjectInstructions};
-use crate::session_info::tools_label;
+use crate::session_info::{tools_label, tools_note};
 use crate::writing::WritingAids;
 
 mod keep_warm;
@@ -689,16 +689,6 @@ fn bad_tools_words(value: &str, set_in: Option<SetIn>) -> String {
         "{TOOLS_VARIABLE} is “{value}”, {}. Choose them here, or set it to classic, both or code.",
         wont_start(set_in)
     )
-}
-
-/// Says how agents in new sessions use `tools`, where its label leaves
-/// something out.
-fn tools_note(tools: Tools) -> Option<&'static str> {
-    match tools {
-        Tools::Classic => None,
-        Tools::Both => Some("Adds run_code, which calls tools from JavaScript, many in one step."),
-        Tools::Code => Some("Files, shell and search only through run_code."),
-    }
 }
 
 /// Builds the Tools menu. It shows the preference if set, then `from_env` if

@@ -80,6 +80,19 @@ pub fn tools_label(tools: Tools) -> &'static str {
     }
 }
 
+/// Says how agents use `tools`, where its label leaves something out.
+pub fn tools_note(tools: Tools) -> Option<&'static str> {
+    match tools {
+        Tools::Classic => None,
+        Tools::Both => Some("Adds run_code, which calls tools from JavaScript, many in one step."),
+        Tools::Code => Some("Files, shell and search only through run_code."),
+    }
+}
+
+/// Arko's word on a change of tools once the conversation has started,
+/// the same whichever tools are chosen.
+const TOOLS_CHANGE: &str = "A change rereads the conversation without the prompt cache.";
+
 /// Intermediate context window sizes in Arko's `/settings` between the
 /// model's default and maximum.
 const WINDOW_STEPS: [usize; 6] = [300_000, 400_000, 500_000, 600_000, 700_000, 800_000];
@@ -770,29 +783,33 @@ impl SessionInfo {
                         this.send(command.to_string(), window, cx)
                     }))
             });
-        let muted = cx.theme().muted_foreground;
-        let origin = cache
-            .keep_warm
-            .map(|kept| crate::cache_timer::keep_warm_origin(&kept));
+        // Where keep-warm was set, and whether it waits, are in the state's
+        // tooltip, so turning it on or off adds no lines.
+        let tip = cache.keep_warm.map(|kept| {
+            let origin = crate::cache_timer::keep_warm_origin(&kept);
+            if waits {
+                let words = arko::cache_timer::KEEP_WARM_WAITS.replace('\'', "’");
+                format!("{origin} {words}")
+            } else {
+                origin.to_string()
+            }
+        });
         v_flex()
             .id("keep-warm")
             .test_support()
             .gap_1()
-            .child(state)
-            .when_some(origin, |this, origin| {
-                this.child(
-                    div()
-                        .id("keep-warm-origin")
-                        .test_support()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(origin),
-                )
-            })
-            .when(waits, |this| {
-                let words = arko::cache_timer::KEEP_WARM_WAITS.replace('\'', "’");
-                this.child(div().text_xs().text_color(muted).child(words))
-            })
+            .child(
+                div()
+                    .id("keep-warm-state")
+                    .test_support()
+                    .child(state)
+                    .when_some(tip, |this, tip| {
+                        this.managed_tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                .build(window, cx)
+                        })
+                    }),
+            )
             .child(h_flex().gap_2().flex_wrap().children(choices))
             .into_any_element()
     }
@@ -1043,7 +1060,9 @@ impl Render for SessionInfo {
                         billing.name()
                     )))
                     .label(billing.label())
-                    .when_some(billing_note(billing), |this, note| this.tooltip(note))
+                    .when_some(billing_note(billing), |this, note| {
+                        this.tooltip(labelled_note(billing.label(), Some(note)))
+                    })
                     .checked(billing == current)
                 }))
                 .on_click(move |checks, window, cx| {
@@ -1073,24 +1092,46 @@ impl Render for SessionInfo {
                 .small()
                 .disabled(working)
                 .children(Tools::ALL.map(|tools| {
+                    // The tooltip is the toggle's accessible name too, so it
+                    // starts with the label.
+                    let tip = if working {
+                        Some(TOOLS_AFTER_TURN)
+                    } else {
+                        tools_note(tools)
+                    };
                     Toggle::new(SharedString::from(format!("tools-{}", tools.name())))
                         .label(tools_label(tools))
                         .checked(tools == current)
-                        .when(working, |this| this.tooltip(TOOLS_AFTER_TURN))
+                        .when_some(tip, |this, tip| {
+                            this.tooltip(labelled_note(tools_label(tools), Some(tip.into())))
+                        })
                 }))
                 .on_click(move |checks, window, cx| {
                     if let Some(ix) = clicked(checks, Tools::ALL.map(|tools| tools == current)) {
                         choose[ix](window, cx)
                     }
                 });
-            v_flex().gap_1().child(group).child(
-                div()
-                    .id("tools-about")
-                    .test_support()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(curly(&status.about)),
-            )
+            // The line says the same whichever tools are chosen, so the row
+            // keeps its height. A change that waits, or that only new
+            // conversations take, is said in Arko's words.
+            let about = if status.pending.is_some() || status.new_only {
+                Some(curly(&status.about))
+            } else {
+                status.current.map(|_| TOOLS_CHANGE.to_string())
+            };
+            v_flex()
+                .gap_1()
+                .child(group)
+                .when_some(about, |this, about| {
+                    this.child(
+                        div()
+                            .id("tools-about")
+                            .test_support()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(about),
+                    )
+                })
         });
         let worker_depth = {
             let depths: [u32; workers::MAX_DEPTH as usize] =
@@ -1279,20 +1320,26 @@ impl Render for SessionInfo {
                 .child(row(
                     narrow,
                     monitors::NAME,
-                    v_flex()
-                        .gap_1()
-                        .child(h_flex().children(input(Field::MonitorWakes, self)))
-                        .child(
-                            div().text_xs().text_color(muted).child(
-                                settings
-                                    .monitor_wakes
-                                    .sentence(
-                                        settings
-                                            .monitor_wakes_within
-                                            .map(std::time::Duration::from_secs),
-                                    )
-                                    .replace('\'', "’"),
-                            ),
+                    // The field says the setting, and how long auto lasts
+                    // now goes beside it, so the row keeps its height
+                    // whatever is typed. Settings says what it does.
+                    h_flex()
+                        .gap_2()
+                        .children(input(Field::MonitorWakes, self))
+                        .when_some(
+                            settings
+                                .monitor_wakes_within
+                                .filter(|_| settings.monitor_wakes == Wakes::Auto),
+                            |this, within| {
+                                this.child(
+                                    div()
+                                        .id("monitor-wakes-now")
+                                        .test_support()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(format!("now {}", background_value(within))),
+                                )
+                            },
                         ),
                     cx,
                 ))

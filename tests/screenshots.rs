@@ -5435,6 +5435,23 @@ fn info_window_at(
     width: f32,
     height: f32,
 ) -> (ScreenshotApp, gpui_kit::AnyWindowHandle) {
+    let (app, window, _) = info_window_with(mode, preview, facts, width, height);
+    (app, window)
+}
+
+/// The info of `preview` and `facts` as [`info_window_at`] shows it, and the
+/// info itself.
+fn info_window_with(
+    mode: ThemeMode,
+    preview: arko_studio::session_info::Preview,
+    facts: arko_studio::session_info::Facts,
+    width: f32,
+    height: f32,
+) -> (
+    ScreenshotApp,
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<arko_studio::session_info::SessionInfo>,
+) {
     use arko_studio::session_info::SessionInfo;
     use gpui_kit::AppContext as _;
 
@@ -5447,6 +5464,7 @@ fn info_window_at(
         .with_prefs(settings)
         .with_fonts(fonts::bundled());
     app.update(|cx| arko_studio::init(startup, cx));
+    let made = std::cell::RefCell::new(None);
     let window = app
         .open_window_with(size(px(width), px(height)), 1., |options, cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
@@ -5455,12 +5473,14 @@ fn info_window_at(
                     info.set_preview(preview, facts, window, cx);
                     info
                 });
+                made.replace(Some(info.clone()));
                 cx.new(|_| InfoCard { info })
             })
             .map(|(window, _)| window)
         })
         .unwrap();
-    (app, window)
+    let info = made.take().unwrap();
+    (app, window, info)
 }
 
 fn session_info(mode: ThemeMode) -> Screenshot {
@@ -7710,18 +7730,16 @@ mod shifts {
     }
 
     /// Says what moved or changed size, if anything did, of the elements
-    /// `before` holds.
-    fn moved(before: &Places, after: &Places, control: &Control, change: &str) -> Option<String> {
+    /// drawn both `before` and after. One that goes, or a new one, moves
+    /// nothing by itself, and what it would move is found.
+    fn moved(before: &Places, after: &Places, change: &str) -> Option<String> {
         let mut moved: Vec<(&Vec<ElementId>, &Bounds<Pixels>)> = before
             .iter()
-            .filter(|(path, bounds)| after.get(*path) != Some(bounds))
+            .filter(|(path, bounds)| after.get(*path).is_some_and(|now| now != *bounds))
             .collect();
         moved.sort_by(|(_, a), (_, b)| a.top().partial_cmp(&b.top()).unwrap());
         let (path, bounds) = moved.first()?;
-        let now = match after.get(*path) {
-            Some(now) => format!("to {:?}", now.origin),
-            None => "out".to_string(),
-        };
+        let now = after[*path];
         let mut new: Vec<String> = after
             .keys()
             .filter(|path| !before.contains_key(*path))
@@ -7729,11 +7747,11 @@ mod shifts {
             .collect();
         new.sort();
         Some(format!(
-            "{change} {} moves {} elements, first {} from {:?} {now}. New: {}",
-            shown(&control.path),
+            "{change} moves {} elements, first {} from {:?} to {:?}. New: {}",
             moved.len(),
             shown(path),
-            bounds.origin,
+            bounds,
+            now,
             new.join(", "),
         ))
     }
@@ -7757,7 +7775,8 @@ mod shifts {
                 Kind::Flip => {
                     click(app, window, &control.path);
                     let after = places(app, window, &root);
-                    shifts.extend(moved(&before, &after, &control, "Flipping"));
+                    let change = format!("Flipping {}", shown(&control.path));
+                    shifts.extend(moved(&before, &after, &change));
                     click(app, window, &control.path);
                     set += 2;
                 }
@@ -7781,8 +7800,8 @@ mod shifts {
                         let (item, label, _) = menu_items(app, window).swap_remove(ix);
                         click(app, window, &item);
                         let after = places(app, window, &root);
-                        let change = format!("Choosing “{label}” in");
-                        shifts.extend(moved(&before, &after, &control, &change));
+                        let change = format!("Choosing “{label}” in {}", shown(&control.path));
+                        shifts.extend(moved(&before, &after, &change));
                         set += 1;
                     }
                     if let Some(chosen) = chosen {
@@ -7899,6 +7918,98 @@ mod shifts {
                     .into_iter()
                     .map(|shift| format!("At {width} px: {shift}")),
             );
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Session info keeps its layout whatever the session's status says of
+    /// the settings it shows: each choice of tools, each kind of Monitor
+    /// wakes, and keep-warm off, on, or waiting for a message.
+    #[test]
+    fn session_info_holds_still_as_its_status_changes() {
+        use arko::code_mode::Tools;
+        use arko::monitors::Wakes;
+        use arko::remote::{Reading, ToolsStatus};
+
+        let (preview, facts) = info_sample();
+        let base: Reading = (*preview.reading).clone();
+        let mut readings: Vec<(String, Reading)> = Vec::new();
+        // Arko's line for each choice, once the conversation has started.
+        for (tools, sentence) in [
+            (Tools::Classic, "Calls tools one at a time."),
+            (
+                Tools::Both,
+                "Adds run_code for calling tools from JavaScript.",
+            ),
+            (
+                Tools::Code,
+                "Uses run_code for files, the shell and search.",
+            ),
+        ] {
+            let mut reading = base.clone();
+            reading.settings.tools = Some(ToolsStatus {
+                session: tools,
+                current: Some(tools),
+                about: format!(
+                    "{sentence} A change rereads the conversation without the prompt cache."
+                ),
+                ..ToolsStatus::default()
+            });
+            readings.push((format!("Tools {}", tools.name()), reading));
+        }
+        for (wakes, within) in [
+            (Wakes::Auto, Some(3_240)),
+            (Wakes::For(7_200), None),
+            (Wakes::Always, None),
+            (Wakes::Never, None),
+        ] {
+            let mut reading = base.clone();
+            reading.settings.monitor_wakes = wakes;
+            reading.settings.monitor_wakes_within = within;
+            readings.push((format!("Monitor wakes {}", wakes.shown()), reading));
+        }
+        for (name, follows_setting, waits) in [
+            ("set here", false, false),
+            ("from Settings", true, false),
+            ("waiting", false, true),
+        ] {
+            let mut kept = arko::keep_warm::Status::default();
+            kept.left = Some(3);
+            kept.follows_setting = follows_setting;
+            kept.waits = waits;
+            let mut reading = base.clone();
+            reading.cache.keep_warm = Some(kept);
+            readings.push((format!("Keep warm {name}"), reading));
+        }
+        let root = ElementId::Name("session-info".into());
+        let mut found = Vec::new();
+        for width in [400., 480., 560.] {
+            let (mut app, window, info) = info_window_with(
+                ThemeMode::Light,
+                preview.clone(),
+                facts.clone(),
+                width,
+                1800.,
+            );
+            draw(&mut app, window);
+            let before = places(&mut app, window, &root);
+            for (name, reading) in &readings {
+                let shown = arko_studio::session_info::Preview {
+                    reading: Arc::new(reading.clone()),
+                    ..preview.clone()
+                };
+                app.update_window(window, |_, window, cx| {
+                    info.update(cx, |info, cx| {
+                        info.set_preview(shown, facts.clone(), window, cx)
+                    })
+                })
+                .unwrap();
+                draw(&mut app, window);
+                let after = places(&mut app, window, &root);
+                found.extend(
+                    moved(&before, &after, name).map(|shift| format!("At {width} px: {shift}")),
+                );
+            }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
