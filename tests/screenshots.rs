@@ -7923,8 +7923,9 @@ mod shifts {
     }
 
     /// Session info keeps its layout whatever the session's status says of
-    /// the settings it shows: each choice of tools, each kind of Monitor
-    /// wakes, and keep-warm off, on, or waiting for a message.
+    /// the settings it shows: each choice of tools, a change of tools that
+    /// waits, each kind of Monitor wakes, and keep-warm off, on, or waiting
+    /// for a message. Each group of statuses is compared with its first.
     #[test]
     fn session_info_holds_still_as_its_status_changes() {
         use arko::code_mode::Tools;
@@ -7933,54 +7934,105 @@ mod shifts {
 
         let (preview, facts) = info_sample();
         let base: Reading = (*preview.reading).clone();
-        let mut readings: Vec<(String, Reading)> = Vec::new();
-        // Arko's line for each choice, once the conversation has started.
-        for (tools, sentence) in [
-            (Tools::Classic, "Calls tools one at a time."),
-            (
-                Tools::Both,
-                "Adds run_code for calling tools from JavaScript.",
-            ),
-            (
-                Tools::Code,
-                "Uses run_code for files, the shell and search.",
-            ),
-        ] {
+        // Arko's words on each choice, and on a change that waits.
+        let sentence = |tools: Tools| match tools {
+            Tools::Classic => "Calls tools one at a time.",
+            Tools::Both => "Adds run_code for calling tools from JavaScript.",
+            Tools::Code => "Uses run_code for files, the shell and search.",
+        };
+        let waits = [
+            "The next message reads the whole conversation again without the prompt cache.",
+            "The stopped turn keeps its tools. The switch applies on the turn after it.",
+        ];
+        let tools = |status: ToolsStatus| {
             let mut reading = base.clone();
-            reading.settings.tools = Some(ToolsStatus {
-                session: tools,
-                current: Some(tools),
-                about: format!(
-                    "{sentence} A change rereads the conversation without the prompt cache."
-                ),
-                ..ToolsStatus::default()
-            });
-            readings.push((format!("Tools {}", tools.name()), reading));
+            reading.settings.tools = Some(status);
+            reading
+        };
+        let mut started = Vec::new();
+        for current in Tools::ALL {
+            let about = format!(
+                "{} A change rereads the conversation without the prompt cache.",
+                sentence(current)
+            );
+            started.push((
+                format!("Tools {}", current.name()),
+                tools(ToolsStatus {
+                    session: current,
+                    current: Some(current),
+                    about,
+                    ..ToolsStatus::default()
+                }),
+            ));
         }
-        for (wakes, within) in [
+        for pending in [Tools::Both, Tools::Code] {
+            for wait in waits {
+                let about = format!("{} Currently classic. {wait}", sentence(pending));
+                started.push((
+                    format!("Tools {} waiting", pending.name()),
+                    tools(ToolsStatus {
+                        session: Tools::Classic,
+                        current: Some(Tools::Classic),
+                        pending: Some(pending),
+                        about,
+                        ..ToolsStatus::default()
+                    }),
+                ));
+            }
+        }
+        let new_only = Tools::ALL
+            .into_iter()
+            .map(|session| {
+                let about = format!(
+                    "{} This conversation keeps classic. Use /new to take the session's tools.",
+                    sentence(session)
+                );
+                (
+                    format!("Tools {} for new conversations", session.name()),
+                    tools(ToolsStatus {
+                        session,
+                        current: Some(Tools::Classic),
+                        new_only: true,
+                        about,
+                        ..ToolsStatus::default()
+                    }),
+                )
+            })
+            .collect();
+        let wakes = [
             (Wakes::Auto, Some(3_240)),
             (Wakes::For(7_200), None),
             (Wakes::Always, None),
             (Wakes::Never, None),
-        ] {
+        ]
+        .into_iter()
+        .map(|(wakes, within)| {
             let mut reading = base.clone();
             reading.settings.monitor_wakes = wakes;
             reading.settings.monitor_wakes_within = within;
-            readings.push((format!("Monitor wakes {}", wakes.shown()), reading));
-        }
-        for (name, follows_setting, waits) in [
-            ("set here", false, false),
-            ("from Settings", true, false),
-            ("waiting", false, true),
-        ] {
-            let mut kept = arko::keep_warm::Status::default();
-            kept.left = Some(3);
-            kept.follows_setting = follows_setting;
-            kept.waits = waits;
+            (format!("Monitor wakes {}", wakes.shown()), reading)
+        })
+        .collect();
+        let keep_warm = [
+            ("off", None),
+            ("set here", Some((false, false))),
+            ("from Settings", Some((true, false))),
+            ("waiting", Some((false, true))),
+        ]
+        .into_iter()
+        .map(|(name, state)| {
             let mut reading = base.clone();
-            reading.cache.keep_warm = Some(kept);
-            readings.push((format!("Keep warm {name}"), reading));
-        }
+            reading.cache.keep_warm = state.map(|(follows_setting, waits)| {
+                let mut kept = arko::keep_warm::Status::default();
+                kept.left = Some(3);
+                kept.follows_setting = follows_setting;
+                kept.waits = waits;
+                kept
+            });
+            (format!("Keep warm {name}"), reading)
+        })
+        .collect();
+        let groups: Vec<Vec<(String, Reading)>> = vec![started, new_only, wakes, keep_warm];
         let root = ElementId::Name("session-info".into());
         let mut found = Vec::new();
         for width in [400., 480., 560.] {
@@ -7991,24 +8043,29 @@ mod shifts {
                 width,
                 1800.,
             );
-            draw(&mut app, window);
-            let before = places(&mut app, window, &root);
-            for (name, reading) in &readings {
-                let shown = arko_studio::session_info::Preview {
-                    reading: Arc::new(reading.clone()),
-                    ..preview.clone()
-                };
-                app.update_window(window, |_, window, cx| {
-                    info.update(cx, |info, cx| {
-                        info.set_preview(shown, facts.clone(), window, cx)
+            for group in &groups {
+                let mut before = None;
+                for (name, reading) in group {
+                    let shown = arko_studio::session_info::Preview {
+                        reading: Arc::new(reading.clone()),
+                        ..preview.clone()
+                    };
+                    app.update_window(window, |_, window, cx| {
+                        info.update(cx, |info, cx| {
+                            info.set_preview(shown, facts.clone(), window, cx)
+                        })
                     })
-                })
-                .unwrap();
-                draw(&mut app, window);
-                let after = places(&mut app, window, &root);
-                found.extend(
-                    moved(&before, &after, name).map(|shift| format!("At {width} px: {shift}")),
-                );
+                    .unwrap();
+                    draw(&mut app, window);
+                    let after = places(&mut app, window, &root);
+                    match &before {
+                        None => before = Some(after),
+                        Some(before) => found.extend(
+                            moved(before, &after, name)
+                                .map(|shift| format!("At {width} px: {shift}")),
+                        ),
+                    }
+                }
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));

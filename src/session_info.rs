@@ -93,6 +93,10 @@ pub fn tools_note(tools: Tools) -> Option<&'static str> {
 /// the same whichever tools are chosen.
 const TOOLS_CHANGE: &str = "A change rereads the conversation without the prompt cache.";
 
+/// What a change of tools does in a conversation that keeps its tools,
+/// such as one on an agy: model.
+const TOOLS_NEW_ONLY: &str = "New conversations take a change.";
+
 /// Intermediate context window sizes in Arko's `/settings` between the
 /// model's default and maximum.
 const WINDOW_STEPS: [usize; 6] = [300_000, 400_000, 500_000, 600_000, 700_000, 800_000];
@@ -802,6 +806,9 @@ impl SessionInfo {
                 div()
                     .id("keep-warm-state")
                     .test_support()
+                    .role(Role::Label)
+                    .aria_label(state.clone())
+                    .when_some(tip.clone(), |this, tip| this.aria_description(tip))
                     .child(state)
                     .when_some(tip, |this, tip| {
                         this.managed_tooltip(move |window, cx| {
@@ -1111,14 +1118,19 @@ impl Render for SessionInfo {
                         choose[ix](window, cx)
                     }
                 });
-            // The line says the same whichever tools are chosen, so the row
-            // keeps its height. A change that waits, or that only new
-            // conversations take, is said in Arko's words.
-            let about = if status.pending.is_some() || status.new_only {
-                Some(curly(&status.about))
-            } else {
-                status.current.map(|_| TOOLS_CHANGE.to_string())
-            };
+            // Once the conversation has started, the line says what a change
+            // does in this session, the same whichever tools are chosen and
+            // while a change waits, so the row keeps its height. Arko's word
+            // on the choice and any change waiting is the line's tooltip and
+            // accessible description.
+            let about = status.current.map(|_| {
+                if status.new_only {
+                    TOOLS_NEW_ONLY
+                } else {
+                    TOOLS_CHANGE
+                }
+            });
+            let detail = curly(&status.about);
             v_flex()
                 .gap_1()
                 .child(group)
@@ -1127,9 +1139,16 @@ impl Render for SessionInfo {
                         div()
                             .id("tools-about")
                             .test_support()
+                            .role(Role::Label)
+                            .aria_label(about)
+                            .aria_description(detail.clone())
                             .text_xs()
                             .text_color(muted)
-                            .child(about),
+                            .child(about)
+                            .managed_tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(detail.clone())
+                                    .build(window, cx)
+                            }),
                     )
                 })
         });
