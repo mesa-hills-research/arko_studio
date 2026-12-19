@@ -279,6 +279,19 @@ pub struct ModelGroup {
     /// How an OpenAI group's models reach OpenAI, or `None` for another
     /// provider's group.
     pub openai_auth: Option<arko::OpenAiAuth>,
+    /// Arko's short name for the way, shown beside a model's name ("Anthropic
+    /// API", "Claude Plan"), or `None` for a group of models Arko doesn't
+    /// know.
+    pub way: Option<&'static str>,
+}
+
+impl ModelGroup {
+    /// Returns why the group's models can't be used, or `None` when they
+    /// can. Arko reads it from what the group [`needs`](Self::needs), as its
+    /// own `ModelGroup::lack` does.
+    pub fn lack(&self) -> Option<arko::models::Lack> {
+        self.needs.as_deref().map(arko::models::Lack::of)
+    }
 }
 
 /// A model in a [`ModelGroup`].
@@ -324,6 +337,7 @@ impl ModelChoices {
                 .into_iter()
                 .map(|group| ModelGroup {
                     openai_auth: group.openai_auth(default),
+                    way: group.way(default),
                     name: group.name,
                     needs: group.needs,
                     models: group
@@ -405,6 +419,12 @@ impl ModelChoices {
             .is_some_and(|(group, _)| group.needs.is_none())
     }
 
+    /// Returns why the group listing `name` can't be used, or `None` when it
+    /// can or isn't listed.
+    pub fn lack(&self, name: &str) -> Option<arko::models::Lack> {
+        self.listed(name)?.0.lack()
+    }
+
     /// Returns the billing label shown beside `name` in the model list.
     /// As in an open session, `API, $5/$25` gives the prices per million
     /// input and output tokens. A model billed per token shows just `API`
@@ -427,21 +447,10 @@ impl ModelChoices {
     }
 }
 
-/// Returns the few words for what a model group `needs`, as Arko's session
-/// names menu says what a way lacks ("No key" for `OPENAI_API_KEY`). `needs`
-/// is Arko's wording from `arko::models::needs` and the new session's
-/// menu.
-pub fn lacks(needs: &str) -> &'static str {
-    if arko::accounts::KEYS.iter().any(|key| key.name == needs) {
-        return "No key";
-    }
-    match needs {
-        "a ChatGPT login" | "a ChatGPT login or OPENAI_API_KEY" => "No login",
-        "Claude Code installed" => "Not installed",
-        "Claude Code signed in" => "Not signed in",
-        "Claude Code updated" => "Needs an update",
-        _ => "Can’t be used yet",
-    }
+/// Returns Arko's few words for why a model can't be used ("No key"), with
+/// typographic apostrophes.
+pub fn lack_words(lack: arko::models::Lack) -> String {
+    crate::workers::curly(lack.words())
 }
 
 /// Returns the OpenAI way that `name` names with its prefix (`chatgpt:` or
@@ -1376,6 +1385,7 @@ impl FakeBackend {
                 })
                 .collect(),
                 openai_auth: None,
+                way: Some("Anthropic API"),
             }],
             default: model,
             ..ModelChoices::default()
@@ -2206,34 +2216,37 @@ mod tests {
         }
     }
 
-    /// What a group needs is said in the session names menu's few words.
-    /// The keys, the logins, and Claude Code's states are Arko's wording.
+    /// A group that can't be used says why in Arko's few words, with the
+    /// app's apostrophes, and each group names its way.
     #[test]
-    fn what_a_group_needs_is_said_in_a_few_words() {
-        let status = arko::remote::Models::default();
+    fn what_a_group_lacks_is_said_in_a_few_words() {
+        use arko::models::Lack;
+        let menu = ModelChoices::for_session(&arko::remote::Models::default());
         for (name, words) in [
             ("opus", "No key"),
             ("openai:sol", "No key"),
-            ("carbon", "No key"),
-            ("openrouter:z-ai/glm-5", "No key"),
             ("chatgpt:sol", "No login"),
             ("sol", "No login"),
         ] {
-            let needs = arko::models::needs(&status, name).unwrap();
-            assert_eq!(lacks(&needs), words, "{name}: {needs}");
+            assert_eq!(
+                menu.lack(name).map(lack_words).as_deref(),
+                Some(words),
+                "{name}"
+            );
         }
-        for (needs, words) in [
-            ("a ChatGPT login or OPENAI_API_KEY", "No login"),
-            ("Claude Code installed", "Not installed"),
-            ("Claude Code signed in", "Not signed in"),
-            ("Claude Code updated", "Needs an update"),
-            (
-                "a model Arko knows (it no longer knows this one)",
-                "Can’t be used yet",
-            ),
-        ] {
-            assert_eq!(lacks(needs), words, "{needs}");
+        // Every reason has its own words. (Claude Code's group may be usable,
+        // as this computer's Claude Code decides.)
+        for group in &menu.groups {
+            let lack = group.lack();
+            assert_ne!(lack, Some(Lack::Other), "{}: {:?}", group.name, group.needs);
+            assert!(group.way.is_some(), "{}", group.name);
         }
+        assert_eq!(lack_words(Lack::LoginBroken), "Login doesn’t work");
+        let usable = ModelChoices::for_session(&arko::remote::Models {
+            reachable: vec!["anthropic".into()],
+            ..Default::default()
+        });
+        assert_eq!(usable.lack("opus"), None);
     }
 
     /// An OpenAI model is found with or without its way's prefix, in the
@@ -2315,6 +2328,7 @@ mod tests {
                     billing: Some("API, $1/$2".into()),
                 }],
                 openai_auth: None,
+                way: Some("Anthropic API"),
             }],
             ..ModelChoices::default()
         };

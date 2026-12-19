@@ -149,6 +149,12 @@ impl ModelSelect {
         group.needs.clone()
     }
 
+    /// Returns why the chosen model's group can't be used, or `None` when it
+    /// can.
+    pub fn lack(&self, cx: &App) -> Option<arko::models::Lack> {
+        self.models.as_ref()?.lack(&(self.chosen)(cx))
+    }
+
     /// Returns the button label with the chosen model and how to access
     /// it.
     pub fn label(&self, cx: &App) -> SharedString {
@@ -337,14 +343,14 @@ fn sections(
         .any(|model| model.name == chosen);
     let mut placed = chosen.is_empty() || listed;
     for group in groups {
-        let way = &group.name;
+        let heading = &group.name;
         let needs = group.needs.as_deref();
         let billing = |name: &str| models.and_then(|models| models.billing(name));
         let row = |name: &str, label: String, found_by: String| {
             let billing = billing(name);
             Row::Model {
                 name: name.to_string().into(),
-                spoken: spoken_row(&label, way, billing.as_deref(), needs).into(),
+                spoken: spoken_row(&label, group.way, billing.as_deref(), needs).into(),
                 label: label.into(),
                 billing: billing.map(SharedString::from),
                 found_by: found_by.to_lowercase(),
@@ -358,7 +364,7 @@ fn sections(
                 row(
                     &model.name,
                     arko::models::display_name(&model.name),
-                    format!("{} {} {way}", model.name, model.alias),
+                    format!("{} {} {heading}", model.name, model.alias),
                 )
             })
             .collect();
@@ -367,7 +373,7 @@ fn sections(
                 rows.push(row(
                     chosen,
                     openrouter_name(chosen, known),
-                    format!("{chosen} {way}"),
+                    format!("{chosen} {heading}"),
                 ));
                 placed = true;
             }
@@ -394,32 +400,25 @@ fn sections(
     sections
 }
 
-/// Returns the short name of a group's way for buttons and screen readers.
-/// Arko heads each group "Provider · Way". An API group's short name keeps
-/// the provider ("Anthropic API"), and a plan's is the plan ("Claude Plan").
-fn way(group: &str) -> String {
-    match group.split_once(" · ") {
-        Some((provider, "API")) => format!("{provider} API"),
-        Some((_, way)) => way.to_string(),
-        None => group.to_string(),
-    }
-}
-
-/// Formats a screen reader label from the model `label`, its group's
-/// heading `group`, `billing`, and what the group `needs` that isn't there
-/// ("Opus 5.5, Anthropic API, $4/$20" or "GPT-6.2 Sol, OpenAI API, $2/$10,
-/// needs OPENAI_API_KEY").
+/// Formats a screen reader label from the model `label`, its group's short
+/// `way`, `billing`, and what the group `needs` that isn't there ("Opus
+/// 5.5, Anthropic API, $4/$20" or "GPT-6.2 Sol, OpenAI API, $2/$10, needs
+/// OPENAI_API_KEY").
 pub(crate) fn spoken_row(
     label: &str,
-    group: &str,
+    way: Option<&str>,
     billing: Option<&str>,
     needs: Option<&str>,
 ) -> String {
-    let way = way(group);
-    let mut spoken = match billing.and_then(|billing| spoken_billing(&way, billing)) {
-        Some(billing) => format!("{label}, {way}, {billing}"),
-        None => format!("{label}, {way}"),
-    };
+    let mut spoken = label.to_string();
+    if let Some(way) = way {
+        spoken.push_str(", ");
+        spoken.push_str(way);
+    }
+    if let Some(billing) = billing.and_then(|billing| spoken_billing(way.unwrap_or(""), billing)) {
+        spoken.push_str(", ");
+        spoken.push_str(billing);
+    }
     if let Some(needs) = needs {
         spoken.push_str(", needs ");
         spoken.push_str(needs);
@@ -449,7 +448,10 @@ pub fn label_of(name: &str, models: Option<&ModelChoices>, known: &[Listed]) -> 
         .and_then(|models| models.listed(name))
         .map(|(group, model)| (group, arko::models::display_name(&model.name)));
     match listed {
-        Some((group, label)) => format!("{label} · {}", way(&group.name)),
+        Some((group, label)) => match group.way {
+            Some(way) => format!("{label} · {way}"),
+            None => label,
+        },
         // With the OpenRouter models picked lately, or before the list is read.
         None if crate::openrouter::slug(name).is_some() => {
             let group = models.and_then(|models| {
@@ -461,7 +463,9 @@ pub fn label_of(name: &str, models: Option<&ModelChoices>, known: &[Listed]) -> 
             format!(
                 "{} · {}",
                 openrouter_name(name, known),
-                group.map_or_else(|| "OpenRouter API".to_string(), |group| way(&group.name))
+                group
+                    .and_then(|group| group.way)
+                    .unwrap_or("OpenRouter API")
             )
         }
         None => name.to_string(),
@@ -690,7 +694,7 @@ mod tests {
     use arko::OpenAiAuth::{ApiKey, ChatGpt};
 
     pub(crate) fn models() -> ModelChoices {
-        let group = |name: &str, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
+        let group = |name: &str, way, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
             name: name.into(),
             needs: needs.map(str::to_string),
             models: models
@@ -702,12 +706,19 @@ mod tests {
                 })
                 .collect(),
             openai_auth: None,
+            way: Some(way),
         };
         ModelChoices {
             groups: vec![
-                group("Anthropic · API", None, &[("claude-opus-5-5", "opus")]),
+                group(
+                    "Anthropic · API",
+                    "Anthropic API",
+                    None,
+                    &[("claude-opus-5-5", "opus")],
+                ),
                 group(
                     "OpenRouter · API",
+                    "OpenRouter API",
                     Some("OPENROUTER_API_KEY"),
                     &[("openrouter:moonshotai/kimi-k3", "")],
                 ),
@@ -729,12 +740,12 @@ mod tests {
     }
 
     /// Returns the short name of the OpenAI group of `way`.
-    fn way_of(models: &ModelChoices, way: arko::OpenAiAuth) -> String {
+    fn way_of(models: &ModelChoices, way: arko::OpenAiAuth) -> &'static str {
         let group = models
             .groups
             .iter()
             .find(|group| group.openai_auth == Some(way));
-        super::way(&group.unwrap().name)
+        group.unwrap().way.unwrap()
     }
 
     #[test]
@@ -765,6 +776,13 @@ mod tests {
             "Glm 5 · OpenRouter API"
         );
         assert_eq!(label_of("gpt-9", Some(&models), &known), "gpt-9");
+        // A group of models Arko doesn't know has no way to name.
+        let mut unknown = models.clone();
+        unknown.groups[0].way = None;
+        assert_eq!(
+            label_of("claude-opus-5-5", Some(&unknown), &known),
+            "Opus 5.5"
+        );
     }
 
     /// Each OpenAI model is named by the group Arko lists it in, whichever
@@ -789,23 +807,6 @@ mod tests {
             }
             assert_eq!(way_of(&models, ChatGpt), "ChatGPT Plan");
             assert_eq!(way_of(&models, ApiKey), "OpenAI API");
-        }
-    }
-
-    /// The short name keeps a provider only where the way alone would be
-    /// "API".
-    #[test]
-    fn a_ways_short_name_comes_from_its_heading() {
-        for (heading, short) in [
-            ("Anthropic · Claude Plan", "Claude Plan"),
-            ("Anthropic · API", "Anthropic API"),
-            ("OpenAI · ChatGPT Plan", "ChatGPT Plan"),
-            ("OpenAI · API", "OpenAI API"),
-            ("Google · API", "Google API"),
-            ("OpenRouter · API", "OpenRouter API"),
-            ("Elsewhere", "Elsewhere"),
-        ] {
-            assert_eq!(super::way(heading), short);
         }
     }
 
@@ -878,17 +879,17 @@ mod tests {
     #[test]
     fn a_row_is_heard_with_its_group_billing_and_needs() {
         assert_eq!(
-            spoken_row("Opus 5.5", "Anthropic · API", Some("API, $4/$20"), None),
+            spoken_row("Opus 5.5", Some("Anthropic API"), Some("API, $4/$20"), None),
             "Opus 5.5, Anthropic API, $4/$20"
         );
         assert_eq!(
-            spoken_row("Opus 5.5", "Anthropic · Claude Plan", None, None),
+            spoken_row("Opus 5.5", Some("Claude Plan"), None, None),
             "Opus 5.5, Claude Plan"
         );
         assert_eq!(
             spoken_row(
                 "GPT-6.2 Sol",
-                "OpenAI · API",
+                Some("OpenAI API"),
                 Some("API, $2/$10"),
                 Some("OPENAI_API_KEY")
             ),
@@ -897,11 +898,15 @@ mod tests {
         assert_eq!(
             spoken_row(
                 "Kimi K3",
-                "OpenRouter · API",
+                Some("OpenRouter API"),
                 Some("API"),
                 Some("OPENROUTER_API_KEY")
             ),
             "Kimi K3, OpenRouter API, needs OPENROUTER_API_KEY"
+        );
+        assert_eq!(
+            spoken_row("Example", None, Some("API, $1/$2"), None),
+            "Example, API, $1/$2"
         );
     }
 

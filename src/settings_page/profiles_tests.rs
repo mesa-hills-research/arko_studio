@@ -486,6 +486,7 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
                     billing: None,
                 }],
                 openai_auth: None,
+                way: Some("Anthropic API"),
             },
             ModelGroup {
                 name: "OpenAI · API".into(),
@@ -496,6 +497,7 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
                     billing: None,
                 }],
                 openai_auth: Some(arko::OpenAiAuth::ApiKey),
+                way: Some("OpenAI API"),
             },
         ],
         openai_auth: Some(arko::OpenAiAuth::ApiKey),

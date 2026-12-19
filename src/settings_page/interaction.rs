@@ -165,7 +165,7 @@ fn the_chip_follows_the_defaults_set_in_settings(cx: &mut TestAppContext) {
 /// model list, where the OpenRouter models were dimmed for want of it.
 #[gpui_kit::test]
 fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
-    let group = |name: &str, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
+    let group = |name: &str, way, needs: Option<&str>, models: &[(&str, &str)]| ModelGroup {
         name: name.into(),
         needs: needs.map(str::to_string),
         models: models
@@ -177,13 +177,20 @@ fn a_key_added_in_settings_makes_its_models_usable(cx: &mut TestAppContext) {
             })
             .collect(),
         openai_auth: None,
+        way: Some(way),
     };
     let backend = FakeBackend::sample("/arko", SystemTime::now())
         .with_models(ModelChoices {
             groups: vec![
-                group("Anthropic · API", None, &[("claude-opus-5-5", "opus")]),
+                group(
+                    "Anthropic · API",
+                    "Anthropic API",
+                    None,
+                    &[("claude-opus-5-5", "opus")],
+                ),
                 group(
                     "OpenRouter · API",
+                    "OpenRouter API",
                     Some("OPENROUTER_API_KEY"),
                     &[("openrouter:moonshotai/kimi-k3", "kimi")],
                 ),
@@ -1559,12 +1566,14 @@ pub(super) fn openrouter_models() -> ModelChoices {
                     choice("claude-sonnet-5-5", "sonnet", "API, $2/$10"),
                 ],
                 openai_auth: None,
+                way: Some("Anthropic API"),
             },
             ModelGroup {
                 name: "OpenRouter · API".into(),
                 needs: None,
                 models: vec![choice("openrouter:moonshotai/kimi-k3", "", "API")],
                 openai_auth: None,
+                way: Some("OpenRouter API"),
             },
         ],
         default: Some("claude-opus-5-5".into()),

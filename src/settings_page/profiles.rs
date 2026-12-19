@@ -419,8 +419,8 @@ fn entry_words(entry: &Entry, models: Option<&ModelChoices>) -> String {
         .model
         .as_deref()
         .zip(models)
-        .and_then(|(model, models)| needs_of(models, model))
-        .map(|needs| crate::backend::lacks(&needs).to_lowercase());
+        .and_then(|(model, models)| models.lack(model))
+        .map(|lack| crate::backend::lack_words(lack).to_lowercase());
     words.push(match lacks {
         Some(lacks) => format!("Runs on {} ({lacks}).", curly(&shown.runs_on())),
         None => format!("Runs on {}.", curly(&shown.runs_on())),
@@ -1072,9 +1072,9 @@ impl ProfileForm {
 
     /// Says in a few words what the selected model lacks, when its group
     /// can't be used ("No key").
-    fn lacks(&self, model: Option<&str>) -> Option<&'static str> {
-        let needs = needs_of(self.models.as_ref()?, model?)?;
-        Some(crate::backend::lacks(&needs))
+    fn lacks(&self, model: Option<&str>) -> Option<String> {
+        let lack = self.models.as_ref()?.lack(model?)?;
+        Some(crate::backend::lack_words(lack))
     }
 
     /// Builds the fields in a scrollable area for short windows.

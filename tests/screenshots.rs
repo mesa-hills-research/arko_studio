@@ -829,7 +829,7 @@ fn settings_profile_editor_narrow_dark() {
 fn profile_models() -> arko_studio::backend::ModelChoices {
     use arko::OpenAiAuth::ApiKey;
     use arko_studio::backend::{ModelChoice, ModelChoices, ModelGroup};
-    let group = |name: &str, needs: Option<&str>, way, models: &[(&str, &str)]| ModelGroup {
+    let group = |name: &str, short, needs: Option<&str>, way, models: &[(&str, &str)]| ModelGroup {
         name: name.into(),
         needs: needs.map(str::to_string),
         models: models
@@ -841,17 +841,20 @@ fn profile_models() -> arko_studio::backend::ModelChoices {
             })
             .collect(),
         openai_auth: way,
+        way: Some(short),
     };
     ModelChoices {
         groups: vec![
             group(
                 "Anthropic · API",
+                "Anthropic API",
                 Some("ANTHROPIC_API_KEY"),
                 None,
                 &[("claude-opus-5-5", "opus"), ("claude-haiku-5-5", "haiku")],
             ),
             group(
                 "OpenAI · API",
+                "OpenAI API",
                 None,
                 Some(ApiKey),
                 &[("gpt-6.1-sol", "sol")],

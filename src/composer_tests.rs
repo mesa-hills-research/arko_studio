@@ -393,6 +393,7 @@ fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
                 })
                 .collect(),
             openai_auth: None,
+            way: Some("Claude Plan"),
         }],
         default: Some("cc:claude-opus-5-5".into()),
         ..ModelChoices::default()
@@ -427,7 +428,7 @@ fn the_model_list_says_what_access_mythos_needs(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
     use crate::backend::{ModelChoice, ModelChoices, ModelGroup};
-    let group = |name: &str, model: &str, alias: &str, billing: Option<&str>| ModelGroup {
+    let group = |name: &str, way, model: &str, alias: &str, billing: Option<&str>| ModelGroup {
         name: name.into(),
         needs: None,
         models: vec![ModelChoice {
@@ -436,17 +437,25 @@ fn the_model_list_says_how_a_model_is_billed(cx: &mut TestAppContext) {
             billing: billing.map(str::to_string),
         }],
         openai_auth: None,
+        way: Some(way),
     };
     let billing = "API, $4/$20";
     let choices = ModelChoices {
         groups: vec![
             group(
                 "Anthropic · Claude Plan",
+                "Claude Plan",
                 "cc:claude-opus-5-5",
                 "cc:opus",
                 None,
             ),
-            group("Anthropic · API", "claude-opus-5-5", "opus", Some(billing)),
+            group(
+                "Anthropic · API",
+                "Anthropic API",
+                "claude-opus-5-5",
+                "opus",
+                Some(billing),
+            ),
         ],
         default: Some("cc:claude-opus-5-5".into()),
         ..ModelChoices::default()
@@ -1335,12 +1344,14 @@ fn start_with_openrouter(
                     needs: None,
                     models: vec![choice("claude-opus-5-5", "opus", "API, $4/$20")],
                     openai_auth: None,
+                    way: Some("Anthropic API"),
                 },
                 ModelGroup {
                     name: "OpenRouter · API".into(),
                     needs: None,
                     models: vec![choice("openrouter:moonshotai/kimi-k3", "", "API")],
                     openai_auth: None,
+                    way: Some("OpenRouter API"),
                 },
             ],
             default: Some("claude-opus-5-5".into()),
@@ -1527,6 +1538,7 @@ fn openrouter_models_without_the_key_say_what_they_need(cx: &mut TestAppContext)
                     billing: Some("API".into()),
                 }],
                 openai_auth: None,
+                way: Some("OpenRouter API"),
             }],
             ..ModelChoices::default()
         })
@@ -1668,6 +1680,7 @@ fn a_new_session_starts_with_the_effort_shown(cx: &mut TestAppContext) {
                     },
                 ],
                 openai_auth: None,
+                way: Some("Anthropic API"),
             }],
             default: Some("claude-opus-5-5".into()),
             ..ModelChoices::default()
@@ -1724,6 +1737,7 @@ fn a_listed_openrouter_model_is_found_by_its_shown_name(cx: &mut TestAppContext)
                     billing: None,
                 }],
                 openai_auth: None,
+                way: Some("OpenRouter API"),
             }],
             ..ModelChoices::default()
         })
@@ -2141,6 +2155,7 @@ fn two_models() -> FakeBackend {
                 choice("claude-sonnet-5-5", "sonnet"),
             ],
             openai_auth: None,
+            way: Some("Anthropic API"),
         }],
         ..ModelChoices::default()
     })

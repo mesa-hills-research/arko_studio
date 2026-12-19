@@ -456,9 +456,9 @@ impl AccountsPage {
                     |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.model = None),
                 )
             })
-            .description(self.lacks(&self.main_model, cx).unwrap_or(
-                "The main agent’s. Last used follows the last session, else one your credentials reach.",
-            ))
+            .description(self.lacks(&self.main_model, cx).unwrap_or_else(|| {
+                "The main agent’s. Last used follows the last session, else one your credentials reach.".into()
+            }))
             .keywords(["default model", "main agent"]),
             SettingItem::new(
                 "Effort",
@@ -492,9 +492,9 @@ impl AccountsPage {
                     },
                 )
             })
-            .description(self.lacks(&self.worker_model, cx).unwrap_or(
-                "Used when the main agent doesn’t choose. A profile or the agent’s choice wins. Automatic follows the last session when Model is Last used, else the main model.",
-            ))
+            .description(self.lacks(&self.worker_model, cx).unwrap_or_else(|| {
+                "Used when the main agent doesn’t choose. A profile or the agent’s choice wins. Automatic follows the last session when Model is Last used, else the main model.".into()
+            }))
             .keywords(["workers", "worker model", "default"]),
             SettingItem::new(
                 "Workers’ effort",
@@ -557,9 +557,9 @@ impl AccountsPage {
 
     /// Says in a few words what the model chosen in `select` needs, when
     /// its group can't be used ("No key").
-    fn lacks(&self, select: &Entity<ModelSelect>, cx: &App) -> Option<&'static str> {
-        let needs = select.read(cx).needs(cx)?;
-        Some(crate::backend::lacks(&needs))
+    fn lacks(&self, select: &Entity<ModelSelect>, cx: &App) -> Option<String> {
+        let lack = select.read(cx).lack(cx)?;
+        Some(crate::backend::lack_words(lack))
     }
 
     fn keys_group(&self, this: &Entity<Self>) -> SettingGroup {

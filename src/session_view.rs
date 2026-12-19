@@ -3572,7 +3572,7 @@ impl SessionView {
                             // Settings.
                             let spoken = crate::model_select::spoken_row(
                                 &label,
-                                &group.name,
+                                group.way,
                                 billing.as_deref(),
                                 needs.as_deref(),
                             );
@@ -3656,7 +3656,7 @@ impl SessionView {
                             let billing = choices.billing(&model.name);
                             let spoken = crate::model_select::spoken_row(
                                 &model.label,
-                                &group.name,
+                                group.way,
                                 billing.as_deref(),
                                 needs.as_deref(),
                             );
