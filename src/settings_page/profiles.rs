@@ -82,7 +82,7 @@ impl ProfilesPage {
     /// Returns the row text for `entry` (tests).
     #[cfg(test)]
     pub fn row_words(&self, entry: &Entry) -> String {
-        entry_words(entry)
+        entry_words(entry, self.models.as_ref())
     }
 
     /// Returns the open editor, if any.
@@ -375,7 +375,7 @@ impl ProfilesPage {
                             })
                     }),
                 )
-                .description(entry_words(entry))
+                .description(entry_words(entry, self.models.as_ref()))
                 .keywords(entry_keywords(entry, &name))
             })
             .collect();
@@ -404,8 +404,9 @@ impl ProfilesPage {
 }
 
 /// Describes the profile's purpose, model, and other settings, then reports
-/// any problem with the model's name.
-fn entry_words(entry: &Entry) -> String {
+/// any problem with the model's name. A model whose group can't be used
+/// says in a few words what it lacks ("Runs on haiku (no key).").
+fn entry_words(entry: &Entry, models: Option<&ModelChoices>) -> String {
     let profile = &entry.profile;
     let mut words = vec![with_stop(&profile.description)];
     // The model as the terminal writes it in as few characters.
@@ -414,7 +415,16 @@ fn entry_words(entry: &Entry) -> String {
         .model
         .as_deref()
         .map(arko::workers::short_model_name);
-    words.push(format!("Runs on {}.", curly(&shown.runs_on())));
+    let lacks = profile
+        .model
+        .as_deref()
+        .zip(models)
+        .and_then(|(model, models)| needs_of(models, model))
+        .map(|needs| crate::backend::lacks(&needs).to_lowercase());
+    words.push(match lacks {
+        Some(lacks) => format!("Runs on {} ({lacks}).", curly(&shown.runs_on())),
+        None => format!("Runs on {}.", curly(&shown.runs_on())),
+    });
     if profile.fast {
         words.push("Fast mode.".into());
     }
@@ -511,7 +521,7 @@ fn project_items(
                     reveal_button(("show-profile", group * 1000 + ix), &file, needs.as_deref())
                 }),
             )
-            .description(entry_words(entry))
+            .description(entry_words(entry, models))
             .keywords(entry_keywords(entry, &entry.profile.name))
         })
         .collect();
@@ -1060,6 +1070,13 @@ impl ProfileForm {
             })
     }
 
+    /// Says in a few words what the selected model lacks, when its group
+    /// can't be used ("No key").
+    fn lacks(&self, model: Option<&str>) -> Option<&'static str> {
+        let needs = needs_of(self.models.as_ref()?, model?)?;
+        Some(crate::backend::lacks(&needs))
+    }
+
     /// Builds the fields in a scrollable area for short windows.
     fn fields(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -1100,7 +1117,10 @@ impl ProfileForm {
         let model = v_flex()
             .gap_1()
             .child(caption("Model", cx))
-            .child(self.model_select.clone());
+            .child(self.model_select.clone())
+            .when_some(self.lacks(draft.model.as_deref()), |this, lacks| {
+                this.child(note("profile-model-needs", lacks, muted))
+            });
         let effort = v_flex()
             .gap_1()
             .child(caption("Effort", cx))

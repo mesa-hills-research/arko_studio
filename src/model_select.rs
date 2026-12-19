@@ -141,6 +141,14 @@ impl ModelSelect {
         self.open
     }
 
+    /// Returns what the chosen model's group needs that isn't there, in
+    /// Arko's words ("OPENAI_API_KEY").
+    pub fn needs(&self, cx: &App) -> Option<String> {
+        let chosen = (self.chosen)(cx);
+        let (group, _) = self.models.as_ref()?.listed(&chosen)?;
+        group.needs.clone()
+    }
+
     /// Returns the button label with the chosen model and how to access
     /// it.
     pub fn label(&self, cx: &App) -> SharedString {
@@ -229,13 +237,8 @@ impl Render for ModelSelect {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let select = cx.entity().downgrade();
         let label = self.label(cx);
-        // What the chosen model's group needs that isn't there.
-        let chosen = (self.chosen)(cx);
-        let needs = self
-            .models
-            .as_ref()
-            .and_then(|models| models.listed(&chosen))
-            .and_then(|(group, _)| group.needs.clone());
+        // A model that can't be used is dimmed, and says why.
+        let needs = self.needs(cx);
         let spoken = match &needs {
             Some(needs) => format!("{}, {label}, needs {needs}", self.what),
             None => format!("{}, {label}", self.what),
@@ -257,7 +260,10 @@ impl Render for ModelSelect {
                     .when(self.full_width, |this| this.w_full())
                     .label(label.clone())
                     .accessibility_label(spoken)
-                    .when_some(needs, |this, needs| this.tooltip(format!("Needs {needs}")))
+                    .when_some(needs, |this, needs| {
+                        this.text_color(dimmed(cx.theme()))
+                            .tooltip(format!("Needs {needs}"))
+                    })
                     .dropdown_caret(true),
             )
             .child(

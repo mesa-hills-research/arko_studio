@@ -385,7 +385,7 @@ impl AccountsPage {
             &chosen.worker_effort,
             chosen.cache_1h,
         );
-        // Put accounts first. A model that needs a key opens the page here.
+        // Put accounts first.
         SettingPage::new(super::PAGES[super::ACCOUNTS_PAGE])
             .icon(IconName::Bot)
             .groups([
@@ -408,6 +408,16 @@ impl AccountsPage {
     }
 
     fn new_sessions_group(&self, cx: &App) -> SettingGroup {
+        SettingGroup::new()
+            .title("New sessions")
+            .description(
+                "What a new session starts on. Before its first message, you can pick another model in the message box.",
+            )
+            .items(self.new_session_items(cx))
+    }
+
+    /// Builds the items of the "New sessions" group.
+    pub(super) fn new_session_items(&self, cx: &App) -> Vec<SettingItem> {
         let defaults = prefs::NewSessions::default();
         let chosen = &prefs::get(cx).new_sessions;
         let main = chosen
@@ -425,129 +435,131 @@ impl AccountsPage {
             .as_ref()
             .and_then(|accounts| accounts.cache_1h)
             .unwrap_or(false);
-        SettingGroup::new()
-            .title("New sessions")
-            .description(
-                "What a new session starts on. Before its first message, you can pick another model in the message box.",
+        vec![
+            super::choice(
+                "Mode",
+                &[
+                    (NewSessionMode::Last, "Last used"),
+                    (NewSessionMode::Agent, "Agent"),
+                    (NewSessionMode::Chat, "Chat"),
+                ],
+                |prefs| prefs.new_sessions.mode,
+                |prefs, mode| prefs.new_sessions.mode = mode,
+                defaults.mode,
             )
-            .items([
-                super::choice(
-                    "Mode",
-                    &[
-                        (NewSessionMode::Last, "Last used"),
-                        (NewSessionMode::Agent, "Agent"),
-                        (NewSessionMode::Chat, "Chat"),
-                    ],
-                    |prefs| prefs.new_sessions.mode,
-                    |prefs, mode| prefs.new_sessions.mode = mode,
-                    defaults.mode,
+            .description("Last used starts as the last session did.")
+            .keywords(["default mode", "chat", "agent", "last used"]),
+            SettingItem::new("Model", {
+                let select = self.main_model.clone();
+                SettingField::render(move |_, _, _| select.clone()).on_reset(
+                    |cx| prefs::get(cx).new_sessions.model.is_some(),
+                    |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.model = None),
                 )
-                .description("Last used starts as the last session did.")
-                .keywords(["default mode", "chat", "agent", "last used"]),
-                SettingItem::new("Model", {
-                    let select = self.main_model.clone();
-                    SettingField::render(move |_, _, _| select.clone()).on_reset(
-                        |cx| prefs::get(cx).new_sessions.model.is_some(),
-                        |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.model = None),
-                    )
-                })
-                .description(
-                    "The main agent’s. Last used is the last session’s model, else one your credentials reach.",
+            })
+            .description(self.lacks(&self.main_model, cx).unwrap_or(
+                "The main agent’s. Last used is the last session’s model, else one your credentials reach.",
+            ))
+            .keywords(["default model", "main agent"]),
+            SettingItem::new(
+                "Effort",
+                SettingField::dropdown(
+                    effort_options("Default", main.as_deref(), chosen.effort.as_deref()),
+                    |cx: &App| {
+                        prefs::get(cx)
+                            .new_sessions
+                            .effort
+                            .clone()
+                            .unwrap_or_default()
+                            .into()
+                    },
+                    |value: SharedString, cx: &mut App| {
+                        prefs::update(cx, |prefs| {
+                            prefs.new_sessions.effort =
+                                (!value.is_empty()).then(|| value.to_string())
+                        })
+                    },
                 )
-                .keywords(["default model", "main agent"]),
-                SettingItem::new(
-                    "Effort",
-                    SettingField::dropdown(
-                        effort_options("Default", main.as_deref(), chosen.effort.as_deref()),
-                        |cx: &App| {
-                            prefs::get(cx)
-                                .new_sessions
-                                .effort
-                                .clone()
-                                .unwrap_or_default()
-                                .into()
-                        },
-                        |value: SharedString, cx: &mut App| {
-                            prefs::update(cx, |prefs| {
-                                prefs.new_sessions.effort =
-                                    (!value.is_empty()).then(|| value.to_string())
-                            })
-                        },
-                    )
-                    .default_value(""),
+                .default_value(""),
+            )
+            .description("How much the main agent’s model reasons. Default is xhigh, or the nearest its model takes.")
+            .keywords(["reasoning", "thinking"]),
+            SettingItem::new("Default workers’ model", {
+                let select = self.worker_model.clone();
+                SettingField::render(move |_, _, _| select.clone()).on_reset(
+                    |cx| prefs::get(cx).new_sessions.worker_model.is_some(),
+                    |_, cx| {
+                        prefs::update(cx, |prefs| prefs.new_sessions.worker_model = None)
+                    },
                 )
-                .description("How much the main agent’s model reasons. Default is xhigh, or the nearest its model takes.")
-                .keywords(["reasoning", "thinking"]),
-                SettingItem::new("Default workers’ model", {
-                    let select = self.worker_model.clone();
-                    SettingField::render(move |_, _, _| select.clone()).on_reset(
-                        |cx| prefs::get(cx).new_sessions.worker_model.is_some(),
-                        |_, cx| {
-                            prefs::update(cx, |prefs| prefs.new_sessions.worker_model = None)
-                        },
-                    )
-                })
-                .description(
-                    "The model workers use when the main agent doesn’t choose one. A profile or the agent’s own choice wins. Automatic reuses the last session’s workers’ model when Model is Last used. Otherwise, workers use the main model.",
-                )
-                .keywords(["workers", "worker model", "default"]),
-                SettingItem::new(
-                    "Workers’ effort",
-                    SettingField::dropdown(
-                        effort_options(
-                            "Same as the main agent",
-                            workers.as_deref(),
-                            chosen.worker_effort.as_deref(),
-                        ),
-                        |cx: &App| {
-                            prefs::get(cx)
-                                .new_sessions
-                                .worker_effort
-                                .clone()
-                                .unwrap_or_default()
-                                .into()
-                        },
-                        |value: SharedString, cx: &mut App| {
-                            prefs::update(cx, |prefs| {
-                                prefs.new_sessions.worker_effort =
-                                    (!value.is_empty()).then(|| value.to_string())
-                            })
-                        },
-                    )
-                    .default_value(""),
-                )
-                .keywords(["workers", "reasoning"]),
-                SettingItem::new(
-                    "Long prompt cache",
-                    SettingField::switch(
-                        move |cx: &App| {
-                            prefs::get(cx)
-                                .new_sessions
-                                .cache_1h
-                                .unwrap_or(cache_from_env)
-                        },
-                        |on: bool, cx: &mut App| {
-                            prefs::update(cx, |prefs| prefs.new_sessions.cache_1h = Some(on))
-                        },
-                    )
-                    .on_reset(
-                        |cx| prefs::get(cx).new_sessions.cache_1h.is_some(),
-                        |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.cache_1h = None),
+            })
+            .description(self.lacks(&self.worker_model, cx).unwrap_or(
+                "The model workers use when the main agent doesn’t choose one. A profile or the agent’s own choice wins. Automatic reuses the last session’s workers’ model when Model is Last used. Otherwise, workers use the main model.",
+            ))
+            .keywords(["workers", "worker model", "default"]),
+            SettingItem::new(
+                "Workers’ effort",
+                SettingField::dropdown(
+                    effort_options(
+                        "Same as the main agent",
+                        workers.as_deref(),
+                        chosen.worker_effort.as_deref(),
                     ),
+                    |cx: &App| {
+                        prefs::get(cx)
+                            .new_sessions
+                            .worker_effort
+                            .clone()
+                            .unwrap_or_default()
+                            .into()
+                    },
+                    |value: SharedString, cx: &mut App| {
+                        prefs::update(cx, |prefs| {
+                            prefs.new_sessions.worker_effort =
+                                (!value.is_empty()).then(|| value.to_string())
+                        })
+                    },
                 )
-                .description(format!(
-                    "Claude models keep their prompt cache an hour instead of 5 minutes, and OpenAI models with an API key 12 hours instead of 30 minutes. Other models keep their own. A long cache costs 2× the input price to write on Claude and 2.5× on OpenAI, instead of 1.25×. Until it’s set here, {CACHE_1H_VARIABLE} decides."
-                ))
-                .keywords([
-                    "prompt cache",
-                    "long cache",
-                    "1 hour",
-                    "12 hours",
-                    "anthropic",
-                    "openai",
-                    CACHE_1H_VARIABLE,
-                ]),
-            ])
+                .default_value(""),
+            )
+            .keywords(["workers", "reasoning"]),
+            SettingItem::new(
+                "Long prompt cache",
+                SettingField::switch(
+                    move |cx: &App| {
+                        prefs::get(cx)
+                            .new_sessions
+                            .cache_1h
+                            .unwrap_or(cache_from_env)
+                    },
+                    |on: bool, cx: &mut App| {
+                        prefs::update(cx, |prefs| prefs.new_sessions.cache_1h = Some(on))
+                    },
+                )
+                .on_reset(
+                    |cx| prefs::get(cx).new_sessions.cache_1h.is_some(),
+                    |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.cache_1h = None),
+                ),
+            )
+            .description(format!(
+                "Claude models keep their prompt cache an hour instead of 5 minutes, and OpenAI models with an API key 12 hours instead of 30 minutes. Other models keep their own. A long cache costs 2× the input price to write on Claude and 2.5× on OpenAI, instead of 1.25×. Until it’s set here, {CACHE_1H_VARIABLE} decides."
+            ))
+            .keywords([
+                "prompt cache",
+                "long cache",
+                "1 hour",
+                "12 hours",
+                "anthropic",
+                "openai",
+                CACHE_1H_VARIABLE,
+            ]),
+        ]
+    }
+
+    /// Says in a few words what the model chosen in `select` needs, when
+    /// its group can't be used ("No key").
+    fn lacks(&self, select: &Entity<ModelSelect>, cx: &App) -> Option<&'static str> {
+        let needs = select.read(cx).needs(cx)?;
+        Some(crate::backend::lacks(&needs))
     }
 
     fn keys_group(&self, this: &Entity<Self>) -> SettingGroup {

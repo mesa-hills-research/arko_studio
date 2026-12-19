@@ -427,6 +427,23 @@ impl ModelChoices {
     }
 }
 
+/// Returns the few words for what a model group `needs`, as Arko's session
+/// names menu says what a way lacks ("No key" for `OPENAI_API_KEY`). `needs`
+/// is Arko's wording from `arko::models::needs` and the new session's
+/// menu.
+pub fn lacks(needs: &str) -> &'static str {
+    if arko::accounts::KEYS.iter().any(|key| key.name == needs) {
+        return "No key";
+    }
+    match needs {
+        "a ChatGPT login" | "a ChatGPT login or OPENAI_API_KEY" => "No login",
+        "Claude Code installed" => "Not installed",
+        "Claude Code signed in" => "Not signed in",
+        "Claude Code updated" => "Needs an update",
+        _ => "Can’t be used yet",
+    }
+}
+
 /// Returns the OpenAI way that `name` names with its prefix (`chatgpt:` or
 /// `openai:`), and the name without it.
 fn openai_way(name: &str) -> Option<(arko::OpenAiAuth, &str)> {
@@ -2186,6 +2203,36 @@ mod tests {
             assert_eq!(groups[1].needs.as_deref(), Some(needs));
             assert!(groups[1].models.iter().any(|m| m.name == missing));
             assert!(!menu.usable(missing));
+        }
+    }
+
+    /// What a group needs is said in the session names menu's few words.
+    /// The keys, the logins, and Claude Code's states are Arko's wording.
+    #[test]
+    fn what_a_group_needs_is_said_in_a_few_words() {
+        let status = arko::remote::Models::default();
+        for (name, words) in [
+            ("opus", "No key"),
+            ("openai:sol", "No key"),
+            ("carbon", "No key"),
+            ("openrouter:z-ai/glm-5", "No key"),
+            ("chatgpt:sol", "No login"),
+            ("sol", "No login"),
+        ] {
+            let needs = arko::models::needs(&status, name).unwrap();
+            assert_eq!(lacks(&needs), words, "{name}: {needs}");
+        }
+        for (needs, words) in [
+            ("a ChatGPT login or OPENAI_API_KEY", "No login"),
+            ("Claude Code installed", "Not installed"),
+            ("Claude Code signed in", "Not signed in"),
+            ("Claude Code updated", "Needs an update"),
+            (
+                "a model Arko knows (it no longer knows this one)",
+                "Can’t be used yet",
+            ),
+        ] {
+            assert_eq!(lacks(needs), words, "{needs}");
         }
     }
 

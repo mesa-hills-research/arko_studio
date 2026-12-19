@@ -1568,6 +1568,47 @@ pub(super) fn openrouter_models() -> ModelChoices {
     }
 }
 
+/// A model setting whose model can't be used says in a few words what it
+/// lacks, with the full reason in its button's accessible name.
+#[gpui_kit::test]
+fn a_model_setting_that_cant_be_used_says_what_it_lacks(cx: &mut TestAppContext) {
+    use gpui_kit::component::setting::SettingItem;
+    use gpui_kit::component::text::Text;
+    let mut models = openrouter_models();
+    models.groups[0].needs = Some("ANTHROPIC_API_KEY".into());
+    let backend = FakeBackend::sample("/arko", SystemTime::now()).with_models(models);
+    let mut chosen = prefs::Prefs::default();
+    chosen.new_sessions.model = Some("opus".into());
+    chosen.new_sessions.worker_model = Some("sonnet".into());
+    start_on(cx, backend, chosen);
+    let (window, _, settings) = settings_window(cx, ACCOUNTS_PAGE, 2800.);
+    let description = |cx: &mut TestAppContext, title: &str| {
+        cx.read(|cx| {
+            let accounts = settings.read(cx).accounts().read(cx);
+            accounts
+                .new_session_items(cx)
+                .into_iter()
+                .find_map(|item| match item {
+                    SettingItem::Item {
+                        title: shown,
+                        description: Some(Text::String(text)),
+                        ..
+                    } if shown.as_ref() == title => Some(text.to_string()),
+                    _ => None,
+                })
+                .unwrap()
+        })
+    };
+    assert_eq!(description(cx, "Model"), "No key");
+    assert_eq!(description(cx, "Default workers’ model"), "No key");
+    act(cx, window, |window, _| {
+        assert_eq!(
+            window.find("new-sessions-model-button").label(),
+            Some("Model, Opus 5.5 · Anthropic API, needs ANTHROPIC_API_KEY")
+        );
+    });
+}
+
 /// Checks that typing finds Model and Default workers' model. For a model
 /// missing from all groups, the OpenRouter catalog opens with the typed
 /// query and allows selection there.

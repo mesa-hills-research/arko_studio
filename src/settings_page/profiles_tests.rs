@@ -449,10 +449,10 @@ fn a_file_edited_elsewhere_shows_after_the_window_regains_focus(cx: &mut TestApp
     assert!(!shows(window, cx, ("edit-profile", 2usize)));
 }
 
-/// Checks that a model's key requirement is in the tooltip and accessible
-/// name of its row's button and of the editor's model field. Project
-/// profiles appear as read-only entries under their folders alongside
-/// unreadable files.
+/// Checks that a model whose key is missing says so in a few words in its
+/// row and under the editor's model field, with the full reason in their
+/// buttons' accessible names. Project profiles appear as read-only entries
+/// under their folders alongside unreadable files.
 #[gpui_kit::test]
 fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAppContext) {
     let mut profiles = Profiles::sample(Path::new("/arko"));
@@ -511,8 +511,7 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
     assert!(shows(window, cx, ("edit-profile", 2usize)));
     assert!(!shows(window, cx, ("edit-profile", 3usize)));
     assert!(shows(window, cx, ("show-profile", 0usize)));
-    // The project's lint profile uses haiku and needs a key, which its
-    // row's button says.
+    // The project's lint profile uses haiku and needs a key.
     let words = cx.read(|cx| {
         let page = page.read(cx);
         let profiles = page.profiles().unwrap();
@@ -520,7 +519,7 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
     });
     assert_eq!(
         words,
-        "Runs the linter. Runs on haiku. In .agents/profiles."
+        "Runs the linter. Runs on haiku (no key). In .agents/profiles."
     );
     act(cx, window, |window, _| {
         assert_eq!(
@@ -546,12 +545,14 @@ fn the_page_says_what_a_model_needs_and_lists_projects_read_only(cx: &mut TestAp
         field(cx),
         "Model, Haiku 5.5 · Anthropic API, needs ANTHROPIC_API_KEY"
     );
+    assert!(shows(window, cx, "profile-model-needs"));
     assert_eq!(
         cx.read(|cx| form.read(cx).draft(cx).model),
         Some("claude-haiku-5-5".to_string())
     );
     pick_model(cx, window, "profile-model-button", "sol");
     assert_eq!(field(cx), "Model, GPT-6.1 Sol · OpenAI API");
+    assert!(!shows(window, cx, "profile-model-needs"));
 }
 
 /// A repository's profiles list read only under its root, and the two
