@@ -243,14 +243,6 @@ impl SessionsPage {
                     missing(*way),
                 ));
             }
-            items.push(SettingItem::render(|_, _, cx| {
-                div()
-                    .id("names-fallback")
-                    .test_support()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Then the first words.")
-            }));
         }
         if let Some(error) = names.error.clone() {
             items.push(SettingItem::render(move |_, _, cx| {
@@ -281,11 +273,11 @@ impl SessionsPage {
     fn names_choice(&self, this: &Entity<Self>) -> SettingItem {
         let (shown, chosen) = (this.clone(), this.clone());
         SettingItem::new(
-            "Session names",
+            "Named by",
             SettingField::dropdown(
                 vec![
                     (WORDS.into(), "First words".into()),
-                    (MODEL.into(), "Named by a model".into()),
+                    (MODEL.into(), "A model".into()),
                 ],
                 move |cx: &App| {
                     if shown.read(cx).names.by_model {
@@ -301,7 +293,7 @@ impl SessionsPage {
             .default_value(WORDS),
         )
         .description(
-            "With a model, a session’s first message goes to the provider that names it. Until it answers, and when no way works, the first words are the name.",
+            "A model names the session from its first message. Until it answers, and if no way works, the first words are the name.",
         )
         .keywords(["name", "title", "model", "haiku", "luna", "rename", "first message"])
     }

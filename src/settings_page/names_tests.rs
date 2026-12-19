@@ -86,13 +86,14 @@ fn the_first_words_name_sessions_until_a_model_is_chosen(cx: &mut TestAppContext
     let rows_now = rows(cx, &page);
     assert_eq!(rows_now.len(), 1, "only the choice: {rows_now:?}");
     let (title, description) = rows_now[0].clone().unwrap();
-    assert_eq!(title, "Session names");
-    assert!(description.unwrap().starts_with(
-        "With a model, a session’s first message goes to the provider that names it."
-    ),);
+    assert_eq!(title, "Named by");
+    assert!(
+        description
+            .unwrap()
+            .starts_with("A model names the session from its first message.")
+    );
     act(cx, window, |window, _| {
         assert!(window.try_find(("name-way", 0usize)).is_none());
-        assert!(window.try_find("names-fallback").is_none());
     });
     assert!(
         backend.saved_session_names().is_empty(),
@@ -104,7 +105,7 @@ fn the_first_words_name_sessions_until_a_model_is_chosen(cx: &mut TestAppContext
 
 /// Checks that selecting a model enables the two plans and saves them
 /// through the backend. All four methods appear with any missing
-/// requirements. The first words are the final fallback.
+/// requirements.
 #[gpui_kit::test]
 fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAppContext) {
     let (backend, window, page) = sessions_page(cx, sample());
@@ -115,7 +116,7 @@ fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAp
     );
     let rows_now = rows(cx, &page);
     let described = |at: usize| rows_now[at].clone().unwrap();
-    assert_eq!(rows_now.len(), 6, "choice, four ways, the first words");
+    assert_eq!(rows_now.len(), 5, "choice and four ways");
     assert_eq!(described(1), ("Haiku 5.5 · Claude Plan".to_string(), None));
     assert_eq!(
         described(2),
@@ -135,12 +136,10 @@ fn choosing_a_model_writes_the_two_plans_and_lists_the_four_ways(cx: &mut TestAp
             Some("No key".to_string())
         )
     );
-    assert!(rows_now[5].is_none(), "the muted line is an element");
     act(cx, window, |window, _| {
         for at in 0..4usize {
             assert!(window.try_find(("name-way", at)).is_some());
         }
-        assert!(window.try_find("names-fallback").is_some());
     });
     // Back to the first words writes none, and the list goes.
     choose(cx, window, &page, false);

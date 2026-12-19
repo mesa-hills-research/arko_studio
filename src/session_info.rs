@@ -35,7 +35,8 @@ use crate::live::LiveSession;
 use crate::session_view::{HomeFolder, shown_folder};
 use crate::status_bar::run;
 use crate::workers::{
-    billing_about, budget_about, copies_about, curly, depth_effect, models_about,
+    applies_to_next_worker, billing_about, budget_about, copies_about, curly, depth_effect,
+    models_about,
 };
 use arko::workers;
 
@@ -110,11 +111,10 @@ fn window_command(window: &WindowSetting, size: usize) -> String {
     format!("/context-window {} {size}", window.model)
 }
 
-/// What the context window does, in the words of Arko's /settings.
+/// What the context window does. The Model row names the model.
 fn window_about(window: &WindowSetting) -> String {
     format!(
-        "What {} takes on the ChatGPT login, in every session, {} by default and up to {}. The handover size follows it unless you set one.",
-        arko::models::display_name(&window.model),
+        "ChatGPT login. {} by default, up to {}. The handover size follows it unless you set one.",
         handover_value(window.default),
         handover_value(window.max)
     )
@@ -977,9 +977,9 @@ impl Render for SessionInfo {
                 .children(ProjectFiles::ALL.map(|files| {
                     Toggle::new(files.name())
                         .label(match files {
-                            ProjectFiles::One => "One",
+                            ProjectFiles::One => "AGENTS.md, else CLAUDE.md",
                             ProjectFiles::Both => "Both",
-                            ProjectFiles::Off => "Off",
+                            ProjectFiles::Off => "Neither",
                         })
                         .checked(files == current)
                 }))
@@ -1191,7 +1191,7 @@ impl Render for SessionInfo {
                 if compacts {
                     "Main agent compacts at"
                 } else if agent {
-                    "Main agent at"
+                    "Main agent"
                 } else {
                     "Summarizes at"
                 },
@@ -1219,7 +1219,7 @@ impl Render for SessionInfo {
                 });
                 this.child(row(
                     narrow,
-                    "Workers at",
+                    "Workers",
                     h_flex()
                         .gap_2()
                         .children(input(Field::HandoverWorkers, self))
@@ -1381,7 +1381,11 @@ impl Render for SessionInfo {
                                 .test_support()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(models_about(chosen)),
+                                .child(format!(
+                                    "{} {}",
+                                    models_about(chosen),
+                                    applies_to_next_worker()
+                                )),
                         ),
                         cx,
                     ))
@@ -1410,26 +1414,36 @@ impl Render for SessionInfo {
                                 workers::budget_command(true),
                                 workers::budget_command(false),
                             )))
-                            .child(
-                                div()
-                                    .id("api-budget-about")
-                                    .test_support()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(budget_about(budget)),
+                            .when_some(
+                                Some(budget_about(budget)).filter(|about| !about.is_empty()),
+                                |this, about| {
+                                    this.child(
+                                        div()
+                                            .id("api-budget-about")
+                                            .test_support()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(about),
+                                    )
+                                },
                             ),
                         cx,
                     ))
                     .child(row(
                         narrow,
                         workers::DEPTH_NAME,
-                        v_flex().gap_1().child(worker_depth).child(
-                            div()
-                                .id("worker-depth-about")
-                                .test_support()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(depth_effect(depth, chosen)),
+                        v_flex().gap_1().child(worker_depth).when_some(
+                            Some(depth_effect(depth, chosen)).filter(|about| !about.is_empty()),
+                            |this, about| {
+                                this.child(
+                                    div()
+                                        .id("worker-depth-about")
+                                        .test_support()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(about),
+                                )
+                            },
                         ),
                         cx,
                     ))
@@ -1445,13 +1459,19 @@ impl Render for SessionInfo {
                                 workers::retry_cap_command(true),
                                 workers::retry_cap_command(false),
                             )))
-                            .child(
-                                div()
-                                    .id("worker-retry-cap-about")
-                                    .test_support()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(curly(&workers::retry_cap_about(cap))),
+                            .when_some(
+                                Some(curly(&workers::retry_cap_about(cap)))
+                                    .filter(|about| !about.is_empty()),
+                                |this, about| {
+                                    this.child(
+                                        div()
+                                            .id("worker-retry-cap-about")
+                                            .test_support()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(about),
+                                    )
+                                },
                             ),
                         cx,
                     ))
@@ -1467,13 +1487,18 @@ impl Render for SessionInfo {
                                 workers::copies_command(true),
                                 workers::copies_command(false),
                             )))
-                            .child(
-                                div()
-                                    .id("message-copies-about")
-                                    .test_support()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(copies_about(copies)),
+                            .when_some(
+                                Some(copies_about(copies)).filter(|about| !about.is_empty()),
+                                |this, about| {
+                                    this.child(
+                                        div()
+                                            .id("message-copies-about")
+                                            .test_support()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(about),
+                                    )
+                                },
                             ),
                         cx,
                     ));

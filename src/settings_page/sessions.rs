@@ -331,17 +331,14 @@ impl SessionsPage {
         );
         SettingPage::new(super::PAGES[super::SESSIONS_PAGE])
             .icon(IconName::FolderOpen)
-            .description(
-                "What new sessions start with. Click an open session’s title to change its settings in Session info.",
-            )
+            .description("Defaults for new sessions. For an open one, click its title.")
             .groups([
                 self.agent_group(cx)
                     .key(super::group_key("Agent sessions", &agent)),
                 self.chat_group().key(super::group_key("Chats", &())),
                 self.keep_warm_group(this),
                 self.names_group(this),
-                confirmations_group()
-                    .key(super::group_key("Confirmations", &prefs.sessions)),
+                confirmations_group().key(super::group_key("Ask before", &prefs.sessions)),
             ])
     }
 
@@ -359,13 +356,13 @@ impl SessionsPage {
         let mut items = vec![
             self.handover.item("Handover size", "handover-at")
             .description(format!(
-                "When the main agent’s context reaches it, the agent writes a report and goes on in a fresh conversation. Like 950k or 1.2M, at least {}k, and held under 95% of what its model takes.",
+                "At this size the main agent writes a report and continues in a fresh conversation. Like 950k or 1.2M, at least {}k, under 95% of its model’s window.",
                 MIN_HANDOVER_SIZE / 1000
             ))
             .keywords(["context", "tokens", "handover-at", "main agent"]),
             self.workers_handover
                 .item("Workers’ handover size", "workers-handover-at")
-            .description("The same for workers, each up to what its own model takes.")
+            .description("For workers, up to each model’s window.")
             .keywords(["context", "tokens", "handover-at", "workers"]),
             super::choice_of(
                 workers::MODELS_NAME,
@@ -376,10 +373,10 @@ impl SessionsPage {
                 |prefs, choice| prefs.new_sessions.worker_models = choice,
                 defaults.worker_models,
             )
-            .description(models_about(new.worker_models))
+            .described(models_about(new.worker_models))
             .keywords(["workers", "profiles", "model", "worker-models", "agent chooses"]),
             worker_billing_item(env.worker_billing)
-            .description(with_variable(
+            .described(with_variable(
                 billing_about(env.worker_billing(new.worker_billing)),
                 env.billing_set_in.filter(|_| env.worker_billing.is_some()),
                 WORKER_BILLING_VARIABLE,
@@ -431,7 +428,7 @@ impl SessionsPage {
                     |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.api_budget = None),
                 ),
             )
-            .description(with_variable(
+            .described(with_variable(
                 budget_about(env.api_budget(new.api_budget)),
                 env.budget_set_in.filter(|_| env.api_budget.is_some()),
                 API_BUDGET_VARIABLE,
@@ -468,7 +465,7 @@ impl SessionsPage {
                 |prefs, depth| prefs.new_sessions.worker_depth = depth,
                 defaults.worker_depth,
             )
-            .description(depth_about())
+            .described(depth_about())
             .keywords(["workers", "nested", "levels", "worker-depth"]),
             super::switch(
                 workers::RETRY_CAP_NAME,
@@ -477,7 +474,7 @@ impl SessionsPage {
                 |prefs, on| prefs.new_sessions.worker_retry_cap = on,
                 defaults.worker_retry_cap,
             )
-            .description(retry_cap_about(new.worker_retry_cap))
+            .described(retry_cap_about(new.worker_retry_cap))
             .keywords(["workers", "retry", "failed requests", "worker-retry-cap"]),
             super::switch(
                 workers::COPIES_NAME,
@@ -486,23 +483,23 @@ impl SessionsPage {
                 |prefs, on| prefs.new_sessions.message_copies = on,
                 defaults.message_copies,
             )
-            .description(copies_about(new.message_copies))
+            .described(copies_about(new.message_copies))
             .keywords(["workers", "messages", "copy", "message-copies"]),
             self.background_after
                 .item("Background after", "background-after")
             .description(
-                "A shell command still running then moves to the background, and the agent goes on with its work. 90s, 10m or 1h at most, or off.",
+                "A command still running after this long moves to the background. 90s to 1h, or off.",
             )
             .keywords(["shell", "command", "timeout", "jobs"]),
             self.monitor_wakes
                 .item(arko::monitors::NAME, "monitor-wakes")
             .description(
-                "A monitor’s warning before it ends wakes an idle agent for this long after your last message, so it can keep the monitor. Auto lasts while the prompt cache from that message does. Or 30m, 2h or 24h at most, always, or off.",
+                "How long after your last message a monitor’s ending warning wakes the agent. Auto follows the prompt cache. Up to 24h, always, or off.",
             )
             .keywords(["monitor", "warning", "wake", "idle", "jobs"]),
             super::switch(
                 "Outside access",
-                "The agents may change files outside the session’s folder. The status bar says so while it’s on.",
+                "The agents may change files outside the session’s folder.",
                 |prefs| prefs.new_sessions.outside_access,
                 |prefs, on| prefs.new_sessions.outside_access = on,
                 defaults.outside_access,
@@ -510,7 +507,7 @@ impl SessionsPage {
             .keywords(["workspace", "files", "permissions"]),
             super::switch(
                 "Text replies",
-                "The main agent ends its turns with a reply in text. Off, it ends them by calling complete_task.",
+                "Off, the main agent ends turns by calling complete_task.",
                 |prefs| prefs.new_sessions.text_replies,
                 |prefs, on| prefs.new_sessions.text_replies = on,
                 defaults.text_replies,
@@ -520,7 +517,7 @@ impl SessionsPage {
         if cfg!(feature = "code-mode") {
             items.push(
                 tools_item(env.tools)
-                    .description(with_variable(
+                    .described(with_variable(
                         new_tools_about(env.tools(new.tools)).into(),
                         env.tools_set_in.filter(|_| env.tools.is_some()),
                         TOOLS_VARIABLE,
@@ -548,8 +545,8 @@ impl SessionsPage {
         }
         items.extend([
             super::switch(
-                "Claude Code compacts",
-                "At the handover size, Claude Code compacts the conversation of agents on cc: models. Off, they hand over as on other providers.",
+                "Claude Code compaction",
+                "Agents on cc: models compact at the handover size. Off, they hand over.",
                 |prefs| prefs.new_sessions.cc_compact,
                 |prefs, on| prefs.new_sessions.cc_compact = on,
                 defaults.cc_compact,
@@ -566,13 +563,11 @@ impl SessionsPage {
                 |prefs, files| prefs.new_sessions.project_instructions = files,
                 defaults.project_instructions,
             )
-            .description(
-                "Which of the project’s files the main agent gets with its first message.",
-            )
+            .description("Sent with the first message.")
             .keywords(["AGENTS.md", "CLAUDE.md", "project"]),
             super::switch(
                 "Workers get them too",
-                "Each worker gets the project’s instructions with its first message.",
+                "",
                 |prefs| prefs.new_sessions.worker_project_instructions,
                 |prefs, on| prefs.new_sessions.worker_project_instructions = on,
                 defaults.worker_project_instructions,
@@ -596,17 +591,11 @@ impl SessionsPage {
                 })
                 .on_reset(
                     |cx| !prefs::get(cx).new_sessions.chat_instructions.is_empty(),
-                    |_, cx| {
-                        prefs::update(cx, |prefs| {
-                            prefs.new_sessions.chat_instructions.clear()
-                        })
-                    },
+                    |_, cx| prefs::update(cx, |prefs| prefs.new_sessions.chat_instructions.clear()),
                 ),
             )
             .layout(Axis::Vertical)
-            .description(
-                "What a new chat’s model is told after Arko’s own instructions. An open chat takes changes in its Session info, from its next conversation.",
-            )
+            .description("Added after Arko’s own instructions. For an open chat, use Session info.")
             .keywords(["system prompt", "chat"]),
             SettingItem::new(
                 "At the context limit",
@@ -616,9 +605,6 @@ impl SessionsPage {
                         .text_color(cx.theme().muted_foreground)
                         .child("Summarize and continue")
                 }),
-            )
-            .description(
-                "At the main agent’s handover size, the model writes a summary of the chat, and the chat goes on from it in a fresh conversation.",
             )
             .keywords(["handover", "summary", "context"]),
         ])
@@ -630,12 +616,33 @@ impl SessionsPage {
 /// indicates that the variable is set. The app's `.env` provides defaults
 /// for all projects. A project's own `.env` takes precedence.
 fn with_variable(about: String, set_in: Option<SetIn>, variable: &str) -> String {
-    match set_in {
-        None => about,
-        Some(SetIn::Environment) => format!("{about} Until it’s set here, {variable} decides."),
-        Some(SetIn::File) => format!(
-            "{about} Until it’s set here, {variable} decides, unless a project’s .env sets it."
-        ),
+    let until = match set_in {
+        None => return about,
+        Some(SetIn::Environment) => format!("Until it’s set here, {variable} decides."),
+        Some(SetIn::File) => {
+            format!("Until it’s set here, {variable} decides, unless a project’s .env sets it.")
+        }
+    };
+    if about.is_empty() {
+        until
+    } else {
+        format!("{about} {until}")
+    }
+}
+
+/// Sets a description that may be empty, as some of Arko's are. An empty
+/// one leaves the row without a description.
+trait Described {
+    fn described(self, text: String) -> Self;
+}
+
+impl Described for SettingItem {
+    fn described(self, text: String) -> Self {
+        if text.is_empty() {
+            self
+        } else {
+            self.description(text)
+        }
     }
 }
 
@@ -676,16 +683,13 @@ fn bad_tools_words(value: &str, set_in: Option<SetIn>) -> String {
     )
 }
 
-/// Describes how agents in new sessions use `tools`.
+/// Describes how agents in new sessions use `tools`, and nothing for the
+/// classic tools.
 fn new_tools_about(tools: Tools) -> &'static str {
     match tools {
-        Tools::Classic => "The agents call their tools one at a time.",
-        Tools::Both => {
-            "The agents also get run_code, which calls their tools from JavaScript, many in one step."
-        }
-        Tools::Code => {
-            "The agents reach files, the shell and search only through run_code, which calls their tools from JavaScript."
-        }
+        Tools::Classic => "",
+        Tools::Both => "Adds run_code, which calls tools from JavaScript, many in one step.",
+        Tools::Code => "Files, shell and search only through run_code.",
     }
 }
 
@@ -767,25 +771,25 @@ fn worker_billing_item(from_env: Option<WorkerBilling>) -> SettingItem {
 
 fn confirmations_group() -> SettingGroup {
     let defaults = prefs::SessionPrefs::default();
-    SettingGroup::new().title("Confirmations").items([
+    SettingGroup::new().title("Ask before").items([
         super::switch(
-            "Ask about running work",
-            "Before quitting or closing a session stops background jobs and workers.",
+            "Stopping running work",
+            "Quitting or closing a session stops its jobs and workers.",
             |prefs| prefs.sessions.ask_before_quit,
             |prefs, on| prefs.sessions.ask_before_quit = on,
             defaults.ask_before_quit,
         )
         .keywords(["quit", "close", "jobs", "workers"]),
         super::switch(
-            "Ask before switching modes or models",
-            "Before switching an open session between Chat and Agent, or to another model, say what changes.",
+            "Switching mode or model",
+            "",
             |prefs| prefs.sessions.ask_before_switch,
             |prefs, on| prefs.sessions.ask_before_switch = on,
             defaults.ask_before_switch,
         )
         .keywords(["chat", "agent", "mode", "model", "cache"]),
         super::switch(
-            "Ask before editing a message",
+            "Editing a message",
             "Editing or regenerating a message removes the messages after it.",
             |prefs| prefs.sessions.ask_before_edit,
             |prefs, on| prefs.sessions.ask_before_edit = on,
@@ -860,6 +864,25 @@ mod tests {
         SetIn, bad_billing_words, bad_budget_words, parse_background_after, parse_handover,
         parse_monitor_wakes, shown_background_after, shown_tokens, with_variable,
     };
+
+    /// The variable's sentence stands alone when the setting itself needs
+    /// no description.
+    #[test]
+    fn a_variable_alone_describes_a_setting_with_none() {
+        assert_eq!(
+            with_variable(String::new(), Some(SetIn::Environment), "ARKO_TOOLS"),
+            "Until it’s set here, ARKO_TOOLS decides."
+        );
+        assert_eq!(with_variable(String::new(), None, "ARKO_TOOLS"), "");
+        assert_eq!(
+            with_variable(
+                "Adds run_code.".into(),
+                Some(SetIn::Environment),
+                "ARKO_TOOLS"
+            ),
+            "Adds run_code. Until it’s set here, ARKO_TOOLS decides."
+        );
+    }
 
     /// Checks that errors name the invalid variable and value, explain what
     /// it prevents, and suggest a remedy. The app's `.env` supplies defaults

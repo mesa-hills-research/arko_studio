@@ -111,9 +111,8 @@ Arko Studio runs the JavaScript in a child process. See
 
 #### Names
 
-**Session names** has two options. **First words** uses the start of the first message up to 30
-display columns. **Named by a model** sends the first message to the model's provider in the
-background.
+**Named by** has two options. **First words** uses the start of the first message up to 30
+display columns. **A model** sends the first message to the model's provider in the background.
 
 You can use Haiku 5.5 on your Claude plan or GPT-6 Luna on your ChatGPT plan. The same models are
 available with an Anthropic or OpenAI API key respectively. Both API options bill per token and

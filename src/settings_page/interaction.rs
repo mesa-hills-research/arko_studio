@@ -833,7 +833,7 @@ fn the_tools_of_new_sessions_show_the_variable_until_chosen(cx: &mut TestAppCont
     };
     assert_eq!(tools(cx), "Both");
     assert!(
-        description(cx).starts_with("The agents also get run_code")
+        description(cx).starts_with("Adds run_code")
             && description(cx).ends_with("Until it’s set here, ARKO_TOOLS decides."),
         "{}",
         description(cx)

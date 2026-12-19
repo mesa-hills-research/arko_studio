@@ -175,68 +175,70 @@ impl SessionsPage {
         );
         let hours = setting.and_then(|setting| setting.idle_hours).unwrap_or(0);
         let (get, set) = (this.clone(), this.clone());
-        let mut items = vec![
-            SettingItem::new(
-                keep_warm::NAME,
+        let warm = SettingItem::new(
+            keep_warm::NAME,
+            SettingField::dropdown(
+                steps(&SETTING_HOURS, hours)
+                    .into_iter()
+                    .map(|hours| (hours.to_string().into(), hours_label(hours)))
+                    .collect(),
+                move |cx: &App| {
+                    let setting = get.read(cx).keep_warm.setting;
+                    let hours = setting.and_then(|setting| setting.idle_hours);
+                    hours.unwrap_or(0).to_string().into()
+                },
+                move |value: SharedString, cx: &mut App| {
+                    if let Ok(hours) = value.parse() {
+                        set.update(cx, |page, cx| {
+                            page.set_keep_warm(with_hours(page.keep_warm.setting, hours), cx)
+                        });
+                    }
+                },
+            )
+            .default_value("0"),
+        )
+        .keywords(["prompt cache", "keep-warm", "refresh", "idle", "hours"]);
+        // The menu says Off, so only keep-warm that's on is described.
+        let mut items = vec![match setting {
+            Some(_) => warm.description(keep_warm::setting_sentence(setting).replace('\'', "’")),
+            None => warm,
+        }];
+        if let Some(limits) = setting {
+            let dollars = limits.dollars.unwrap_or(0.0);
+            let (get, set) = (this.clone(), this.clone());
+            let limit = SettingItem::new(
+                "Keep-warm limit",
                 SettingField::dropdown(
-                    steps(&SETTING_HOURS, hours)
+                    steps(&SETTING_DOLLARS, dollars)
                         .into_iter()
-                        .map(|hours| (hours.to_string().into(), hours_label(hours)))
+                        .map(|dollars| (dollars.to_string().into(), dollars_label(dollars)))
                         .collect(),
                     move |cx: &App| {
                         let setting = get.read(cx).keep_warm.setting;
-                        let hours = setting.and_then(|setting| setting.idle_hours);
-                        hours.unwrap_or(0).to_string().into()
+                        let dollars = setting.and_then(|setting| setting.dollars);
+                        dollars.unwrap_or(0.0).to_string().into()
                     },
                     move |value: SharedString, cx: &mut App| {
-                        if let Ok(hours) = value.parse() {
+                        if let Ok(dollars) = value.parse() {
                             set.update(cx, |page, cx| {
-                                page.set_keep_warm(with_hours(page.keep_warm.setting, hours), cx)
+                                page.set_keep_warm(
+                                    with_dollars(page.keep_warm.setting, dollars),
+                                    cx,
+                                )
                             });
                         }
                     },
                 )
                 .default_value("0"),
             )
-            .description(keep_warm::setting_sentence(setting).replace('\'', "’"))
-            .keywords(["prompt cache", "keep-warm", "refresh", "idle", "hours"]),
-        ];
-        if let Some(limits) = setting {
-            let dollars = limits.dollars.unwrap_or(0.0);
-            let (get, set) = (this.clone(), this.clone());
-            items.push(
-                SettingItem::new(
-                    "Keep-warm limit",
-                    SettingField::dropdown(
-                        steps(&SETTING_DOLLARS, dollars)
-                            .into_iter()
-                            .map(|dollars| (dollars.to_string().into(), dollars_label(dollars)))
-                            .collect(),
-                        move |cx: &App| {
-                            let setting = get.read(cx).keep_warm.setting;
-                            let dollars = setting.and_then(|setting| setting.dollars);
-                            dollars.unwrap_or(0.0).to_string().into()
-                        },
-                        move |value: SharedString, cx: &mut App| {
-                            if let Ok(dollars) = value.parse() {
-                                set.update(cx, |page, cx| {
-                                    page.set_keep_warm(
-                                        with_dollars(page.keep_warm.setting, dollars),
-                                        cx,
-                                    )
-                                });
-                            }
-                        },
-                    )
-                    .default_value("0"),
-                )
-                .description(if limits.dollars.is_some() {
-                    "Keep-warm stops before a session’s refreshes cost more at API prices, estimated on a plan."
-                } else {
-                    "Only the hours stop keep-warm."
-                })
-                .keywords(["prompt cache", "keep-warm", "dollars", "budget", "plan"]),
-            );
+            .keywords(["prompt cache", "keep-warm", "dollars", "budget", "plan"]);
+            // "None" says that only the hours stop it.
+            items.push(match limits.dollars {
+                Some(_) => limit.description(
+                    "Stops keep-warm before refreshes cost more than this, at API prices.",
+                ),
+                None => limit,
+            });
         }
         if let Some(error) = self.keep_warm.error.clone() {
             items.push(SettingItem::render(move |_, _, cx| {

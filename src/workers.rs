@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use arko::remote::{WorkerState, WorkerSummary};
-use arko::workers::{BILLING_ABOUT, MODELS_ABOUT, MODELS_APPLIES};
+use arko::workers::MODELS_APPLIES;
 use arko::{ModelChoice, WorkerBilling};
 
 /// The time a finished worker stays in the current list before moving to
@@ -42,22 +42,22 @@ pub fn copies_about(on: bool) -> String {
     curly(arko::workers::copies_about(on))
 }
 
-/// Returns Arko's description of "Models for workers" and the selected
-/// `choice`.
+/// Returns Arko's description of the selected `choice` for "Models for
+/// workers".
 pub fn models_about(choice: ModelChoice) -> String {
-    curly(&format!(
-        "{MODELS_ABOUT} {} {MODELS_APPLIES}",
-        choice.about()
-    ))
+    curly(choice.about())
 }
 
-/// Returns Arko's description of "Worker billing" and the selected
-/// `billing` option.
+/// Returns Arko's description of the selected `billing` option for "Worker
+/// billing".
 pub fn billing_about(billing: WorkerBilling) -> String {
-    curly(&format!(
-        "{BILLING_ABOUT} {} {MODELS_APPLIES}",
-        billing.about()
-    ))
+    curly(billing.about())
+}
+
+/// Returns Arko's sentence saying a change to a worker setting applies to
+/// the next worker started, for an open session.
+pub fn applies_to_next_worker() -> String {
+    curly(MODELS_APPLIES)
 }
 
 /// Returns Arko's description of "Daily API budget" for `budget` in
@@ -564,14 +564,20 @@ mod tests {
         summary
     }
 
+    /// The models setting says what the chosen option does in Arko's
+    /// words, without the label's own sentence or when a change applies.
     #[test]
     fn the_models_setting_reads_in_arkos_words() {
         for choice in ModelChoice::ALL {
             let about = models_about(choice);
-            assert!(about.starts_with("Who picks a worker’s model. "), "{about}");
-            assert!(about.ends_with("A change applies to the next worker started."));
+            assert!(!about.starts_with("Who picks a worker’s model."), "{about}");
+            assert!(!about.contains("A change applies"), "{about}");
             assert!(!about.contains('\''), "{about}");
         }
+        assert_eq!(
+            applies_to_next_worker(),
+            "A change applies to the next worker started."
+        );
         assert!(
             models_about(ModelChoice::Session)
                 .contains("Every worker runs the session’s worker model, and none starts workers.")
@@ -667,7 +673,7 @@ mod tests {
         use arko::workers::{BUDGET_NAME, budget_command};
         assert_eq!(
             billing_about(WorkerBilling::Ask),
-            "Whether workers may run on models billed per token. A worker on a model billed per token starts only once you allow it. A change applies to the next worker started."
+            "A worker on a model billed per token starts only once you allow it."
         );
         assert_eq!(BUDGET_NAME, "Daily API budget");
         assert!(budget_about(None).starts_with("No daily limit."));
