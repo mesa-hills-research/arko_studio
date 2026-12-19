@@ -218,6 +218,9 @@ fn bubble(
                 div()
                     .id(id.into())
                     .test_support()
+                    // Wraps within the box rather than growing past it.
+                    .min_w_0()
+                    .max_w_full()
                     .px_2()
                     .py_1()
                     .bg(theme.popover)

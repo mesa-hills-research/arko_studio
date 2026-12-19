@@ -7850,6 +7850,8 @@ mod shifts {
         changed: std::collections::HashSet<Vec<ElementId>>,
         /// The menus left alone because they offer a value in `skip`.
         skipped: std::collections::HashSet<Vec<ElementId>>,
+        /// The toggles already chosen, which a click leaves chosen.
+        chosen: std::collections::HashSet<Vec<ElementId>>,
     }
 
     /// Sets each control below `root` to each of its values in turn, and
@@ -7866,6 +7868,11 @@ mod shifts {
                     let was = checked(app, window, &control.path);
                     flip(app, window, &control.path);
                     if checked(app, window, &control.path) == was {
+                        // A toggle already chosen stays chosen. Choosing
+                        // the others of its group changes it.
+                        if was == Some(true) {
+                            pass.chosen.insert(control.path.clone());
+                        }
                         continue;
                     }
                     pass.changed.insert(control.path.clone());
@@ -8016,7 +8023,9 @@ mod shifts {
                     .controls
                     .iter()
                     .filter(|control| {
-                        !pass.changed.contains(*control) && !pass.skipped.contains(*control)
+                        !pass.changed.contains(*control)
+                            && !pass.skipped.contains(*control)
+                            && !pass.chosen.contains(*control)
                     })
                     .map(|control| shown(control))
                     .collect();
@@ -8195,37 +8204,63 @@ mod shifts {
     }
 
     /// A value a text field refuses shows its error in a bubble over the
-    /// rows below, so typing one, and fixing it, moves nothing.
+    /// rows below, inside the window, so typing one, and fixing it, moves
+    /// nothing.
     #[test]
     fn a_refused_value_moves_nothing() {
         let root = ElementId::Name("settings-page".into());
-        let fields = [
-            "handover-at",
-            "workers-handover-at",
-            "background-after",
-            "monitor-wakes",
+        let pages = [
+            (
+                SESSIONS_PAGE,
+                &[
+                    "handover-at",
+                    "workers-handover-at",
+                    "background-after",
+                    "monitor-wakes",
+                ][..],
+            ),
+            (WEB_PAGE_PAGE, &["web-page-address", "web-page-port"][..]),
         ];
         let mut found = Vec::new();
-        for width in PREPARED_WIDTHS {
-            let (mut app, window, _arko) = settings_page_at(SESSIONS_PAGE, width);
-            draw(&mut app, window);
-            for field in fields {
-                let before = places(&mut app, window, &root);
-                type_into(&mut app, window, field, "lots");
-                let error = gpui_kit::SharedString::from(format!("{field}-error"));
-                let shown = app
-                    .update_window(window, |_, window, _| window.try_find(error))
-                    .unwrap();
-                assert!(shown.is_some(), "no error for {field} at {width} px");
-                let after = places(&mut app, window, &root);
-                let change = format!("Typing “lots” in {field}");
-                found.extend(
-                    moved(&before, &after, &change).map(|shift| format!("At {width} px: {shift}")),
-                );
-                type_into(&mut app, window, field, "");
+        for (page, fields) in pages {
+            for width in PREPARED_WIDTHS {
+                refused_values(page, fields, width, &root, &mut found);
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Types a refused value into each of `fields` on Settings page `page`
+    /// at `width`, and adds what moved to `found`.
+    fn refused_values(
+        page: usize,
+        fields: &[&str],
+        width: f32,
+        root: &ElementId,
+        found: &mut Vec<String>,
+    ) {
+        let (mut app, window, _arko) = settings_page_at(page, width);
+        draw(&mut app, window);
+        for &field in fields {
+            let before = places(&mut app, window, root);
+            type_into(&mut app, window, field, "lots");
+            let error = gpui_kit::SharedString::from(format!("{field}-error"));
+            let shown = app
+                .update_window(window, |_, window, _| window.try_find(error))
+                .unwrap()
+                .unwrap_or_else(|| panic!("no error for {field} at {width} px"));
+            let bounds = shown.bounds();
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= px(width),
+                "{field}'s error at {width} px leaves the window: {bounds:?}"
+            );
+            let after = places(&mut app, window, root);
+            let change = format!("Typing “lots” in {field}");
+            found.extend(
+                moved(&before, &after, &change).map(|shift| format!("At {width} px: {shift}")),
+            );
+            type_into(&mut app, window, field, "");
+        }
     }
 
     /// Session info, at the widths a window can give it.
@@ -8233,10 +8268,35 @@ mod shifts {
     fn session_info_holds_still() {
         let mut found = Vec::new();
         for width in [400., 440., 480., 560.] {
-            let (preview, facts) = info_sample();
+            // Before the conversation starts, so the settings it fixes can
+            // still change, on the ChatGPT login, so the context window
+            // shows its menu.
+            let (mut preview, facts) = info_sample();
+            let reading = Arc::make_mut(&mut preview.reading);
+            reading.models.started = false;
+            reading.settings.chatgpt_window = Some(arko::remote::WindowSetting {
+                model: "gpt-6.2-astra".into(),
+                tokens: 272_000,
+                default: 272_000,
+                max: 872_000,
+            });
             let (mut app, window) = info_window_at(ThemeMode::Light, preview, facts, width, 1800.);
             let pass = shifts(&mut app, window, "session-info", &[]);
-            assert!(!pass.changed.is_empty(), "nothing to set at {width} px");
+            // Every control changes, but Tools, whose choice shows only once
+            // the session's status says so. The status test sets those.
+            let unchanged: Vec<String> = pass
+                .controls
+                .iter()
+                .filter(|control| {
+                    !pass.changed.contains(*control) && !pass.chosen.contains(*control)
+                })
+                .map(|control| shown(control))
+                .filter(|control| !control.starts_with("tools-"))
+                .collect();
+            assert!(
+                unchanged.is_empty(),
+                "at {width} px these controls changed nothing: {unchanged:?}"
+            );
             found.extend(
                 pass.shifts
                     .into_iter()
@@ -8248,8 +8308,9 @@ mod shifts {
 
     /// Session info keeps its layout whatever the session's status says of
     /// the settings it shows: each choice of tools, a change of tools that
-    /// waits, each kind of Monitor wakes, and keep-warm off, on, or waiting
-    /// for a message. Each group of statuses is compared with its first.
+    /// waits, each kind of Monitor wakes, keep-warm off, on, or waiting for
+    /// a message, and each context window size. Each group of statuses is
+    /// compared with its first.
     #[test]
     fn session_info_holds_still_as_its_status_changes() {
         use arko::code_mode::Tools;
@@ -8356,7 +8417,20 @@ mod shifts {
             (format!("Keep warm {name}"), reading)
         })
         .collect();
-        let groups: Vec<Vec<(String, Reading)>> = vec![started, new_only, wakes, keep_warm];
+        let window = [272_000, 500_000, 872_000]
+            .into_iter()
+            .map(|tokens| {
+                let mut reading = base.clone();
+                reading.settings.chatgpt_window = Some(arko::remote::WindowSetting {
+                    model: "gpt-6.2-astra".into(),
+                    tokens,
+                    default: 272_000,
+                    max: 872_000,
+                });
+                (format!("Context window {tokens}"), reading)
+            })
+            .collect();
+        let groups: Vec<Vec<(String, Reading)>> = vec![started, new_only, wakes, keep_warm, window];
         let root = ElementId::Name("session-info".into());
         let mut found = Vec::new();
         for width in [400., 480., 560.] {
