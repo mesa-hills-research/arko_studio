@@ -1600,7 +1600,7 @@ fn a_model_setting_that_cant_be_used_says_what_it_lacks(cx: &mut TestAppContext)
         })
     };
     assert_eq!(description(cx, "Model"), "No key");
-    assert_eq!(description(cx, "Default workers’ model"), "No key");
+    assert_eq!(description(cx, "Workers’ model"), "No key");
     act(cx, window, |window, _| {
         assert_eq!(
             window.find("new-sessions-model-button").label(),
@@ -1609,7 +1609,7 @@ fn a_model_setting_that_cant_be_used_says_what_it_lacks(cx: &mut TestAppContext)
     });
 }
 
-/// Checks that typing finds Model and Default workers' model. For a model
+/// Checks that typing finds Model and Workers' model. For a model
 /// missing from all groups, the OpenRouter catalog opens with the typed
 /// query and allows selection there.
 #[gpui_kit::test]
@@ -1652,7 +1652,7 @@ fn the_model_settings_find_a_model_and_browse_openrouter(cx: &mut TestAppContext
     act(cx, window, |window, _| {
         assert_eq!(
             window.find("new-sessions-worker-model-button").label(),
-            Some("Default workers’ model, GLM 5 · OpenRouter API")
+            Some("Workers’ model, GLM 5 · OpenRouter API")
         );
     });
 }

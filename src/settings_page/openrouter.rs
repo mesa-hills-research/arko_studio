@@ -31,7 +31,7 @@ use crate::backend::{
 use crate::workers::curly;
 
 /// The introduction above the OpenRouter rows.
-const ABOUT: &str = "OpenRouter applies these to every request, along with your account’s privacy settings at openrouter.ai. Open sessions use a change from their next request.";
+const ABOUT: &str = "Your OpenRouter account’s privacy settings apply too. Open sessions use a change from their next request.";
 
 /// The most recent OpenRouter settings and model list.
 pub struct OpenRouterPart {

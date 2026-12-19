@@ -43,12 +43,14 @@ pub const ACCOUNTS: [&str; 8] = [
 pub const CHATGPT: &str = "chatgpt";
 pub const CLAUDE_CODE: &str = "claude-code";
 pub const OPENROUTER_SETTINGS: &str = "openrouter-settings";
+/// The ID of the Voyage key, the one key no model uses.
+const VOYAGE: &str = "voyage";
 
 /// The most recent account and model data for the page.
 pub struct AccountsPage {
     accounts: Option<Accounts>,
     models: Option<ModelChoices>,
-    /// The Model and Default workers' model settings.
+    /// The Model and Workers' model settings.
     main_model: Entity<ModelSelect>,
     worker_model: Entity<ModelSelect>,
     openrouter: Entity<OpenRouterPart>,
@@ -90,7 +92,7 @@ impl AccountsPage {
         let worker_model = cx.new(|cx| {
             let mut select = ModelSelect::new(
                 "new-sessions-worker-model",
-                "Default workers’ model",
+                "Workers’ model",
                 Rc::new(|cx: &App| {
                     prefs::get(cx)
                         .new_sessions
@@ -410,9 +412,7 @@ impl AccountsPage {
     fn new_sessions_group(&self, cx: &App) -> SettingGroup {
         SettingGroup::new()
             .title("New sessions")
-            .description(
-                "What a new session starts on. Before its first message, you can pick another model in the message box.",
-            )
+            .description("You can still change these in the message box before the first message.")
             .items(self.new_session_items(cx))
     }
 
@@ -457,7 +457,7 @@ impl AccountsPage {
                 )
             })
             .description(self.lacks(&self.main_model, cx).unwrap_or(
-                "The main agent’s. Last used is the last session’s model, else one your credentials reach.",
+                "The main agent’s. Last used follows the last session, else one your credentials reach.",
             ))
             .keywords(["default model", "main agent"]),
             SettingItem::new(
@@ -481,9 +481,9 @@ impl AccountsPage {
                 )
                 .default_value(""),
             )
-            .description("How much the main agent’s model reasons. Default is xhigh, or the nearest its model takes.")
+            .description("Default is xhigh, or the nearest the model takes.")
             .keywords(["reasoning", "thinking"]),
-            SettingItem::new("Default workers’ model", {
+            SettingItem::new("Workers’ model", {
                 let select = self.worker_model.clone();
                 SettingField::render(move |_, _, _| select.clone()).on_reset(
                     |cx| prefs::get(cx).new_sessions.worker_model.is_some(),
@@ -493,7 +493,7 @@ impl AccountsPage {
                 )
             })
             .description(self.lacks(&self.worker_model, cx).unwrap_or(
-                "The model workers use when the main agent doesn’t choose one. A profile or the agent’s own choice wins. Automatic reuses the last session’s workers’ model when Model is Last used. Otherwise, workers use the main model.",
+                "Used when the main agent doesn’t choose. A profile or the agent’s choice wins. Automatic follows the last session when Model is Last used, else the main model.",
             ))
             .keywords(["workers", "worker model", "default"]),
             SettingItem::new(
@@ -541,7 +541,7 @@ impl AccountsPage {
                 ),
             )
             .description(format!(
-                "Claude models keep their prompt cache an hour instead of 5 minutes, and OpenAI models with an API key 12 hours instead of 30 minutes. Other models keep their own. A long cache costs 2× the input price to write on Claude and 2.5× on OpenAI, instead of 1.25×. Until it’s set here, {CACHE_1H_VARIABLE} decides."
+                "Claude models keep the cache 1 hour instead of 5 minutes, OpenAI models with an API key 12 hours instead of 30. Writing it costs 2× the input price on Claude and 2.5× on OpenAI, instead of 1.25×. Until it’s set here, {CACHE_1H_VARIABLE} decides."
             ))
             .keywords([
                 "prompt cache",
@@ -584,9 +584,7 @@ impl AccountsPage {
             .and_then(|accounts| accounts.keyring.as_ref())
         {
             Some(note) => note.text.clone(),
-            None => format!(
-                "Keys added here are saved in {KEYRING}, and Arko uses them before the ones the environment sets."
-            ),
+            None => "Keys added here win over the environment’s.".to_string(),
         };
         SettingGroup::new()
             .title("API keys")
@@ -623,7 +621,9 @@ impl AccountsPage {
                     source_words(source, self.home.as_deref())
                 )
             }
-            _ => format!("{} Get one at {}.", key.purpose, key.from),
+            // A model provider's key needs no purpose under its name.
+            _ if key.id == VOYAGE => format!("{} Get one at {}.", key.purpose, key.from),
+            _ => format!("Get one at {}.", key.from),
         };
         let set = state.masked.is_some();
         let removable = state.source == Some(KeySource::Keyring);
@@ -684,9 +684,7 @@ impl AccountsPage {
         } else if logins.is_empty() {
             vec![
                 SettingItem::new("ChatGPT login", SettingField::render(|_, _, _| div()))
-                    .description(
-                        "There is no ChatGPT login. Sign in with “codex login”, or add the auth.json Codex keeps it in.",
-                    ),
+                    .description("Sign in with “codex login”, or add Codex’s auth.json."),
             ]
         } else {
             logins
@@ -710,9 +708,7 @@ impl AccountsPage {
                         })
                 }),
             )
-            .description(
-                "Choose the auth.json Codex keeps another ChatGPT account in. Arko uses it when the logins before it reach their limit.",
-            )
+            .description("Choose another account’s auth.json.")
             .keywords(["openai", "codex", "auth.json", "plan", "chatgpt", "sign in"]),
         );
         let claude = match &self.accounts {
@@ -749,15 +745,12 @@ impl AccountsPage {
             .description(claude)
             .keywords(["cc", "claude plan", "install", "sign in", "anthropic"]),
         );
-        let group = SettingGroup::new().title("Logins");
-        let group = if logins.len() > 1 {
-            group.description(
+        SettingGroup::new()
+            .title("Logins")
+            .description(
                 "Arko uses the ChatGPT logins in order. The next one takes over when the one before it reaches its limit.",
             )
-        } else {
-            group
-        };
-        group.items(items)
+            .items(items)
     }
 
     /// Builds row `ix` of `count` ChatGPT logins. All but the first offer
@@ -851,14 +844,12 @@ fn login_words(login: &ChatGptLogin, ix: usize, count: usize, home: Option<&Path
         LoginSource::Entered | LoginSource::Flag => "chosen",
     };
     match (&login.state, count) {
-        (LoginState::Ready, 1) => {
-            format!("Signed in with {path} ({whose}). OpenAI models run on your ChatGPT plan.")
-        }
+        (LoginState::Ready, 1) => format!("Signed in with {path} ({whose})."),
         (LoginState::Ready, _) if ix == 0 => format!("Signed in with {path}. Arko uses it first."),
         (LoginState::Ready, _) => format!("Signed in with {path}."),
-        (LoginState::Missing, 1) => format!(
-            "No login at {path}. Sign in with “codex login”, or add the auth.json Codex keeps it in."
-        ),
+        (LoginState::Missing, 1) => {
+            format!("No login at {path}. Sign in with “codex login”, or add Codex’s auth.json.")
+        }
         (LoginState::Missing, _) => {
             format!("No login at {path}. Sign in with “codex login” again, or remove it.")
         }
@@ -913,7 +904,7 @@ pub(super) fn effort_options(
 /// to install it and sign in.
 pub fn claude_code_words(status: &ClaudeCodeStatus, home: Option<&std::path::Path>) -> String {
     let Some(path) = &status.path else {
-        return "Not installed. Install it with “npm install -g @anthropic-ai/claude-code” or Anthropic’s installer, sign in with “claude auth login”, then check again. Arko reaches Claude models on your Claude plan through it.".into();
+        return "Not installed. Install it with “npm install -g @anthropic-ai/claude-code” or Anthropic’s installer, then sign in with “claude auth login”.".into();
     };
     // Keep only the number from `claude --version` output like "2.1.42
     // (Claude Code)".
@@ -1268,7 +1259,7 @@ mod tests {
         );
         assert_eq!(
             login_words(&own, 0, 1, home),
-            "Signed in with ~/.codex/auth.json (Codex’s own). OpenAI models run on your ChatGPT plan."
+            "Signed in with ~/.codex/auth.json (Codex’s own)."
         );
         let second = login(
             "/home/ada/.codex-2/auth.json",
@@ -1292,9 +1283,7 @@ mod tests {
             login_words(&lost, 1, 2, home),
             "No login at ~/.codex-2/auth.json. Sign in with “codex login” again, or remove it."
         );
-        assert!(
-            login_words(&lost, 0, 1, home).ends_with("or add the auth.json Codex keeps it in.")
-        );
+        assert!(login_words(&lost, 0, 1, home).ends_with("or add Codex’s auth.json."));
     }
 
     /// Checks that saving a key replaces a previously saved key and takes

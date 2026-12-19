@@ -213,7 +213,7 @@ impl ProfilesPage {
                     .key(super::group_key(&folder, &self.revision))
                     .title(folder)
                     .description(format!(
-                        "Read only. Edit the files in the project’s {}. In a session there, a project’s profile beats yours of the same name.",
+                        "Read only. Edit the files in {}. Beats yours of the same name.",
                         folders_words(older)
                     ))
                     .items(items),
@@ -225,7 +225,7 @@ impl ProfilesPage {
                     .key(super::group_key(&folder, &self.revision))
                     .title(folder)
                     .description(format!(
-                        "Read only. Edit the files in the repository’s {}. A session in one of its folders reads these after the project’s own, and before yours.",
+                        "Read only. Edit the files in the repository’s {}. Used after the project’s, before yours.",
                         folders_words(older)
                     ))
                     .items(items),
@@ -238,7 +238,7 @@ impl ProfilesPage {
             .icon(gpui_kit::assets::IconName::UserCog)
             .resettable(false)
             .description(
-                "A profile is a named setup for workers, with a model, an effort and instructions. The main agent starts a worker with one by name. Profiles are files in Arko’s folder, so the terminal app uses the same ones.",
+                "A named setup for workers. The main agent starts a worker with one by name. Shared with the terminal app.",
             )
             .groups(groups)
     }
@@ -397,7 +397,7 @@ impl ProfilesPage {
             SettingItem::new("No worker profiles yet", add)
                 .description("Add one, or ask the agent to save one.")
         } else {
-            SettingItem::new("Add a profile", add).description("Or ask the agent to save one.")
+            SettingItem::new("Add a profile", add)
         });
         items
     }
@@ -993,10 +993,10 @@ fn note(id: &'static str, text: impl Into<SharedString>, color: Hsla) -> impl In
 
 /// Help text below the editor fields.
 const FAST_ABOUT: &str = "For models that have it. On a model other than the session’s worker model, a worker is fast only when this is on.";
-const CACHE_ABOUT: &str = "Long keeps it an hour on Claude models and 12 hours on OpenAI models with an API key, instead of 5 or 30 minutes. Other models keep their own.";
+const CACHE_ABOUT: &str =
+    "Long keeps the cache 1 hour on Claude models and 12 hours on OpenAI models with an API key.";
 const NESTED_ABOUT: &str = "Down to the session’s worker depth.";
-const INSTRUCTIONS_ABOUT: &str =
-    "Every worker started with this profile gets these, after the project’s instructions.";
+const INSTRUCTIONS_ABOUT: &str = "Sent after the project’s instructions.";
 
 impl ProfileForm {
     /// Builds the prompt cache lifetime dropdown.
