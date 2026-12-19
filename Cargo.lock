@@ -239,9 +239,9 @@ dependencies = [
 
 [[package]]
 name = "arko-tui"
-version = "0.27.0"
+version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0344f767fc3532702dede0f75af185e293940bbb9d3358007ca04d583267069"
+checksum = "8e4414cc29b28424f955f272317e289dfd147af32945e7b6fe3dc21b75318b64"
 dependencies = [
  "apple-native-keyring-store",
  "arko_agents",
@@ -308,9 +308,9 @@ dependencies = [
 
 [[package]]
 name = "arko_agents"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f65b16af33321084aac5494fc8caaf5cdd763500409bdb7f87d48c69b9b911bc"
+checksum = "d65f85a3c2ba5954e55f28604f7d691c790289bf7247c63de90504db5bc2dd98"
 dependencies = [
  "arko_ai",
  "async-trait",
@@ -336,9 +336,9 @@ dependencies = [
 
 [[package]]
 name = "arko_ai"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f784f256534451ce8b6968cf47a10d32f02a95f4801f2306a598f0a1f490cd4f"
+checksum = "3861262ee4b61a58df942132dc43a0a8093392a4389c55310c27e4775caedd67"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -367,9 +367,9 @@ dependencies = [
 
 [[package]]
 name = "arko_index"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "042dbefdd72b8fc52a7a6303f36a972465d0f6a4bd2dc767c38b8bf89ed7f2ae"
+checksum = "c93d27489ca0ed90c4417c145e8872a11b51f45c87632a995738e5f86c9195ae"
 dependencies = [
  "caprock",
  "fs2",
@@ -468,9 +468,9 @@ dependencies = [
 
 [[package]]
 name = "arko_workflows"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab399e62db0ea7186e93cf70a443cb683fa23181ff23d9f72e954a7ee5a2e1bc"
+checksum = "81a6f8be1dc62aa7c7980c1d53d39b1004e4de29ed5b3c54720e980be1d342db"
 dependencies = [
  "arko_agents",
  "arko_ai",
@@ -5014,9 +5014,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit"
-version = "0.8.5"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebd685f430f502b96a5541146b7fdda27d6d5b96d8fdf59e2278e472dabc4d2a"
+checksum = "5391cbbde97fe6553124868aa6aa2cc9e88972ef689d5f1f901b7ba992da4f00"
 dependencies = [
  "mhr-gpui",
  "mhr-gpui-kit-assets",
@@ -5029,9 +5029,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-assets"
-version = "0.8.5"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ca78f3173119bcc43fe201b36b4d29008373cd4ef07dca354ca5c7843ad1a40"
+checksum = "7797d524998fe49f2ce7116680562b4129c630dce456fe3f35a6336740dce66f"
 dependencies = [
  "anyhow",
  "gpui-pre-reqwest",
@@ -5044,9 +5044,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-base"
-version = "0.8.5"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d998b7ac359e3b2b9beb7f147ac1d5fb52967343f57cf5fe149bed06a146112"
+checksum = "00204650d96314cf56e3112680fc6678ce791b7ea109be8e2b8036b316ed3b9f"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -5087,9 +5087,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-component"
-version = "0.8.5"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21f36b55c6718713fe34125cda5d303b17168cbb7b8a135c3c175f917721bb4c"
+checksum = "221e095f0a9f7e053d4aeeb22331d58d1cafec6d0418a8024d150bab145043aa"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -5188,9 +5188,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-component-macros"
-version = "0.8.5"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e4b35e75d15bc7397bf45159c123a4cb4f4f5d1a4da25ff7869303a7f0e2984"
+checksum = "a3286c75c7a9f756f247eae5f24d4b3c60454c91cfe6ea9aafcaed49db0d7962"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5200,9 +5200,9 @@ dependencies = [
 
 [[package]]
 name = "mhr-gpui-kit-writing"
-version = "0.8.5"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e08199cd1a6fab22ce1c478790b74c28a7f384245001347bf6bd4853769f15d"
+checksum = "6c62e87ec349a3ac2fb2e8374a0921f9fe224b0a1a1dd5a368deda90d0d914fb"
 dependencies = [
  "anyhow",
  "log",
@@ -8756,9 +8756,9 @@ dependencies = [
 
 [[package]]
 name = "telmo"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1dd283e77e344f4e529205bc0a034df26eb2c43f93d1fa5268163d3ec91dff6"
+checksum = "4a4efaae0e15bb7cfb86374bdd28bb4cbece62a22f4e4ded3092fcdda3f4dd8a"
 
 [[package]]
 name = "tempfile"
