@@ -213,7 +213,7 @@ impl ProfilesPage {
                     .key(super::group_key(&folder, &self.revision))
                     .title(folder)
                     .description(format!(
-                        "Read only. Edit the files in {}. Beats yours of the same name.",
+                        "Read only. Edit the files in {}. In its sessions, a profile here beats yours of the same name.",
                         folders_words(older)
                     ))
                     .items(items),

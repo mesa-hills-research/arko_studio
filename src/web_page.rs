@@ -23,9 +23,10 @@ use crate::live::LiveSession;
 /// Settings › Web page.
 pub const WHAT_IT_ALLOWS: &str = "A device that opens a link waits until you allow it. Then it can follow the session and act in it, sending messages and commands, answering questions and stopping turns. A link works once, for 10 minutes, and New key ends the links and every device’s session. The page isn’t encrypted, so share it only on networks you trust.";
 
-/// The first and last sentences of [`WHAT_IT_ALLOWS`], for the status bar's
-/// popover. Settings › Web page says the rest.
-pub const WHAT_IT_ALLOWS_SHORT: &str = "A device that opens a link waits until you allow it. The page isn’t encrypted, so share it only on networks you trust.";
+/// What a device must wait for, how long a link lasts, and the safety
+/// warning, for the status bar's popover. Settings › Web page says the
+/// rest of [`WHAT_IT_ALLOWS`].
+pub const WHAT_IT_ALLOWS_SHORT: &str = "A device that opens a link waits until you allow it. A link works once, for 10 minutes. The page isn’t encrypted, so share it only on networks you trust.";
 
 /// Serves the page at the specified address or on the network by default.
 pub fn share(
@@ -478,12 +479,14 @@ mod tests {
         assert!(shared.starts_with(super::ON_THIS_NETWORK), "{shared}");
         assert!(shared.ends_with(super::WHAT_IT_ALLOWS_SHORT), "{shared}");
         // For local sharing, the popover says the first and last of the
-        // sentences Settings › Web page has.
+        // sentences Settings › Web page has, and how long a link lasts.
         let local = super::explanation(&page(vec![local]));
         assert_eq!(local, super::WHAT_IT_ALLOWS_SHORT);
-        let (first, last) = local.split_at(local.find(" The page").unwrap());
+        let first = &local[..local.find(" A link").unwrap()];
+        let last = &local[local.find(" The page").unwrap()..];
         assert!(super::WHAT_IT_ALLOWS.starts_with(first));
         assert!(super::WHAT_IT_ALLOWS.ends_with(last));
+        assert!(super::WHAT_IT_ALLOWS.contains("A link works once, for 10 minutes"));
     }
 
     #[gpui_kit::test]

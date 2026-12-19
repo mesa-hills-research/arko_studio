@@ -114,7 +114,7 @@ fn window_command(window: &WindowSetting, size: usize) -> String {
 /// What the context window does. The Model row names the model.
 fn window_about(window: &WindowSetting) -> String {
     format!(
-        "ChatGPT login. {} by default, up to {}. The handover size follows it unless you set one.",
+        "On the ChatGPT login, in every session. {} by default, up to {}. The handover size follows it unless you set one.",
         handover_value(window.default),
         handover_value(window.max)
     )
@@ -1320,20 +1320,18 @@ impl Render for SessionInfo {
                     v_flex()
                         .gap_1()
                         .child(project)
-                        .child(div().text_xs().text_color(muted).child({
-                            let said =
-                                crate::backend::sentence(settings.project_instructions.describe());
-                            // Before the first message, it holds for
-                            // the conversation coming.
-                            if started {
-                                format!(
-                                    "{}, from the next conversation.",
-                                    said.trim_end_matches('.')
-                                )
-                            } else {
-                                said
-                            }
-                        }))
+                        // The options say which files. Once the conversation
+                        // has started, a change waits for the next one.
+                        .when(started, |this| {
+                            this.child(
+                                div()
+                                    .id("project-instructions-about")
+                                    .test_support()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("From the next conversation."),
+                            )
+                        })
                         .when(reading.models.has_workers, |this| {
                             this.child(
                                 h_flex()
@@ -2997,6 +2995,9 @@ mod view_tests {
         assert_eq!(checked(cx, "tools-classic"), Some(true));
         assert_eq!(checked(cx, "tools-both"), Some(false));
         assert!(shows(window, cx, "tools-about"));
+        // Once the conversation has started, a project instructions change
+        // waits for the next one.
+        assert!(shows(window, cx, "project-instructions-about"));
         // A click sends /tools, and the choice shows once the session's
         // status says it, with the words that go with it.
         click_in_info(window, cx, "tools-code");

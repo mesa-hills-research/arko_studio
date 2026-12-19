@@ -598,7 +598,8 @@ impl SettingsPage {
                             },
                         )
                         .default_value("system"),
-                    ),
+                    )
+                    .keywords(["appearance", "light", "dark", "system"]),
                     SettingItem::new(
                         "Light theme",
                         SettingField::render(move |_, _, _| light.clone()).on_reset(
@@ -636,7 +637,7 @@ impl SettingsPage {
                         )
                         .default_value(defaults.theme_previews),
                     )
-                    .description("Resting on a theme in a list previews it. Switching between light and dark flashes the window."),
+                    .description("Resting on a theme in a list previews it. Moving between light and dark themes there flashes the window."),
                 ]),
                 SettingGroup::new()
                     .key(keys[1])
@@ -670,7 +671,8 @@ impl SettingsPage {
                                 })
                         }),
                     )
-                    .description("Copies a .ttf or .otf file into Arko’s folder."),
+                    .description("Copies a .ttf or .otf file into Arko’s folder.")
+                    .keywords(["font file", "ttf", "otf", "install"]),
                 ),
                 SettingGroup::new().key(keys[3]).item(
                     SettingItem::new(
@@ -685,7 +687,8 @@ impl SettingsPage {
                             },
                         )
                         .default_value(zoom_label(1.0)),
-                    ),
+                    )
+                    .keywords(["scale", "size", "bigger", "smaller"]),
                 ),
                 SettingGroup::new().key(keys[4]).title("Transcript").items([
                     switch(
@@ -694,7 +697,8 @@ impl SettingsPage {
                         |prefs| prefs.appearance.render_markdown,
                         |prefs, on| prefs.appearance.render_markdown = on,
                         defaults.render_markdown,
-                    ),
+                    )
+                    .keywords(["formatted", "replies"]),
                     switch(
                         "Stream fade",
                         "New text fades in as it streams.",
@@ -708,7 +712,8 @@ impl SettingsPage {
                         |prefs| prefs.appearance.expand_thinking,
                         |prefs, on| prefs.appearance.expand_thinking = on,
                         defaults.expand_thinking,
-                    ),
+                    )
+                    .keywords(["reasoning", "folded", "open"]),
                 ]),
                 SettingGroup::new().key(keys[5]).item(
                     SettingItem::new(
@@ -1036,7 +1041,7 @@ fn notifications_page(cx: &App) -> SettingPage {
                 |prefs, on| prefs.notifications.turn_ended = on,
                 defaults.turn_ended,
             )
-            .keywords(["finished", "done", "notify", "unfocused"]),
+            .keywords(["finished", "done", "notify", "unfocused", "background", "system"]),
             switch(
                 "When a question arrives",
                 "Also in the app while it shows another session.",
@@ -1044,7 +1049,7 @@ fn notifications_page(cx: &App) -> SettingPage {
                 |prefs, on| prefs.notifications.question = on,
                 defaults.question,
             )
-            .keywords(["ask_user", "answer", "notify", "unfocused"]),
+            .keywords(["ask_user", "answer", "notify", "unfocused", "background", "system"]),
             switch(
                 "When a worker reports, fails or stops",
                 "A worker started by another worker notifies only when it fails or stops.",
@@ -1053,11 +1058,12 @@ fn notifications_page(cx: &App) -> SettingPage {
                 defaults.workers,
             )
             .keywords([
-                "subagent", "report", "failed", "stopped", "error", "notify", "unfocused",
+                "subagent", "report", "failed", "stopped", "error", "notify", "unfocused", "background",
+                "system",
             ]),
             switch(
                 "Cache reminders",
-                "At 5 minutes and 1 minute before a prompt cache of 15 minutes or more expires.",
+                "At 5 minutes and 1 minute before a prompt cache of 15 minutes or more expires. Also in the app, with Refresh in the last minute.",
                 |prefs| prefs.notifications.cache_reminders,
                 |prefs, on| prefs.notifications.cache_reminders = on,
                 defaults.cache_reminders,
@@ -1179,9 +1185,7 @@ fn advanced_page(
                     })
             }),
         )
-        .description(
-            "Servers that start before a project’s and Arko’s. Claude Code or Arko format.",
-        )
+        .description("Its servers start before a project’s and Arko’s. Claude Code or Arko format.")
         .keywords(["mcp", "--mcp-config", "servers", "json"]),
     );
     let mcp_config = &prefs::get(cx).advanced.mcp_config;

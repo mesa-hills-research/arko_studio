@@ -156,7 +156,7 @@ impl WebPageSettings {
             vec![
                 SettingItem::new("None", SettingField::render(|_, _, _| div()))
                     .description("Links and QR codes show here once a session is shared.")
-                    .keywords(["links", "qr code", "new key"]),
+                    .keywords(["links", "qr code", "new key", "shared"]),
             ]
         } else {
             self.shared

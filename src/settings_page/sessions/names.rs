@@ -295,7 +295,16 @@ impl SessionsPage {
         .description(
             "A model names the session from its first message. Until it answers, and if no way works, the first words are the name.",
         )
-        .keywords(["name", "title", "model", "haiku", "luna", "rename", "first message"])
+        .keywords([
+            "session names",
+            "name",
+            "title",
+            "model",
+            "haiku",
+            "luna",
+            "rename",
+            "first message",
+        ])
     }
 }
 

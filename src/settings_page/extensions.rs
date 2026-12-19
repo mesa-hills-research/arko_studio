@@ -328,7 +328,7 @@ impl ExtensionsPage {
                 .key(super::group_key("MCP servers", &revision))
                 .title("MCP servers")
                 .description(
-                    "Programs that give agents more tools. New sessions start the servers in these files. A server named in two files comes from the first. Servers over HTTP are skipped.",
+                    "Programs that give agents more tools. New agent sessions start the servers in these files. A server named in two files comes from the first. Servers over HTTP are skipped.",
                 )
                 .items(files),
         ];
@@ -413,8 +413,8 @@ fn file_item(file: &McpFile, home: Option<&Path>) -> SettingItem {
         }
         None => format!("{path} isn’t there. Remove it under Advanced, or make it."),
         Some(Err(why)) => why.clone(),
-        Some(Ok(servers)) if file.arko => format!("{path}. {}", servers_words(servers)),
-        Some(Ok(servers)) => servers_words(servers),
+        Some(Ok(servers)) if file.arko => format!("{path}. {}.", servers_words(servers)),
+        Some(Ok(servers)) => format!("{}.", servers_words(servers)),
     };
     SettingItem::new(title, SettingField::render(|_, _, _| div()))
         .description(description)

@@ -14,7 +14,7 @@ use crate::backend::{SharedBackend, observe_saves, save_state, write_latest};
 use crate::workers::curly;
 
 /// The description below the setting name.
-const DESCRIPTION: &str = "Light removes um, uh and stutters. Medium and Full also remove repeats and false starts, and insert words after a pause.";
+const DESCRIPTION: &str = "Light removes um, uh and stutters from English. Medium and Full also remove repeats and false starts, and insert words after a pause. Full removes the most.";
 
 /// The cleanup level and pending writes for the group.
 pub(super) struct CleanupSetting {

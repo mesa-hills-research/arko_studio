@@ -488,13 +488,13 @@ impl SessionsPage {
             self.background_after
                 .item("Background after", "background-after")
             .description(
-                "A command still running after this long moves to the background. 90s to 1h, or off.",
+                "A command still running after this long moves to the background, and the agent goes on. 90s to 1h, or off.",
             )
             .keywords(["shell", "command", "timeout", "jobs"]),
             self.monitor_wakes
                 .item(arko::monitors::NAME, "monitor-wakes")
             .description(
-                "How long after your last message a monitor’s ending warning wakes the agent. Auto follows the prompt cache. Up to 24h, always, or off.",
+                "How long after your last message a monitor’s warning before it ends can wake the agent. Auto follows the prompt cache. Up to 24h, always, or off.",
             )
             .keywords(["monitor", "warning", "wake", "idle", "jobs"]),
             super::switch(
@@ -779,7 +779,7 @@ fn confirmations_group() -> SettingGroup {
             |prefs, on| prefs.sessions.ask_before_quit = on,
             defaults.ask_before_quit,
         )
-        .keywords(["quit", "close", "jobs", "workers"]),
+        .keywords(["quit", "close", "jobs", "workers", "confirm"]),
         super::switch(
             "Switching mode or model",
             "",
@@ -787,7 +787,7 @@ fn confirmations_group() -> SettingGroup {
             |prefs, on| prefs.sessions.ask_before_switch = on,
             defaults.ask_before_switch,
         )
-        .keywords(["chat", "agent", "mode", "model", "cache"]),
+        .keywords(["chat", "agent", "mode", "model", "cache", "confirm"]),
         super::switch(
             "Editing a message",
             "Editing or regenerating a message removes the messages after it.",
@@ -795,7 +795,7 @@ fn confirmations_group() -> SettingGroup {
             |prefs, on| prefs.sessions.ask_before_edit = on,
             defaults.ask_before_edit,
         )
-        .keywords(["edit", "regenerate", "branch"]),
+        .keywords(["edit", "regenerate", "branch", "confirm"]),
     ])
 }
 
