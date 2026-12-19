@@ -7668,13 +7668,23 @@ mod shifts {
         draw(app, window);
     }
 
-    /// Returns the enabled controls below `root`, top to bottom.
+    /// The IDs of buttons that open a menu of values: GPUI Kit's and Studio's
+    /// Settings menus, OpenRouter's, and Session info's context window.
+    const MENUS: [&str; 5] = [
+        "btn",
+        "openrouter-region",
+        "openrouter-sort",
+        "openrouter-precision",
+        "context-window",
+    ];
+
+    /// Returns the controls below `root`, top to bottom.
     fn controls(
         app: &mut ScreenshotApp,
         window: AnyWindowHandle,
         root: &ElementId,
     ) -> Vec<Control> {
-        let menu = ElementId::Name("btn".into());
+        let menus = MENUS.map(|id| ElementId::Name(id.into()));
         let elements: Vec<ElementSnapshot> = elements(app, window)
             .into_iter()
             .filter(|element| element.path().contains(root) && element.disabled() != Some(true))
@@ -7685,7 +7695,7 @@ mod shifts {
                 let path = element.path().to_vec();
                 let kind = if element.checked().is_some() {
                     Kind::Flip
-                } else if path.last() == Some(&menu) {
+                } else if path.last().is_some_and(|id| menus.contains(id)) {
                     Kind::Menu
                 } else {
                     return None;
@@ -7699,6 +7709,32 @@ mod shifts {
                 .unwrap()
         });
         found.into_iter().map(|(_, control)| control).collect()
+    }
+
+    /// Returns whether the control at `path` is checked.
+    fn checked(
+        app: &mut ScreenshotApp,
+        window: AnyWindowHandle,
+        path: &[ElementId],
+    ) -> Option<bool> {
+        let (id, scope) = path.split_last().unwrap();
+        app.update_window(window, |_, window, _| find(window, scope, id))
+            .unwrap()
+            .and_then(|element| element.checked())
+    }
+
+    /// Clicks the control at `path`, and OK in any dialog that asks before
+    /// the change.
+    fn flip(app: &mut ScreenshotApp, window: AnyWindowHandle, path: &[ElementId]) {
+        click(app, window, path);
+        let ok = ElementId::Name("ok".into());
+        let dialog = ElementId::Name("dialog".into());
+        let confirm = elements(app, window)
+            .into_iter()
+            .find(|element| element.path().last() == Some(&ok) && element.path().contains(&dialog));
+        if let Some(confirm) = confirm {
+            click(app, window, confirm.path());
+        }
     }
 
     /// Returns the open menu's items, top to bottom, with their labels and
@@ -7729,6 +7765,13 @@ mod shifts {
             .collect()
     }
 
+    /// Closes an open menu without choosing.
+    fn escape(app: &mut ScreenshotApp, window: AnyWindowHandle) {
+        app.update_window(window, |_, window, cx| window.press("escape", cx))
+            .unwrap();
+        draw(app, window);
+    }
+
     /// Says what moved or changed size, if anything did, of the elements
     /// drawn both `before` and after. One that goes, or a new one, moves
     /// nothing by itself, and what it would move is found.
@@ -7756,29 +7799,41 @@ mod shifts {
         ))
     }
 
-    /// Sets each control below `root` to each of its values in turn and
-    /// returns what moved, and how many values it set. Menus offering a
-    /// value in `skip` are left alone.
-    fn shifts(
-        app: &mut ScreenshotApp,
-        window: AnyWindowHandle,
-        root: &str,
-        skip: &[&str],
-    ) -> (Vec<String>, usize) {
+    /// What a pass over the controls found.
+    #[derive(Default)]
+    struct Pass {
+        /// What moved, for each change.
+        shifts: Vec<String>,
+        /// The controls found.
+        controls: Vec<Vec<ElementId>>,
+        /// The controls that changed: a switch that flipped, or a menu with
+        /// values. One that's dimmed changes nothing.
+        changed: std::collections::HashSet<Vec<ElementId>>,
+        /// The menus left alone because they offer a value in `skip`.
+        skipped: std::collections::HashSet<Vec<ElementId>>,
+    }
+
+    /// Sets each control below `root` to each of its values in turn, and
+    /// back. Menus offering a value in `skip` are left alone.
+    fn shifts(app: &mut ScreenshotApp, window: AnyWindowHandle, root: &str, skip: &[&str]) -> Pass {
         let root = ElementId::Name(root.to_string().into());
         draw(app, window);
-        let mut shifts = Vec::new();
-        let mut set = 0;
+        let mut pass = Pass::default();
         for control in controls(app, window, &root) {
+            pass.controls.push(control.path.clone());
             let before = places(app, window, &root);
             match control.kind {
                 Kind::Flip => {
-                    click(app, window, &control.path);
+                    let was = checked(app, window, &control.path);
+                    flip(app, window, &control.path);
+                    if checked(app, window, &control.path) == was {
+                        continue;
+                    }
+                    pass.changed.insert(control.path.clone());
                     let after = places(app, window, &root);
                     let change = format!("Flipping {}", shown(&control.path));
-                    shifts.extend(moved(&before, &after, &change));
-                    click(app, window, &control.path);
-                    set += 2;
+                    pass.shifts.extend(moved(&before, &after, &change));
+                    flip(app, window, &control.path);
                 }
                 Kind::Menu => {
                     click(app, window, &control.path);
@@ -7788,11 +7843,13 @@ mod shifts {
                         .iter()
                         .any(|(_, label, _)| skip.contains(&label.as_str()))
                     {
-                        app.update_window(window, |_, window, cx| window.press("escape", cx))
-                            .unwrap();
-                        draw(app, window);
+                        pass.skipped.insert(control.path.clone());
+                    }
+                    if items.is_empty() || pass.skipped.contains(&control.path) {
+                        escape(app, window);
                         continue;
                     }
+                    pass.changed.insert(control.path.clone());
                     for ix in 0..items.len() {
                         if ix > 0 {
                             click(app, window, &control.path);
@@ -7801,8 +7858,7 @@ mod shifts {
                         click(app, window, &item);
                         let after = places(app, window, &root);
                         let change = format!("Choosing “{label}” in {}", shown(&control.path));
-                        shifts.extend(moved(&before, &after, &change));
-                        set += 1;
+                        pass.shifts.extend(moved(&before, &after, &change));
                     }
                     if let Some(chosen) = chosen {
                         click(app, window, &control.path);
@@ -7812,52 +7868,161 @@ mod shifts {
                 }
             }
         }
-        (shifts, set)
+        pass
+    }
+
+    /// Chooses `label` in the menu of the Settings row `item` of group
+    /// `group`.
+    fn choose(
+        app: &mut ScreenshotApp,
+        window: AnyWindowHandle,
+        group: &str,
+        item: &str,
+        label: &str,
+    ) {
+        let (group, item) = (
+            ElementId::Name(group.to_string().into()),
+            ElementId::Name(item.to_string().into()),
+        );
+        let menu = ElementId::Name("btn".into());
+        let button = elements(app, window)
+            .into_iter()
+            .find(|element| {
+                let path = element.path();
+                path.contains(&group) && path.contains(&item) && path.last() == Some(&menu)
+            })
+            .unwrap_or_else(|| panic!("no menu in {group}/{item}"));
+        click(app, window, button.path());
+        let (path, _, _) = menu_items(app, window)
+            .into_iter()
+            .find(|(_, shown, _)| shown == label)
+            .unwrap_or_else(|| panic!("no “{label}” in {group}/{item}"));
+        click(app, window, &path);
+    }
+
+    /// Turns on the Sessions rows that only apply to another's choice:
+    /// keep-warm for an hour, for its limit, and a model naming sessions,
+    /// for the ways it tries.
+    fn turn_on_dependent_rows(app: &mut ScreenshotApp, window: AnyWindowHandle) {
+        choose(app, window, "group-2", "item-0", "1 hour");
+        choose(app, window, "group-3", "item-0", "A model");
+    }
+
+    /// Widths at which a page's controls are checked again after `prepare`.
+    const PREPARED_WIDTHS: [f32; 3] = [400., 980., 1300.];
+
+    /// Opens Settings at `page` in a new app, in a window `width` pixels
+    /// wide, with Arko's folder in a temporary folder, where settings that
+    /// Arko keeps there save.
+    fn settings_page_at(
+        page: usize,
+        width: f32,
+    ) -> (ScreenshotApp, AnyWindowHandle, tempfile::TempDir) {
+        let mut app = ScreenshotApp::with_assets(Assets).unwrap();
+        let mut settings = Prefs::default();
+        settings.appearance.motion = Motion::Off;
+        let arko = tempfile::tempdir().unwrap();
+        let startup = Startup::for_tests(Arc::new(FakeBackend::sample(
+            arko.path(),
+            SystemTime::now(),
+        )))
+        .with_prefs(settings)
+        .with_fonts(fonts::bundled());
+        app.update(|cx| arko_studio::init(startup, cx));
+        let opened = std::cell::RefCell::new(None);
+        let window = app
+            .open_window_with(size(px(width), px(HEIGHT)), 1., |options, cx| {
+                workspace::open_window(options, cx).map(|(window, workspace)| {
+                    opened.replace(Some(workspace));
+                    window
+                })
+            })
+            .unwrap();
+        let workspace = opened.take().unwrap();
+        app.update_window(window, |_, window, cx| {
+            window.dispatch_action(Box::new(arko_studio::menus::OpenSettings), cx)
+        })
+        .unwrap();
+        app.run_until_parked();
+        app.update(|cx| {
+            let settings = workspace.read(cx).settings().unwrap().clone();
+            settings.update(cx, |settings, cx| settings.show_page(page, cx));
+        });
+        (app, window, arko)
     }
 
     /// Checks Settings page `page` at each width. Menus offering a value in
-    /// `skip` are left alone.
-    fn settings_page_holds_still(page: usize, skip: &[&str]) {
+    /// `skip` are left alone. Where `prepare` is given, the controls are
+    /// checked again after it at [`PREPARED_WIDTHS`], so that rows it turns
+    /// on are checked too. Every control found must change in one pass or
+    /// the other.
+    fn settings_page_holds_still(
+        page: usize,
+        skip: &[&str],
+        prepare: Option<fn(&mut ScreenshotApp, AnyWindowHandle)>,
+    ) {
         let mut found = Vec::new();
         for width in WIDTHS {
-            let mut app = ScreenshotApp::with_assets(Assets).unwrap();
-            let mut settings = Prefs::default();
-            settings.appearance.motion = Motion::Off;
-            // Settings that Arko keeps in its folder save there.
-            let arko = tempfile::tempdir().unwrap();
-            let startup = Startup::for_tests(Arc::new(FakeBackend::sample(
-                arko.path(),
-                SystemTime::now(),
-            )))
-            .with_prefs(settings)
-            .with_fonts(fonts::bundled());
-            app.update(|cx| arko_studio::init(startup, cx));
-            let opened = std::cell::RefCell::new(None);
-            let window = app
-                .open_window_with(size(px(width), px(HEIGHT)), 1., |options, cx| {
-                    workspace::open_window(options, cx).map(|(window, workspace)| {
-                        opened.replace(Some(workspace));
-                        window
+            let (mut app, window, _arko) = settings_page_at(page, width);
+            let mut pass = shifts(&mut app, window, "settings-page", skip);
+            let again = prepare.filter(|_| PREPARED_WIDTHS.contains(&width));
+            if let Some(prepare) = again {
+                prepare(&mut app, window);
+                let second = shifts(&mut app, window, "settings-page", skip);
+                pass.shifts.extend(second.shifts);
+                pass.changed.extend(second.changed);
+            }
+            if prepare.is_none() || again.is_some() {
+                let unchanged: Vec<String> = pass
+                    .controls
+                    .iter()
+                    .filter(|control| {
+                        !pass.changed.contains(*control) && !pass.skipped.contains(*control)
                     })
-                })
-                .unwrap();
-            let workspace = opened.take().unwrap();
-            app.update_window(window, |_, window, cx| {
-                window.dispatch_action(Box::new(arko_studio::menus::OpenSettings), cx)
-            })
-            .unwrap();
-            app.run_until_parked();
-            app.update(|cx| {
-                let settings = workspace.read(cx).settings().unwrap().clone();
-                settings.update(cx, |settings, cx| settings.show_page(page, cx));
-            });
-            let (shifts, set) = shifts(&mut app, window, "settings-page", skip);
-            assert!(set > 0, "nothing to set at {width} px");
+                    .map(|control| shown(control))
+                    .collect();
+                assert!(
+                    unchanged.is_empty(),
+                    "at {width} px these controls changed nothing: {unchanged:?}"
+                );
+            }
+            assert!(!pass.changed.is_empty(), "nothing to set at {width} px");
             found.extend(
-                shifts
+                pass.shifts
                     .into_iter()
                     .map(|shift| format!("At {width} px: {shift}")),
             );
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// A preference set by name.
+    type Setting = (String, fn(&mut Prefs));
+
+    /// Sets the preferences in each of `groups` in turn, on Settings page
+    /// `page` at each width, and checks that nothing moves from where the
+    /// group's first setting left it. For pickers whose values come from a
+    /// searchable list.
+    fn preferences_hold_still(page: usize, groups: &[Vec<Setting>]) {
+        let root = ElementId::Name("settings-page".into());
+        let mut found = Vec::new();
+        for width in WIDTHS {
+            let (mut app, window, _arko) = settings_page_at(page, width);
+            for group in groups {
+                let mut before = None;
+                for (name, set) in group {
+                    app.update(|cx| prefs::update(cx, set));
+                    draw(&mut app, window);
+                    let after = places(&mut app, window, &root);
+                    match &before {
+                        None => before = Some(after),
+                        Some(before) => found.extend(
+                            moved(before, &after, name)
+                                .map(|shift| format!("At {width} px: {shift}")),
+                        ),
+                    }
+                }
+            }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
@@ -7866,42 +8031,103 @@ mod shifts {
     fn appearance_holds_still() {
         // Zoom scales everything on purpose. Motion On plays animations,
         // which this test draws at their start.
-        settings_page_holds_still(APPEARANCE_PAGE, &["100%", "On"]);
+        settings_page_holds_still(APPEARANCE_PAGE, &["100%", "On"], None);
+    }
+
+    /// The theme buttons keep their width whatever theme is chosen. Each
+    /// mode's theme is chosen while the other mode shows, so the window
+    /// keeps its colours.
+    #[test]
+    fn the_theme_pickers_hold_still() {
+        fn light(prefs: &mut Prefs) {
+            prefs.appearance.theme_mode = ThemeMode::Light;
+        }
+        fn dark(prefs: &mut Prefs) {
+            prefs.appearance.theme_mode = ThemeMode::Dark;
+        }
+        macro_rules! themes {
+            ($field:ident, $($name:literal),*) => {
+                vec![$((
+                    format!("Choosing {}", $name),
+                    (|prefs: &mut Prefs| prefs.appearance.$field = $name.into()) as fn(&mut Prefs),
+                )),*]
+            };
+        }
+        let mut dark_themes = vec![("Light mode".to_string(), light as fn(&mut Prefs))];
+        dark_themes.extend(themes!(
+            dark_theme,
+            "Ash",
+            "Catppuccin Macchiato",
+            "macOS Classic Dark"
+        ));
+        let mut light_themes = vec![("Dark mode".to_string(), dark as fn(&mut Prefs))];
+        light_themes.extend(themes!(light_theme, "Gazette", "macOS Classic Light"));
+        preferences_hold_still(APPEARANCE_PAGE, &[dark_themes, light_themes]);
     }
 
     #[test]
     fn input_holds_still() {
-        settings_page_holds_still(INPUT_PAGE, &[]);
+        settings_page_holds_still(INPUT_PAGE, &[], None);
     }
 
     #[test]
     fn accounts_hold_still() {
-        settings_page_holds_still(ACCOUNTS_PAGE, &[]);
+        settings_page_holds_still(ACCOUNTS_PAGE, &[], None);
+    }
+
+    /// The model buttons keep their width, and their rows their words,
+    /// whatever model is chosen, one that can't be used included.
+    #[test]
+    fn the_model_pickers_hold_still() {
+        macro_rules! models {
+            ($field:ident, $($name:expr),*) => {
+                vec![$((
+                    format!("Choosing {:?}", $name),
+                    (|prefs: &mut Prefs| prefs.new_sessions.$field = $name.map(String::from))
+                        as fn(&mut Prefs),
+                )),*]
+            };
+        }
+        let main = models!(
+            model,
+            None::<&str>,
+            Some("claude-opus-5-5"),
+            Some("openrouter:moonshotai/kimi-k3"),
+            Some("gpt-6.2-astra-pro-extra-long-model")
+        );
+        let workers = models!(
+            worker_model,
+            None::<&str>,
+            Some("claude-opus-5-5"),
+            Some("openrouter:moonshotai/kimi-k3"),
+            Some("gpt-6.2-astra-pro-extra-long-model")
+        );
+        preferences_hold_still(ACCOUNTS_PAGE, &[main, workers]);
     }
 
     #[test]
     fn profiles_hold_still() {
-        settings_page_holds_still(PROFILES_PAGE, &[]);
+        settings_page_holds_still(PROFILES_PAGE, &[], None);
     }
 
     #[test]
     fn sessions_hold_still() {
-        settings_page_holds_still(SESSIONS_PAGE, &[]);
+        settings_page_holds_still(SESSIONS_PAGE, &[], Some(turn_on_dependent_rows));
     }
 
     #[test]
     fn notifications_hold_still() {
-        settings_page_holds_still(NOTIFICATIONS_PAGE, &[]);
+        settings_page_holds_still(NOTIFICATIONS_PAGE, &[], None);
     }
 
     #[test]
     fn web_page_holds_still() {
-        settings_page_holds_still(WEB_PAGE_PAGE, &[]);
+        settings_page_holds_still(WEB_PAGE_PAGE, &[], None);
     }
 
     #[test]
     fn extensions_hold_still() {
-        settings_page_holds_still(EXTENSIONS_PAGE, &[]);
+        settings_page_holds_still(EXTENSIONS_PAGE, &[], None);
     }
 
     /// Session info, at the widths a window can give it.
@@ -7911,10 +8137,10 @@ mod shifts {
         for width in [400., 440., 480., 560.] {
             let (preview, facts) = info_sample();
             let (mut app, window) = info_window_at(ThemeMode::Light, preview, facts, width, 1800.);
-            let (shifts, set) = shifts(&mut app, window, "session-info", &[]);
-            assert!(set > 0, "nothing to set at {width} px");
+            let pass = shifts(&mut app, window, "session-info", &[]);
+            assert!(!pass.changed.is_empty(), "nothing to set at {width} px");
             found.extend(
-                shifts
+                pass.shifts
                     .into_iter()
                     .map(|shift| format!("At {width} px: {shift}")),
             );
